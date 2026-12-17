@@ -138,17 +138,14 @@ impl PageTemplate {
     }
 
     /// Creates a new page from the template with ID `new_id` at position `index` (`None` = at the end).
-    /// Images go into the notebook unless an image with the same name is already there. Endless surface notebooks
-    /// do not accept paper pages. Returns the number of the new page.
+    /// Images go into the notebook unless an image with the same name is already there. Returns the number of the new
+    /// page.
     pub fn insert_into(
         &self,
         file: &mut KritzelFile,
         new_id: &str,
         index: Option<usize>,
     ) -> Result<usize, String> {
-        if !crate::endless::can_add_paper(&file.meta) {
-            return Err("In diesem Heft können keine Papierseiten angelegt werden.".into());
-        }
         if !crate::model::valid_archive_id(new_id)
             || file.meta.pages.iter().any(|p| p.id == new_id)
             || file.pages.contains_key(new_id)
@@ -276,7 +273,9 @@ mod tests {
                 {"id": "e", "w": 1, "h": 1, "tpl": "BLANK", "endless": true}]}))
             .unwrap(),
         );
-        assert!(odd.insert_into(&mut canvas, "n", None).is_err());
+        // Endless notebooks take paper pages too (paper and endless pages mix freely).
+        assert_eq!(odd.insert_into(&mut canvas, "n", None), Ok(1));
+        assert_eq!(canvas.meta.pages[1].endless, None);
     }
 
     #[test]

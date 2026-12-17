@@ -1625,23 +1625,37 @@ impl Editor {
         result.err().map(EdAction::Toast)
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_dialog_open(&self) -> bool {
+        self.media.insert_dialog.is_some()
+    }
+
     /// Opens "Seite einfügen" (insert page): template, spacing and paper color like the current page (a PDF page
-    /// suggests blank paper), format like the current page.
+    /// suggests blank paper), format like the current page (or A4 portrait when starting from an endless page).
     pub(crate) fn open_insert_dialog(&mut self) {
-        if !self.can_add_paper_pages() {
+        if !self.can_add_paper_pages() && !self.navigation_pages {
             self.pending_toast =
                 Some("In diesem Heft können keine Papierseiten eingefügt werden.".into());
             return;
         }
         let mut choice = crate::paper_picker::Choice::of(self.page_ref());
-        if self.page_ref().extra.contains_key("src") {
-            choice = crate::paper_picker::Choice {
-                tpl: "BLANK".into(),
-                mm: 0.0,
-                paper: None,
-            };
-        }
-        self.media.insert_dialog = Some((choice, 0));
+        let default_format = if self.page_ref().endless == Some(true) {
+            if let Some(cfg) = &self.endless_config {
+                choice.tpl = cfg.bg.clone();
+                choice.paper = cfg.paper;
+            }
+            1
+        } else {
+            if self.page_ref().extra.contains_key("src") {
+                choice = crate::paper_picker::Choice {
+                    tpl: "BLANK".into(),
+                    mm: 0.0,
+                    paper: None,
+                };
+            }
+            0
+        };
+        self.media.insert_dialog = Some((choice, default_format));
     }
 
     /// New paper page after the current one with template, spacing and paper color from `choice`, format `w` × `h`
@@ -1709,12 +1723,14 @@ impl Editor {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    let same = format!(
-                        "Wie diese Seite ({})",
-                        crate::paper_picker::format_name(here.0, here.1)
-                    );
-                    if crate::material::chip(ui, th, format == 0, &same) {
-                        format = 0;
+                    if self.page_ref().endless != Some(true) {
+                        let same = format!(
+                            "Wie diese Seite ({})",
+                            crate::paper_picker::format_name(here.0, here.1)
+                        );
+                        if crate::material::chip(ui, th, format == 0, &same) {
+                            format = 0;
+                        }
                     }
                     for (i, (name, _, _)) in crate::paper_picker::FORMATS.iter().enumerate() {
                         if crate::material::chip(ui, th, format == i + 1, name) {

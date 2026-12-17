@@ -794,8 +794,8 @@ impl Navigation {
                     self.rename = Some((Rename::Page(id), String::new(), true));
                 }
             }
-            Some(PageAction::AddTemplate(tpl)) => {
-                if let Some(index) = ed.add_navigation_page_with_template(tpl) {
+            Some(PageAction::AddKind { endless, template }) => {
+                if let Some(index) = ed.add_navigation_page_kind(endless, template) {
                     let id = ed.file.meta.pages[index].id.clone();
                     self.rename = Some((Rename::Page(id), String::new(), true));
                 }
@@ -1048,7 +1048,10 @@ fn group_menu(
 enum PageAction {
     Open(usize),
     Add,
-    AddTemplate(&'static str),
+    AddKind {
+        endless: bool,
+        template: &'static str,
+    },
     AddSavedTemplate(String),
     OpenInsertDialog,
     AddSubpage(Option<usize>),
@@ -1210,40 +1213,60 @@ fn add_page_menu(
 ) -> Option<PageAction> {
     let mut chosen = None;
     let plain = Extra::default;
-    let endless = !ed.can_add_paper_pages();
-    caption(
-        ui,
-        th,
-        t(if endless {
-            "Neue Endlosseite"
-        } else {
-            "Neue Seite"
-        }),
-    );
-    for (tpl, icon, label) in [
+    let current_endless = ed
+        .file
+        .meta
+        .pages
+        .get(ed.current_page_index())
+        .is_some_and(|p| p.endless == Some(true));
+    let templates = [
         ("BLANK", "a_description", "Leer"),
         ("LINED", "r_format", "Liniert"),
         ("GRID", "r_grid", "Kariert"),
         ("DOTS", "r_linegrid", "Gepunktet"),
-    ] {
-        if menu_row(ui, th, icons, icon, t(label), plain()).clicked() {
-            chosen = Some(PageAction::AddTemplate(tpl));
+    ];
+    let sections = if current_endless {
+        [(true, t("Endlosseite")), (false, t("Papierseite (A4)"))]
+    } else {
+        [(false, t("Papierseite")), (true, t("Endlosseite"))]
+    };
+    for (idx, (endless, heading)) in sections.into_iter().enumerate() {
+        if idx > 0 {
+            ui.separator();
         }
-    }
-    if !endless {
-        let more = Extra {
-            hint: Some(t("Cornell, Noten, mm …")),
-            ..Default::default()
-        };
-        if menu_row(ui, th, icons, "r_palette", t("Weitere Vorlagen …"), more).clicked() {
-            chosen = Some(PageAction::OpenInsertDialog);
+        caption(ui, th, heading);
+        for (tpl, icon, label) in templates {
+            if menu_row(ui, th, icons, icon, t(label), plain()).clicked() {
+                chosen = Some(PageAction::AddKind {
+                    endless,
+                    template: tpl,
+                });
+            }
         }
-        let own = crate::page_templates_host::list();
-        if !own.is_empty() {
-            caption(ui, th, t("Eigene Vorlagen"));
-            for info in own {
-                if menu_row(ui, th, icons, "mi_Bookmarks", &info.name, plain()).clicked() {
-                    chosen = Some(PageAction::AddSavedTemplate(info.id));
+        if !endless {
+            let more = Extra {
+                hint: Some(t("A4, A5, 16:9, Cornell, Noten …")),
+                ..Default::default()
+            };
+            if menu_row(
+                ui,
+                th,
+                icons,
+                "r_palette",
+                t("Weitere Formate & Vorlagen …"),
+                more,
+            )
+            .clicked()
+            {
+                chosen = Some(PageAction::OpenInsertDialog);
+            }
+            let own = crate::page_templates_host::list();
+            if !own.is_empty() {
+                caption(ui, th, t("Eigene Vorlagen"));
+                for info in own {
+                    if menu_row(ui, th, icons, "mi_Bookmarks", &info.name, plain()).clicked() {
+                        chosen = Some(PageAction::AddSavedTemplate(info.id));
+                    }
                 }
             }
         }
@@ -1933,6 +1956,7 @@ mod tests {
         }
         assert_eq!(app.editor.as_ref().unwrap().current_page_index(), 1);
         let ed = app.editor.as_mut().unwrap();
+        ed.navigation_pages = true;
         let new_page = ed.add_navigation_page().unwrap();
         assert_eq!(ed.file.meta.pages[new_page].endless, Some(true));
         let new_id = ed.file.meta.pages[new_page].id.clone();
@@ -1974,6 +1998,7 @@ mod tests {
         );
         app.open_wait(&path);
         let ed = app.editor.as_mut().unwrap();
+        ed.navigation_pages = true;
 
         // Add a grid endless page directly via the page-kind helper.
         let grid_idx = ed.add_navigation_page_with_template("GRID").unwrap();
@@ -2007,6 +2032,21 @@ mod tests {
         ed.nest_navigation_page(2, 0);
         assert_eq!(ed.file.meta.pages[1].id, moved_id);
         assert_eq!(ed.file.meta.pages[1].navigation_depth(), 1);
+
+        // Complete freedom: add an A4 paper page right inside an endless notebook, and add an endless page from it.
+        let paper_idx = ed.add_navigation_page_kind(false, "LINED").unwrap();
+        assert_eq!(ed.file.meta.pages[paper_idx].endless, None);
+        assert_eq!(ed.file.meta.pages[paper_idx].w, 595.0);
+        assert_eq!(ed.file.meta.pages[paper_idx].h, 842.0);
+        assert_eq!(ed.file.meta.pages[paper_idx].tpl, "LINED");
+
+        let back_endless_idx = ed.add_navigation_page_kind(true, "DOTS").unwrap();
+        assert_eq!(ed.file.meta.pages[back_endless_idx].endless, Some(true));
+        assert_eq!(ed.file.meta.pages[back_endless_idx].tpl, "DOTS");
+
+        // Opening the full insert-page dialog works on an endless page too (defaults to A4 portrait).
+        ed.open_insert_dialog();
+        assert!(ed.insert_dialog_open());
 
         let _ = std::fs::remove_dir_all(root);
     }

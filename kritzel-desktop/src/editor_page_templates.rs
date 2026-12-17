@@ -24,7 +24,7 @@ impl Editor {
 
     /// New page after the current one from a saved template. Returns the inserted page index.
     pub(crate) fn add_page_from_template(&mut self, id: &str) -> Option<usize> {
-        if !self.can_add_paper_pages() {
+        if !self.can_add_paper_pages() && !self.navigation_pages {
             return None;
         }
         let template = match store::load(id) {

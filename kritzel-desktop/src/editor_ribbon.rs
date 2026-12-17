@@ -690,9 +690,13 @@ impl Editor {
             Cmd::Redo => a.can_redo(),
             Cmd::PdfSelect => a.has_pdf_pages(),
             Cmd::PdfPages => a.can_add_paper_pages() || a.is_endless_page(),
-            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => a.can_add_paper_pages(),
+            Cmd::AddPage | Cmd::PageFromTemplate | Cmd::DupPage => {
+                a.can_add_paper_pages() || a.navigation_pages
+            }
             Cmd::CommentPage => a.can_add_comment_page(),
-            Cmd::DelPage => a.can_add_paper_pages() && a.file.meta.pages.len() > 1,
+            Cmd::DelPage => {
+                (a.can_add_paper_pages() || a.navigation_pages) && a.file.meta.pages.len() > 1
+            }
             Cmd::PageUp => a.page > 0,
             Cmd::PageDown => a.page + 1 < a.file.meta.pages.len(),
             Cmd::Overview | Cmd::Sidebar => a.has_page_navigation(),

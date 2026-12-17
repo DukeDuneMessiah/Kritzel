@@ -156,11 +156,8 @@ pub fn read_preview_from(
 }
 
 impl KritzelFile {
-    /// Duplicates a paper page together with its PDF reference, extensions and study covers.
+    /// Duplicates a page (paper or endless) together with its PDF reference, extensions, endless config and study covers.
     pub fn duplicate_paper_page(&mut self, source: &str, target: &str) -> Result<(), String> {
-        if !crate::endless::can_add_paper(&self.meta) {
-            return Err("In diesem Heft können keine Papierseiten dupliziert werden.".into());
-        }
         if !crate::model::valid_archive_id(target)
             || self.meta.pages.iter().any(|page| page.id == target)
             || self.pages.contains_key(target)
@@ -177,6 +174,13 @@ impl KritzelFile {
         let mut page = self.meta.pages[index].clone();
         page.id = target.into();
         let content = self.pages.get(source).cloned().unwrap_or_default();
+        if page.endless == Some(true) && self.entry("endless.json").is_some() {
+            let mut data = self.endless_data()?;
+            if let Some(cfg) = data.stored_config(source) {
+                data.set_config(target, cfg)?;
+                self.set_entry("endless.json", data.write()?);
+            }
+        }
         if self.entry("study.json").is_some() {
             let mut study = self.study_data()?;
             if study.copy_covers(source, target)? {
@@ -190,16 +194,14 @@ impl KritzelFile {
 
     /// New blank paper page at position `index` (0 = at the very front, length = at the end) like the legacy Android
     /// `DocStore.addBlankPage`: format like `like`; template, line spacing (`sp`) and paper color (`paper`) too, unless
-    /// `like` is a PDF page (then blank paper in the format of the PDF page). Returns the position of the new page.
+    /// `like` is a PDF page (then blank paper in the format of the PDF page). Also allowed alongside endless pages so
+    /// notebooks can freely mix paper and endless pages. Returns the position of the new page.
     pub fn insert_blank_page(
         &mut self,
         index: usize,
         id: &str,
         like: &PageRef,
     ) -> Result<usize, String> {
-        if !crate::endless::can_add_paper(&self.meta) {
-            return Err("In diesem Heft können keine Papierseiten eingefügt werden.".into());
-        }
         if !crate::model::valid_archive_id(id)
             || self.meta.pages.iter().any(|page| page.id == id)
             || self.pages.contains_key(id)
@@ -215,13 +217,23 @@ impl KritzelFile {
                 }
             }
         }
+        let w = if like.w.is_finite() && like.w > 0.0 {
+            like.w
+        } else {
+            595.0
+        };
+        let h = if like.h.is_finite() && like.h > 0.0 {
+            like.h
+        } else {
+            842.0
+        };
         let index = index.min(self.meta.pages.len());
         self.meta.pages.insert(
             index,
             PageRef {
                 id: id.into(),
-                w: like.w,
-                h: like.h,
+                w,
+                h,
                 tpl: if pdf {
                     "BLANK".into()
                 } else {
@@ -235,7 +247,7 @@ impl KritzelFile {
         Ok(index)
     }
 
-    /// Inserts a blank endless canvas beside the other pages of an endless notebook.
+    /// Inserts a blank endless canvas beside the other pages of any notebook (paper or endless).
     pub fn insert_canvas_page(
         &mut self,
         index: usize,
@@ -246,7 +258,7 @@ impl KritzelFile {
     }
 
     /// Like [`Self::insert_canvas_page`], optionally overriding the new endless page's background template
-    /// (`BLANK`, `LINED`, `GRID`, `DOTS`).
+    /// (`BLANK`, `LINED`, `GRID`, `DOTS`). Works in both paper and endless notebooks.
     pub fn insert_canvas_page_with_template(
         &mut self,
         index: usize,
@@ -254,9 +266,6 @@ impl KritzelFile {
         like: &PageRef,
         template: Option<&str>,
     ) -> Result<usize, String> {
-        if like.endless != Some(true) {
-            return Err("Die Vorlage ist keine Endlosfläche.".into());
-        }
         if let Some(tpl) = template {
             if !crate::page_template::known(tpl) {
                 return Err(format!("Unbekannte Papiervorlage „{tpl}“."));
@@ -270,16 +279,24 @@ impl KritzelFile {
         }
         let mut page = crate::endless::new_page(id.into());
         let mut data = self.endless_data()?;
-        let previous = data
-            .stored_config(&like.id)
-            .unwrap_or_else(|| crate::endless::Config {
-                bg: like.tpl.clone(),
+        let previous = data.stored_config(&like.id).unwrap_or_else(|| {
+            let paper = like
+                .extra
+                .get("paper")
+                .and_then(|v| v.as_i64())
+                .map(|c| c as u32);
+            crate::endless::Config {
+                bg: if like.extra.contains_key("src") {
+                    "BLANK".into()
+                } else {
+                    like.tpl.clone()
+                },
+                paper,
                 ..Default::default()
-            });
+            }
+        });
         let bg = template.map(str::to_owned).unwrap_or(previous.bg);
-        page.tpl = template
-            .map(str::to_owned)
-            .unwrap_or_else(|| like.tpl.clone());
+        page.tpl = bg.clone();
         data.set_config(
             id,
             crate::endless::Config {
@@ -657,5 +674,50 @@ mod security_tests {
         assert_eq!(file.meta.pages[1].endless, Some(true));
         let data = file.endless_data().unwrap();
         assert_eq!(data.stored_config("p2").unwrap().bg, "GRID");
+    }
+
+    #[test]
+    fn notebooks_can_freely_mix_paper_and_endless_pages() {
+        let mut file = KritzelFile::new(DocMeta {
+            id: "mix".into(),
+            title: "Gemischt".into(),
+            folder: String::new(),
+            created: 0,
+            modified: 0,
+            pages: vec![crate::endless::new_page("e1".into())],
+            sources: vec![],
+            extra: Default::default(),
+        });
+        let a4 = crate::page_template::paper_page("tpl", 595.0, 842.0, "LINED", 0.0, None).unwrap();
+        let p_idx = file.insert_blank_page(1, "p1", &a4).unwrap();
+        assert_eq!(p_idx, 1);
+        assert_eq!(file.meta.pages[1].endless, None);
+        assert_eq!(file.meta.pages[1].tpl, "LINED");
+
+        // Adding an endless page from a paper page template also works.
+        let paper_like = file.meta.pages[1].clone();
+        let e2_idx = file
+            .insert_canvas_page_with_template(2, "e2", &paper_like, Some("DOTS"))
+            .unwrap();
+        assert_eq!(e2_idx, 2);
+        assert_eq!(file.meta.pages[2].endless, Some(true));
+        assert_eq!(file.meta.pages[2].tpl, "DOTS");
+        assert_eq!(
+            file.endless_data().unwrap().stored_config("e2").unwrap().bg,
+            "DOTS"
+        );
+
+        // Duplicating an endless page preserves its endless background config.
+        file.duplicate_paper_page("e2", "e2-copy").unwrap();
+        assert_eq!(file.meta.pages[3].id, "e2-copy");
+        assert_eq!(file.meta.pages[3].endless, Some(true));
+        assert_eq!(
+            file.endless_data()
+                .unwrap()
+                .stored_config("e2-copy")
+                .unwrap()
+                .bg,
+            "DOTS"
+        );
     }
 }

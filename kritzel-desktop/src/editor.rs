@@ -2010,15 +2010,31 @@ impl Editor {
     }
 
     /// Inserts a new navigation page (paper or endless) with a chosen background template.
+    #[cfg(test)]
     pub(super) fn add_navigation_page_with_template(&mut self, template: &str) -> Option<usize> {
+        let endless = self.page_ref().endless == Some(true);
+        self.add_navigation_page_kind(endless, template)
+    }
+
+    /// Inserts a new navigation page of an explicitly chosen kind (`endless` = infinite canvas vs bounded paper page,
+    /// defaulting to A4 when the current page is endless) and background template.
+    pub(super) fn add_navigation_page_kind(
+        &mut self,
+        endless: bool,
+        template: &str,
+    ) -> Option<usize> {
         self.split.active = false;
-        let like = self.page_ref().clone();
-        self.insert_page_with_template(
-            self.after_row(),
-            &like,
-            like.endless == Some(true),
-            Some(template),
-        )
+        let mut like = self.page_ref().clone();
+        if !endless && like.endless == Some(true) {
+            // Switching from an endless page to a bounded paper page: start with A4 portrait (keeping paper color).
+            like.w = 595.0;
+            like.h = 842.0;
+            like.endless = None;
+            if let Some(paper) = self.endless_config.as_ref().and_then(|c| c.paper) {
+                like.extra.insert("paper".into(), paper.into());
+            }
+        }
+        self.insert_page_with_template(self.after_row(), &like, endless, Some(template))
     }
 
     /// Inserts a new navigation page nested one level deeper under the current page (or under `under`).
@@ -2169,7 +2185,7 @@ impl Editor {
         canvas: bool,
         template: Option<&str>,
     ) -> Option<usize> {
-        if !canvas && !self.can_add_paper_pages() {
+        if !canvas && !self.can_add_paper_pages() && !self.navigation_pages {
             return None;
         }
         self.finish_pending_dot();
@@ -5890,7 +5906,7 @@ impl Editor {
     }
 
     pub(super) fn duplicate_page(&mut self) {
-        if !self.can_add_paper_pages() {
+        if !self.can_add_paper_pages() && !self.navigation_pages {
             return;
         }
         self.finish_pending_dot();
