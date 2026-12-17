@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_pattern_also_hatches_a_clean_shape_and_a_bucket_fill() {
-        use kritzel_core::sketch::{pattern_fill, FillStyle};
+        use kritzel_core::sketch::{FillStyle, pattern_fill};
         let mut ed = bucket(serde_json::json!([
             {"t":"f","id":"r","k":"RECT","pen":"BALLPOINT","c":-16777216,"w":2,"p":[10,10,200,120]},
             circle("c", 50.0)

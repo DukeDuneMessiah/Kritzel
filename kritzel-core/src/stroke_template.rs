@@ -191,12 +191,18 @@ impl TemplateSet {
 
     /// Positive examples of a label.
     pub fn positives(&self, label: &str) -> usize {
-        self.entries.iter().filter(|e| e.label == label && !e.negative).count()
+        self.entries
+            .iter()
+            .filter(|e| e.label == label && !e.negative)
+            .count()
     }
 
     /// Counter-examples of a label ("this is not `label`").
     pub fn negatives(&self, label: &str) -> usize {
-        self.entries.iter().filter(|e| e.label == label && e.negative).count()
+        self.entries
+            .iter()
+            .filter(|e| e.label == label && e.negative)
+            .count()
     }
 
     /// All labels that have at least one positive example, in order of first appearance.
