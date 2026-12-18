@@ -311,6 +311,64 @@ under the pen could still be grabbed.
   equal phasors 120° apart are named a symmetric three-phase system. Over an ωt axis formulas read `sin(ωt − 120°)`
   and `H(jω)`, without Δt. With three or more sines the H rows list each pair once (x₁ → x₂, x₁ → x₃, x₂ → x₃).
 
+## 3.11 User test: what still goes wrong and what comes next (screen recording, 2026-12-18 evening)
+
+The user recorded 7½ minutes of trying the charts after the second round (dark theme, then cream, blue and white
+squared paper) and said: "When I turn two sines into another chart (complex plane, Fourier, Bode, whatever) and
+then change the first chart, the second must change live: both hang on the same function. The complex plane is a
+different, odd coordinate system: I cannot set its grid, it looks like a pasted picture, the others are
+transparent. Segment buttons like 'Nur Achsen', 'Fein', 'Grob', 'Keins': sometimes the word fits, sometimes it
+touches the edge. Tapping 'Achsen' opens a pop-up, and I hate pop-ups: a pop-up means the UX went wrong."
+
+What the recording shows (minute:second), with the cause found in the code:
+
+| When | What happens | Cause |
+|---|---|---|
+| 0:03–0:14 | Two sines and an axis cross drawn as plain ink: no offer to make a chart, so the user deletes them and inserts an empty chart from the menu | `after_sketch` only looks at a recognized `CURVE` or `LINE` shape (pen held still at the end); a plain ink stroke never gets the offer |
+| 1:32 | "Zeigerdiagramm" places a glaring white box with a grid next to the dark page | `Spec::gauss_plane()` (and `control::phasor_diagram`, built on it) keeps the legacy white background (`transparent: false`) and a coarse grid; signal and function charts are transparent without a grid |
+| 1:36 | Tapping the phasor arrow names it "Spektrum / Kurve" and offers "Fläche" | every computed curve gets the same chip name; areas are offered for arrows |
+| 1:44–2:00, 4:52–5:00 | The sine is changed (offset, period, phase); the phasor stays where it was; the user draws over it and finally erases the arrow | a transform is a one-off copy: `transform_chart` writes new sampled curves and keeps no link to its source |
+| 2:04 | The formula box opens on top of the phasor plane | the formula panel is placed without looking at neighbouring charts |
+| 2:20–2:24 | Drawing a third curve changes the hatched area from `∫(x₁ − x₂)` to `∫(x₁ − max(x₂, x₃))` | the area is recomputed against all curves below it instead of keeping the curves it was drawn between |
+| 2:52 | The spectrum lands above the visible part of the page, half off screen | `free_spot` searches the page, not the visible part; right of the source was taken |
+| 3:16, 3:32 | The kind menu (picture tiles) runs off the bottom of the screen | the menu does not flip up or scroll when there is no room below |
+| 3:48–4:00 | The "ƒ(x) Formeln" tab is drawn on top of the selection bar | the tab is painted after the bar |
+| 4:08, 6:28 | The phasor plane (after erasing its arrow) calls itself "s-Ebene" with "+ Pol ×", "+ Nullstelle ○", "H(s) = …" | `Kind::of` maps every chart with an imaginary y axis to the s-plane; there is no phasor-plane role |
+| 4:16–4:44 | On cream and squared paper the plane stays an opaque white rectangle that covers the paper | as at 1:32 |
+| 4:36–5:16 | Faint move/resize grips show as grey blobs at the corners on light paper | the faint grip look drops the icon and outline |
+| 6:36–7:04 | "Gitter: Keins · Grob · Fein · Nur Achsen": "Nur Achsen" touches the edge, "Keins" floats; "Nur Achsen" hides the numbers while both number switches stay on | `pointer::menu_segments` gives every option a fixed 54 pt cell whatever its text; grid 3 also hides numbers |
+| 7:08–7:28 | "Achsen" dims the page and opens "Achsen & Darstellung" with Cancel/Apply; the white background switch is only there; "x-Achse", "y-Achse", "von", "Spektrum frei" stay German in the English interface | `diagram_action("Achsen")` opens a modal `Dialog`; the background switch is missing from "Ansicht"; the four labels have no `en.tsv` entries |
+
+**Principles for the next round** (they apply to every chart kind, so the complex plane, s-, z-plane, Bode,
+spectrum and phasor plane stop being "different"):
+
+1. **Derived charts stay linked to their source.** A chart made by "Umwandeln" or a proposal remembers its source
+   chart, the source signals and the transform (`ln: {src, mode, ids}` on the diagram). When a source signal
+   changes (drag, typed formula, new or deleted signal), the derived curves and formula rows are recomputed and
+   replaced in place, keeping their colour and line style; while dragging at most every 100 ms, never per frame and
+   never during a stroke (only charts linked to the changed chart are touched). It is the same undo step as the
+   source change. A small chip on the derived chart ("↔ aus x(t)") shows the link, highlights the source on tap
+   and can freeze it ("Lösen"); if the source is deleted, the result stays as it is. Later: two-way, dragging a
+   phasor tip changes amplitude and phase of its sine. Older versions show the last result as before.
+2. **One look for every chart.** All kinds are transparent by default and follow the theme and paper; grid,
+   numbers, background and hand-drawn are the same switches in "Ansicht" for every kind. Existing documents keep
+   their stored background.
+3. **A chart knows what it is.** Phasor plane, s-plane, z-plane, spectrum and Bode get their own role, bar and
+   hint; a phasor is called "Zeiger X₁", has no "Fläche", and an empty phasor plane does not turn into an s-plane.
+4. **No pop-ups.** "Achsen" becomes direct work on the chart: ranges by dragging the axis ends (exists), a tick
+   number tapped becomes an inline field, everything else (numbers, π scale, log, j axis, marks, digit height,
+   background, hand-drawn) is in the "Ansicht" dropdown and applies at once, with undo instead of Cancel/Apply.
+   The modal dialog goes away.
+5. **Controls fit their words.** Segment rows size their cells to the widest label (measured), shorten or wrap
+   when the menu is too narrow, and never let a label touch the edge; "Nur Achsen" and the number switches agree.
+6. **Results land where the user looks.** New charts, formula boxes and menus stay inside the visible area, next
+   to the source (right, else below, else left), without covering another chart; tabs never cover the bar; menus
+   flip up or scroll near the screen edge.
+7. **Ink is enough.** A plain ink wave gets the same non-blocking offer as a snapped one; an axis cross drawn with
+   two strokes becomes a coordinate system.
+8. **Nothing changes behind the user's back.** An area keeps the curves it was drawn between when more curves are
+   drawn; grips stay recognizable (outlined icons) on every paper.
+
 ## 4. Architecture
 
 - `kritzel_core::signal` (new): the signal model in axis units (kind, t₀, width, height, offset, period, range),

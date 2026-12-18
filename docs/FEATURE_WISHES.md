@@ -1129,3 +1129,26 @@ Derived wishes (open):
   (two-way link), the sum and arcs follow.
 - **Measured point in Bode:** two sines give one point of H(jω); place it into a Bode pair and fit a PT1/PT2 through
   it on request.
+
+Third round, same evening (screen recording of a user test, findings with timestamps and causes in
+`docs/COORDINATE_SYSTEMS.md`, section 3.11). Next, in this order:
+- **Live link between source and derived charts** (most wanted): a phasor plane, spectrum, Bode plot or s-plane made
+  from a chart follows every change of its source signals (drag, typed formula, new or deleted signal), keeps its
+  own colours and line styles, shows "↔ aus x(t)" and can be frozen; recomputed only on a change of the linked
+  chart, at most every 100 ms while dragging, never during a stroke. Later two-way (drag a phasor, the sine follows).
+- **One look for all charts:** the complex, s-, z- and phasor plane are transparent like signal charts and follow
+  theme and paper (today a white box from the legacy default); grid, numbers, background and hand-drawn are the same
+  "Ansicht" switches for every kind.
+- **No pop-ups:** replace the modal "Achsen & Darstellung" dialog with direct work on the chart (axis ends, tick
+  numbers as inline fields) and the "Ansicht" dropdown that applies at once.
+- **A phasor plane is not an s-plane:** its own role, bar and hint; arrows named "Zeiger X₁" without "Fläche"; an
+  empty phasor plane keeps its role.
+- **Segment rows that fit their words:** measured cell widths instead of a fixed 54 pt; "Nur Achsen" and the number
+  switches agree.
+- **Placement:** results, formula boxes and menus stay in the visible area beside the source, never over another
+  chart; the "ƒ(x) Formeln" tab never covers the bar; the kind menu flips up or scrolls at the screen edge.
+- **Offer for plain ink:** a freehand ink wave gets the chart offer like a snapped one; two crossing strokes become a
+  coordinate system.
+- **Stable areas:** a hatched area keeps the curves it was drawn between when a new curve is drawn into the chart.
+- **Grips on light paper** as outlined icons, not grey blobs; English entries for "x-Achse", "y-Achse", "von",
+  "Spektrum frei".
