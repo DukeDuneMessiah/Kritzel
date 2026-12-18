@@ -1010,7 +1010,7 @@ impl Editor {
         };
         self.sel = if tapped {
             let hit = self
-                .chart_target([poly[0], poly[1]], if finger { 18. } else { 10. })
+                .chart_pick([poly[0], poly[1]], if finger { 18. } else { 10. })
                 .or_else(|| {
                     self.query_scene()
                         .tap(poly[0], poly[1], tap_options)

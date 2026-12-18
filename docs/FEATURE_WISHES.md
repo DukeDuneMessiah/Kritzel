@@ -1064,3 +1064,68 @@ Goal: refine navigation, imports and version history in Kritzel's own "Ruhiges P
   recently used notebook in the same folder, then of the storage location, instead of the fixed default. It came with the
   iPad Workspace view (removed again, see `AGENTS.md`, "One app, not one per developer"), where it only applied to that
   view. Wanted later as an ordinary setting next to "Neue Hefte" that every view respects, not as a mode branch.
+
+## 2026-12-18: Coordinate systems with the pen, picture menus, phasors and control engineering
+
+User feedback: "With the pen I cannot reliably lengthen, resize and drag the coordinate system. The menu of a selected
+coordinate system is not intuitive and not pretty. With two sine curves I want to say: make me a transfer function,
+show it in polar form and in the complex plane. Make the coordinate system the universal tool for higher mathematics
+and electrical engineering: complex plane, transfer functions, phase shift, Fourier, z- and s-transform, signals and
+systems, control engineering, with perfect UX." Design and state in `docs/COORDINATE_SYSTEMS.md`, section 3.9.
+
+Done:
+- Pen grips for charts: move (top left), resize width and height on their own (bottom right), axis ends as pills
+  grabbed short of the arrow tip, half steps, a ghost line while dragging, grips visible on hover.
+- Picture menus: chart kinds and signal forms as tiles with small pictures; bar buttons with picture or icon and a short
+  name; "Ansicht" with a segmented grid row and switches; short hints.
+- Two sines → `H(jω) = Y/X` at their frequency: polar, exponential and cartesian form, dB, lead/lag and `Δt`, phasor
+  diagram in the complex plane (phasors as arrows, `H` dashed, `Δφ` as an arc); fundamental for other periodic forms.
+- H(s) → Nyquist plot with phase and gain margin and closed-loop stability, step response with final value,
+  overshoot, rise and settling time, closed loop `T = H/(1 + H)` as a new s-plane.
+
+Derived wishes (open, roughly in order of value per effort):
+- **Root locus** over a gain K for an s-plane (poles of `den + K·num` while K runs), with K readable by dragging along
+  the locus.
+- **Phasor arithmetic and impedances:** add two phasors in the diagram (parallelogram), `Z = R + jωL + 1/(jωC)` typed or
+  from drawn components, current and voltage phasors of a series/parallel circuit, power triangle (P, Q, S, cos φ).
+- **Convolution and correlation** of two signals beside them (`rect ∗ rect = triangle`, discrete `y = x ∗ h`),
+  with the mirrored, shifted operand shown while dragging τ.
+- **Bode markers:** corner frequencies, −3 dB point, phase and gain margin drawn into a Bode pair, asymptotes on demand.
+- **PID and standard blocks:** pick P, PI, PD, PID, PT1, PT2, IT1, dead time (Padé) with sliders; writes `H(s)` and
+  updates Bode, Nyquist and step response beside it.
+- **Lead/lag between curves on the time chart:** drag a measuring bracket between two zero crossings, it shows `Δt`
+  and `Δφ` (the inverse of the phasor view).
+- **Fourier series:** coefficients aₙ, bₙ or cₙ of a periodic signal as stems beside it, partial sums with a slider
+  (Gibbs).
+- **Laplace/z table lookup in the formula box:** the transform of a recognized signal (`e^(−at)·ε(t) ○—● 1/(s + a)`)
+  as a row.
+- **Sampling and aliasing:** x(t) → x[k] with a chosen Ts, the periodic spectrum, reconstruction.
+- **State space:** `ẋ = Ax + Bu` typed as a small matrix, poles = eigenvalues, step response.
+- **Complex numbers on their own:** a point drawn into the complex plane shows `a + jb`, `r∠φ`, `r·e^{jφ}`; conjugate,
+  sum and product of two points with arrows.
+
+Second round, same day ("I often hit the function when I wanted to resize the chart; a drawn sine must ask whether it
+is y or which time range; with two sines it should guess H(jω) or Bode; with three sines show their phase shifts").
+Design in `docs/COORDINATE_SYSTEMS.md`, section 3.10.
+
+Done:
+- First the whole, then the part: the first tap on anything in a chart selects the chart, the second tap on a curve
+  selects that curve; dragging on a curve that is not selected moves the whole chart; the chart's visible handles win
+  over a selected curve's line; hidden handles no longer catch the pen.
+- A drawn wave asks for its kind and then its axis (ωt in π, t in ms at 50 Hz, t in s, without unit; y(x) with x in
+  π); "In Koordinatensystem ▾" offers the same choices.
+- Proposals in the bar (wand icon): two sines → `H(jω) = x₂/x₁` and phasors, three → phasor diagram first, input and
+  response → Bode, one sine → phasor, otherwise the spectrum; s-plane → Bode and step response.
+- Phasor diagram of any number of sines: shifts against the first as arcs, the sum phasor (superposition), a zero
+  sum and the symmetric three-phase system named.
+
+Derived wishes (open):
+- **Units through the transforms:** a time axis `t/ms` gives a spectrum in `f/kHz`, `t/µs` → `f/MHz`; the Bode plot of
+  two signals in Hz of that unit.
+- **Line-to-line voltages:** for three phasors, `U₁₂ = U₁ − U₂` (√3 and +30°) and the star/delta picture on request.
+- **Propose without selecting:** after drawing the second sine of one frequency into a chart, a short offer bubble
+  (like the one after a sketch) with `H(jω)` and `Zeiger`, ignorable.
+- **Drag a phasor:** dragging a phasor tip in the diagram changes amplitude and phase of its sine in the time chart
+  (two-way link), the sum and arcs follow.
+- **Measured point in Bode:** two sines give one point of H(jω); place it into a Bode pair and fit a PT1/PT2 through
+  it on request.

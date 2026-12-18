@@ -312,7 +312,7 @@ impl Spec {
             ChartRole::UnitCircle
         } else if self.bode != 0 {
             ChartRole::Bode
-        } else if self.x_pi
+        } else if (self.x_pi && !matches!(self.x_name.as_str(), "ωt" | "x" | "φ" | "θ"))
             || matches!(self.x_name.as_str(), "f" | "ω" | "Ω")
             || self.y_name.contains("|X")
             || self.y_name.contains("|H")

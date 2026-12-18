@@ -104,6 +104,17 @@ pub(super) struct SelScale {
     targets: HashSet<String>,
     /// Side handle: only this axis (0 = x, 1 = y) is squeezed or stretched; corners keep the proportions.
     axis: Option<usize>,
+    /// The size handle of a coordinate system (`chart_grips`): width and height follow the pointer each on its own,
+    /// `factor` is then the stretch in x and this one the stretch in y. The smallest size is kept in `min`.
+    free: Option<FreeStretch>,
+}
+
+#[derive(Clone, Copy)]
+struct FreeStretch {
+    factor_y: f64,
+    min: (f64, f64),
+    /// Where the handle was pressed: the corner moves by as much as the pointer since then.
+    press: (f64, f64),
 }
 
 impl SelScale {
@@ -113,6 +124,11 @@ impl SelScale {
             anchor_y: self.anchor.1,
             ..Default::default()
         };
+        if let Some(free) = self.free {
+            tf.stretch_x = self.factor;
+            tf.stretch_y = free.factor_y;
+            return tf;
+        }
         match self.axis {
             None => tf.scale = self.factor,
             Some(0) => tf.stretch_x = self.factor,
@@ -439,6 +455,7 @@ impl Editor {
     fn sel_corner(&self, x: f64, y: f64, reach: f64) -> Option<((f64, f64), (f64, f64))> {
         if self.sel.is_empty()
             || self.object_touch.is_some()
+            || self.selected_coordinate_system().is_some()
             || self.selected_touch_shape().is_some()
             || self.selected_touch_image().is_some()
         {
@@ -461,6 +478,7 @@ impl Editor {
         // Same conditions as for the corners; a corner within reach comes first.
         if self.sel.is_empty()
             || self.object_touch.is_some()
+            || self.selected_coordinate_system().is_some()
             || self.selected_touch_shape().is_some()
             || self.selected_touch_image().is_some()
             || self.sel_corner(x, y, reach).is_some()
@@ -711,6 +729,46 @@ impl Editor {
             factor: 1.0,
             targets,
             axis,
+            free: None,
+        });
+        self.sel_bar = None;
+        true
+    }
+
+    /// The size handle of the selected coordinate system (`kritzel_core::chart_grips`): its top left corner stays,
+    /// the bottom right corner follows the pointer. Width and height change each on its own (`proportional`: one
+    /// factor for both, for planes where a circle must stay round); what lies in the chart comes along, and its
+    /// signals are redrawn on the stretched axes when the drag ends (`signal::follow`). Never smaller than
+    /// `min` (width, height in page points).
+    pub(super) fn start_chart_resize(
+        &mut self,
+        x: f32,
+        y: f32,
+        proportional: bool,
+        min: (f64, f64),
+    ) -> bool {
+        let Some(b) = self.sel_bounds() else {
+            return false;
+        };
+        let targets = self.sel_targets();
+        if targets.is_empty() {
+            return false;
+        }
+        let anchor = (b.l, b.t);
+        let corner = (b.r, b.b);
+        let start = dist(anchor, (x as f64, y as f64)).max(1.0);
+        self.pointer.scale = Some(SelScale {
+            anchor,
+            corner,
+            start,
+            factor: 1.0,
+            targets,
+            axis: None,
+            free: (!proportional).then_some(FreeStretch {
+                factor_y: 1.0,
+                min,
+                press: (x as f64, y as f64),
+            }),
         });
         self.sel_bar = None;
         true
@@ -757,6 +815,26 @@ impl Editor {
             return false;
         };
         let at = (x as f64, y as f64);
+        if let Some(free) = scale.free {
+            let (anchor, corner) = (scale.anchor, scale.corner);
+            let along = |a: usize, min: f64| {
+                let extent = [corner.0 - anchor.0, corner.1 - anchor.1][a];
+                if extent.abs() < 1e-6 {
+                    return 1.0;
+                }
+                let moved = [at.0 - free.press.0, at.1 - free.press.1][a];
+                ((extent + moved) / extent).clamp(min / extent.abs(), 20.0)
+            };
+            let (fx, fy) = (along(0, free.min.0), along(1, free.min.1));
+            if let Some(scale) = &mut self.pointer.scale {
+                scale.factor = fx;
+                scale.free = Some(FreeStretch {
+                    factor_y: fy,
+                    ..free
+                });
+            }
+            return true;
+        }
         let now = match scale.axis {
             None => dist(scale.anchor, at),
             Some(axis) => [at.0 - scale.anchor.0, at.1 - scale.anchor.1][axis],
@@ -825,7 +903,10 @@ impl Editor {
             return false;
         }
         let scale = self.pointer.scale.take().expect("Skalieren läuft");
-        if (scale.factor - 1.0).abs() < 1e-3 {
+        let unchanged_y = scale
+            .free
+            .is_none_or(|free| (free.factor_y - 1.0).abs() < 1e-3);
+        if (scale.factor - 1.0).abs() < 1e-3 && unchanged_y {
             return true;
         }
         let command = Command::Transform {
@@ -1310,9 +1391,11 @@ impl Editor {
             && let Some(b) = self.sel_frame()
         {
             let previewing = self.selection_preview().is_some();
+            // A coordinate system has its own handles (move, size, axis ends: `editor_signal`).
             if !previewing
                 && self.selected_touch_shape().is_none()
                 && self.selected_touch_image().is_none()
+                && self.selected_coordinate_system().is_none()
             {
                 for (x, y) in [(b.l, b.t), (b.r, b.t), (b.r, b.b), (b.l, b.b)] {
                     let c = view.to_screen(x as f32, y as f32);

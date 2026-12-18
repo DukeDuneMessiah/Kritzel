@@ -231,6 +231,12 @@ pub enum Transform {
     SBode,
     /// s-plane → impulse response h(t).
     SImpulse,
+    /// s-plane → step response y(t) with final value, overshoot, rise and settling time.
+    SStep,
+    /// s-plane → Nyquist curve H(jω) in the complex plane with the stability margins.
+    SNyquist,
+    /// s-plane → the closed loop T = H/(1 + H) as a new s-plane.
+    SClosedLoop,
     /// Two signals → Bode of H = output / input (indices into the chart's signals).
     TransferBode { input: usize, output: usize },
 }
@@ -248,6 +254,9 @@ impl Transform {
             Transform::ZBode | Transform::SBode => "Bode-Diagramm",
             Transform::PhaseResponse => "Phasengang ∠H(Ω)",
             Transform::SImpulse => "Impulsantwort h(t)",
+            Transform::SStep => "Sprungantwort y(t)",
+            Transform::SNyquist => "Ortskurve (Nyquist)",
+            Transform::SClosedLoop => "Geschlossener Regelkreis",
             Transform::TransferBode { .. } => "Bode-Diagramm H = Y/X",
         }
     }
@@ -271,7 +280,13 @@ pub fn transforms(spec: &Spec, signals: usize, single: bool) -> Vec<Transform> {
         }
         Kind::Complex => {
             if !spec.poles.is_empty() || !spec.zeros.is_empty() {
-                out.extend([Transform::SBode, Transform::SImpulse]);
+                out.extend([
+                    Transform::SBode,
+                    Transform::SNyquist,
+                    Transform::SImpulse,
+                    Transform::SStep,
+                    Transform::SClosedLoop,
+                ]);
             }
         }
         Kind::Time | Kind::Function | Kind::Sequence if signals > 0 => {
@@ -291,6 +306,85 @@ pub fn transforms(spec: &Spec, signals: usize, single: bool) -> Vec<Transform> {
         }
         _ => {}
     }
+    out
+}
+
+/// A next step the app proposes for the signals of a chart (user feedback 2026-12-18: "two sines are on it – what
+/// does he want now? Probably …"). The UI shows them as highlighted buttons beside "Umwandeln".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Suggestion {
+    /// Phasor diagram of these signals (indices), with the phase shifts between them and their sum.
+    Phasors(Vec<usize>),
+    /// `H(jω) = output / input` at the common frequency (indices of input and output).
+    PhasorTransfer(usize, usize),
+    /// A transform of the menu.
+    Transform(Transform),
+}
+
+/// What the user most likely wants next with these signals of a chart, best first, at most two: sines of one
+/// frequency → their transfer function and phasors (three and more: the phasors with all phase shifts first); an
+/// input and a response → the Bode plot of H = Y/X; one sine → its phasor; anything else → its spectrum; an s-plane
+/// → Bode and step response; a z-plane → Bode and impulse response. Made on request, never per frame.
+pub fn suggest(spec: &Spec, shapes: &[&crate::model::Shape]) -> Vec<Suggestion> {
+    let kind = Kind::of(spec);
+    let options = transforms(spec, shapes.len(), false);
+    let mut out = Vec::new();
+    let offer = |t: Transform, out: &mut Vec<Suggestion>| {
+        if options.contains(&t) {
+            out.push(Suggestion::Transform(t));
+        }
+    };
+    match kind {
+        Kind::Time | Kind::Function => {
+            let phasors = crate::phasor::phasors(shapes);
+            // The largest group of one frequency (the first on a tie).
+            let mut group: Vec<usize> = Vec::new();
+            for (_, p) in &phasors {
+                let g: Vec<usize> = phasors
+                    .iter()
+                    .filter(|(_, q)| q.same_frequency(p))
+                    .map(|(j, _)| *j)
+                    .collect();
+                if g.len() > group.len() {
+                    group = g;
+                }
+            }
+            if group.len() >= 3 {
+                out.push(Suggestion::Phasors(group.clone()));
+                out.push(Suggestion::PhasorTransfer(group[0], group[1]));
+            } else if group.len() == 2 {
+                out.push(Suggestion::PhasorTransfer(group[0], group[1]));
+                out.push(Suggestion::Phasors(group));
+            } else {
+                // An input and its response (not two sines of different frequencies): H = Y/X as a Bode plot.
+                let periodic = |i: usize| phasors.iter().any(|(j, _)| *j == i);
+                if let Some(t) = options.iter().copied().find(|t| {
+                    matches!(t, Transform::TransferBode { input, output }
+                        if !(periodic(*input) && periodic(*output)))
+                }) {
+                    out.push(Suggestion::Transform(t));
+                }
+                if shapes.len() == 1 && phasors.first().is_some_and(|(_, p)| p.exact) {
+                    out.push(Suggestion::Phasors(vec![0]));
+                }
+                offer(Transform::Spectrum, &mut out);
+            }
+        }
+        Kind::Sequence => offer(Transform::Spectrum, &mut out),
+        Kind::Spectrum | Kind::SpectrumFree | Kind::SpectrumNorm => {
+            offer(Transform::Inverse, &mut out)
+        }
+        Kind::Complex => {
+            offer(Transform::SBode, &mut out);
+            offer(Transform::SStep, &mut out);
+        }
+        Kind::ZPlane => {
+            offer(Transform::ZBode, &mut out);
+            offer(Transform::ImpulseResponse, &mut out);
+        }
+        Kind::BodeMagnitude | Kind::BodePhase => {}
+    }
+    out.truncate(2);
     out
 }
 
@@ -321,6 +415,115 @@ pub fn offer_spec(spec: &Spec, kind: Kind) -> (Spec, f64) {
         _ => next.x_pi = false,
     }
     (next, scale)
+}
+
+/// The x axis for a drawn periodic wave (user feedback 2026-12-18: when a drawn sine becomes a coordinate system,
+/// ask whether it is y(x) or a time signal, and on which time scale).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaveAxis {
+    /// The angle ωt (or x) in multiples of π: one period is 2π, ticks every π/2. The usual axis for phase shifts.
+    Angle,
+    /// t in milliseconds, one period 20 ms (50 Hz mains).
+    Mains,
+    /// t in seconds, one period 1 s.
+    Seconds,
+    /// As drawn: one period is two units.
+    Plain,
+}
+
+impl WaveAxis {
+    /// Choices for a time signal x(t), the most used first.
+    pub const TIME: [WaveAxis; 4] = [
+        WaveAxis::Angle,
+        WaveAxis::Mains,
+        WaveAxis::Seconds,
+        WaveAxis::Plain,
+    ];
+    /// Choices for a function y(x).
+    pub const FUNCTION: [WaveAxis; 2] = [WaveAxis::Angle, WaveAxis::Plain];
+
+    /// The choices for a kind (empty: the kind asks nothing more).
+    pub fn choices(kind: Kind) -> &'static [WaveAxis] {
+        match kind {
+            Kind::Time => &Self::TIME,
+            Kind::Function => &Self::FUNCTION,
+            _ => &[],
+        }
+    }
+
+    /// Short name on its chip (German).
+    pub fn label(self, kind: Kind) -> &'static str {
+        match self {
+            WaveAxis::Angle if kind == Kind::Function => "x in π",
+            WaveAxis::Angle => "ωt in π",
+            WaveAxis::Mains => "t in ms · 50 Hz",
+            WaveAxis::Seconds => "t in s · T = 1 s",
+            WaveAxis::Plain => "ohne Einheit",
+        }
+    }
+
+    /// What it gives (German).
+    pub fn hint(self, kind: Kind) -> &'static str {
+        match self {
+            WaveAxis::Angle if kind == Kind::Function => {
+                "y = sin(x): Periode 2π, Achse 0, π/2, π …"
+            }
+            WaveAxis::Angle => "Periode 2π, Achse 0, π/2, π … – gut für Phasenverschiebungen",
+            WaveAxis::Mains => "Periode 20 ms (Netz, 50 Hz), Achse t/ms",
+            WaveAxis::Seconds => "Periode 1 s, Achse t/s",
+            WaveAxis::Plain => "Periode 2, Achse ohne Einheit",
+        }
+    }
+
+    /// One period in the new axis units, and the tick step.
+    fn period_and_step(self) -> (f64, f64) {
+        match self {
+            WaveAxis::Angle => (2.0 * PI, FRAC_PI_2),
+            WaveAxis::Mains => (20.0, 5.0),
+            WaveAxis::Seconds => (1.0, 0.25),
+            WaveAxis::Plain => (2.0, 0.5),
+        }
+    }
+
+    /// The x axis name for a kind.
+    fn x_name(self, kind: Kind) -> &'static str {
+        match (self, kind) {
+            (_, Kind::Function) => "x",
+            (WaveAxis::Angle, _) => "ωt",
+            (WaveAxis::Mains, _) => "t/ms",
+            (WaveAxis::Seconds, _) => "t/s",
+            (WaveAxis::Plain, _) => "t",
+        }
+    }
+}
+
+/// The chart and signal of a drawn periodic wave on the chosen x axis (`WaveAxis`): the axis is stretched so one
+/// period becomes the axis' period, starts and ends on whole ticks and gets the matching names; on the angle axis the
+/// phase snaps to 15°. `Plain` keeps the drawn numbers. Returns the new spec and signal.
+pub fn wave_axis(spec: &Spec, sig: Signal, kind: Kind, axis: WaveAxis) -> (Spec, Signal) {
+    let (mut next, scale) = offer_spec(spec, kind);
+    let sig = scaled(sig, scale);
+    let Some(period) = sig.period.filter(|p| *p > 0.0 && p.is_finite()) else {
+        return (next, sig);
+    };
+    if axis == WaveAxis::Plain {
+        return (next, sig);
+    }
+    let (target, step) = axis.period_and_step();
+    let factor = target / period;
+    next.x = Axis {
+        min: (next.x.min * factor / step).floor() * step,
+        max: (next.x.max * factor / step).ceil() * step,
+        step,
+    };
+    next.x_pi = axis == WaveAxis::Angle;
+    next.x_name = axis.x_name(kind).into();
+    let mut sig = scaled(sig, factor);
+    if axis == WaveAxis::Angle {
+        let snap = target / 24.0;
+        sig.t0 = ((sig.t0 / snap).round() * snap).rem_euclid(target);
+    }
+    (next, sig)
 }
 
 /// The signal stretched along t by `scale` (to go with `offer_spec`).
@@ -414,6 +617,123 @@ mod tests {
         z.poles.push([0.5, 0.0]);
         assert!(transforms(&z, 0, false).contains(&Transform::ZBode));
         assert!(transforms(&Spec::bode_magnitude(), 3, false).is_empty());
+    }
+
+    fn sine(amp: f64, t0: f64, period: f64, id: &str) -> crate::model::Shape {
+        let chart = crate::signal::tests::chart();
+        let axes = Axes::of(&chart).unwrap();
+        Signal {
+            form: Form::Sine,
+            t0,
+            width: 1.0,
+            height: amp,
+            base: 0.0,
+            period: Some(period),
+            from: None,
+            to: None,
+        }
+        .shape(&axes, id.into(), "BALLPOINT", 0, 2.0)
+    }
+
+    #[test]
+    fn suggestions_follow_what_is_in_the_chart() {
+        let spec = Spec::signal();
+        let (a, b, c) = (
+            sine(1.0, 0.0, 2.0, "a"),
+            sine(0.5, 0.25, 2.0, "b"),
+            sine(1.0, 0.5, 2.0, "c"),
+        );
+        // Two sines of one frequency: H(jω) first, then the phasors.
+        assert_eq!(
+            suggest(&spec, &[&a, &b]),
+            vec![
+                Suggestion::PhasorTransfer(0, 1),
+                Suggestion::Phasors(vec![0, 1])
+            ]
+        );
+        // Three: all phasors with their shifts first.
+        assert_eq!(
+            suggest(&spec, &[&a, &b, &c])[0],
+            Suggestion::Phasors(vec![0, 1, 2])
+        );
+        // One sine: its phasor and its spectrum.
+        assert_eq!(
+            suggest(&spec, &[&a]),
+            vec![
+                Suggestion::Phasors(vec![0]),
+                Suggestion::Transform(Transform::Spectrum)
+            ]
+        );
+        // Two sines of different frequencies: no H = Y/X between them, only the spectrum.
+        let d = sine(1.0, 0.0, 3.0, "d");
+        assert_eq!(
+            suggest(&spec, &[&a, &d]),
+            vec![Suggestion::Transform(Transform::Spectrum)]
+        );
+        // A pulse and a sine: input and response.
+        let chart = crate::signal::tests::chart();
+        let axes = Axes::of(&chart).unwrap();
+        let pulse = Signal::new(Form::Rect, 1.0, 1.0).shape(&axes, "p".into(), "BALLPOINT", 0, 2.0);
+        assert_eq!(
+            suggest(&spec, &[&pulse, &d])[0],
+            Suggestion::Transform(Transform::TransferBode {
+                input: 0,
+                output: 1
+            })
+        );
+        // An s-plane with a pole: Bode and step response; a Bode chart: nothing.
+        let mut s_plane = Kind::Complex.spec();
+        s_plane.poles = vec![[-1.0, 0.0]];
+        assert_eq!(
+            suggest(&s_plane, &[]),
+            vec![
+                Suggestion::Transform(Transform::SBode),
+                Suggestion::Transform(Transform::SStep)
+            ]
+        );
+        assert!(suggest(&Kind::BodeMagnitude.spec(), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_drawn_wave_gets_the_chosen_time_axis() {
+        let spec = Spec::signal();
+        // One period was drawn as 2 units, starting a quarter period late.
+        let sig = Signal {
+            form: Form::Sine,
+            t0: 0.52,
+            width: 2.0,
+            height: 1.0,
+            base: 0.0,
+            period: Some(2.0),
+            from: None,
+            to: None,
+        };
+        let (angle, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Angle);
+        assert!(angle.x_pi && angle.x_name == "ωt");
+        assert!((s.period.unwrap() - 2.0 * PI).abs() < 1e-12);
+        assert!((angle.x.step - FRAC_PI_2).abs() < 1e-12);
+        // Starts on a whole tick, and the phase snapped to 15°: 0.52 of 2 → 93.6° → 90° = π/2.
+        assert!((angle.x.min / FRAC_PI_2 - (angle.x.min / FRAC_PI_2).round()).abs() < 1e-9);
+        assert!((s.t0 - FRAC_PI_2).abs() < 1e-9, "{}", s.t0);
+        assert_eq!(
+            Kind::of(&angle),
+            Kind::Time,
+            "a π axis over ωt is still a time signal"
+        );
+        let (mains, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Mains);
+        assert_eq!((mains.x_name.as_str(), mains.x.step), ("t/ms", 5.0));
+        assert!((s.period.unwrap() - 20.0).abs() < 1e-9);
+        assert_eq!(Kind::of(&mains), Kind::Time);
+        let (f, s) = wave_axis(&spec, sig, Kind::Function, WaveAxis::Angle);
+        assert!(f.x_pi && f.x_name == "x" && f.y_name == "y");
+        assert_eq!(
+            Kind::of(&f),
+            Kind::Function,
+            "y = sin(x) with x in π is a function"
+        );
+        assert!((s.period.unwrap() - 2.0 * PI).abs() < 1e-12);
+        let (plain, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Plain);
+        assert_eq!((plain.x, s), (spec.x, sig));
     }
 
     #[test]

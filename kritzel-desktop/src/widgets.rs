@@ -301,8 +301,13 @@ pub(crate) fn text_field(
 /// One row of controls, all centered on the same line, [`row_height`] tall (egui's `ui.horizontal` centers a label
 /// against the row height known when the label is placed, so it sits too high next to chips).
 pub(crate) fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    row_of(ui, row_height(), add)
+}
+
+/// A [`row`] of another height (a lower follow-up line under a row, such as a formula's further forms).
+pub(crate) fn row_of<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), row_height()),
+        vec2(ui.available_width(), height),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -501,6 +506,88 @@ pub(crate) fn option_card(
     let title_h = title_g.size().y;
     p.galley(pos2(x, r.top() + 13.0), title_g, th.ink);
     p.galley(pos2(x, r.top() + 15.0 + title_h), detail_g, th.muted);
+    resp
+}
+
+/// A tile with a small picture above its name (and an optional hint below), for choosing among things that are
+/// easier to recognize than to read: signal forms, kinds of coordinate systems (2026-12-18). `paint` draws the
+/// picture into the given rect in the given color. Chosen: accent border and tint; not enabled: greyed, no click.
+/// Tiles of one menu share `size` so they line up in a grid (`ui.horizontal_wrapped`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn picture_tile(
+    ui: &mut Ui,
+    th: &Theme,
+    size: egui::Vec2,
+    title: &str,
+    hint: &str,
+    on: bool,
+    enabled: bool,
+    paint: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (r, resp) = ui.allocate_exact_size(size, sense);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, on, crate::i18n::tx(title))
+    });
+    let p = ui.painter();
+    let radius = CornerRadius::same(12);
+    if on {
+        p.rect_filled(r, radius, th.acc.gamma_multiply(0.12));
+    } else if resp.hovered() && enabled {
+        p.rect_filled(r, radius, th.hover());
+    }
+    p.rect_stroke(
+        r.shrink(0.5),
+        radius,
+        if on {
+            Stroke::new(1.5, th.acc)
+        } else {
+            Stroke::new(1.0, th.line2)
+        },
+        StrokeKind::Inside,
+    );
+    let fade = if enabled { 1.0 } else { 0.45 };
+    let ink = if on { th.acc } else { th.ink }.gamma_multiply(fade);
+    // The hint wraps to at most two centred lines inside the tile instead of running past its edges.
+    let hint_g = (!hint.is_empty()).then(|| {
+        let mut job = egui::text::LayoutJob::simple(
+            crate::i18n::tx(hint).to_string(),
+            font(10.5, W::Regular),
+            th.muted.gamma_multiply(fade),
+            r.width() - 12.0,
+        );
+        job.wrap.max_rows = 2;
+        job.halign = egui::Align::Center;
+        ui.fonts_mut(|f| f.layout_job(job))
+    });
+    let hint_h = hint_g.as_ref().map_or(0.0, |g| g.size().y + 1.0);
+    let title_g = p.layout(
+        crate::i18n::tx(title),
+        font(12.5, if on { W::Semi } else { W::Medium }),
+        ink,
+        r.width() - 10.0,
+    );
+    let text_h = title_g.size().y + hint_h;
+    let picture = Rect::from_min_max(
+        pos2(r.left() + 10.0, r.top() + 8.0),
+        pos2(r.right() - 10.0, r.bottom() - text_h - 10.0),
+    );
+    if picture.height() > 6.0 {
+        paint(p, picture, ink);
+    }
+    let title_at = pos2(
+        r.center().x - title_g.size().x / 2.0,
+        picture.bottom() + 4.0,
+    );
+    p.galley(title_at, title_g, ink);
+    if let Some(g) = hint_g {
+        let y = r.bottom() - 6.0 - g.size().y;
+        p.galley(pos2(r.center().x, y), g, th.muted);
+    }
     resp
 }
 

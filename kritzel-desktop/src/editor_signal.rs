@@ -3,6 +3,7 @@
 //! (height, width, period, shift, range) with the values shown while dragging, drag the axis ends to make the axes
 //! longer. No dialogs; the computation is in the core (`kritzel_core::signal`, `kritzel_core::signal_recognition`).
 use super::*;
+use kritzel_core::chart_grips::{self, ChartGrip};
 use kritzel_core::diagram::{self, Spec};
 use kritzel_core::model::{Diagram, Shape as DocShape};
 use kritzel_core::signal::{self, Axes, Form, Role, Shade, Signal};
@@ -14,6 +15,9 @@ const REACH_PEN: f64 = 12.0;
 const REACH_FINGER: f64 = 24.0;
 /// Values snap to steps at least this far apart on screen while dragging.
 const DRAG_SNAP_PX: f64 = 12.0;
+/// Smallest size of a coordinate system on the page (points), for the size handle.
+const CHART_MIN_W: f64 = 120.0;
+const CHART_MIN_H: f64 = 90.0;
 /// How long the offer to turn a sketch into a coordinate system stays: it has a choice of kinds, so a little longer
 /// than the one-button hints.
 const OFFER_MS: u64 = 4000;
@@ -24,6 +28,9 @@ const LINE_OFFER_MS: u64 = 2500;
 pub(super) struct SignalState {
     /// The x/y coordinate systems of the open page with their signals: page id, change generation, charts.
     charts: Option<(String, u64, Vec<ChartInfo>)>,
+    /// What the bar proposes for a chart's signals (`signal_domain::suggest`): chart id, change generation, list.
+    /// Made once per change, not per frame (phasors of non-sines need a short DFT).
+    suggestions: Option<(String, u64, Vec<signal_domain::Suggestion>)>,
     drag: Option<Drag>,
     /// Last signal contact in axis units. Hover never moves an already selected set of handles.
     contact: Option<(String, f64)>,
@@ -90,6 +97,16 @@ pub(super) struct ChartOffer {
     undo: usize,
     until: u64,
     at: [f64; 2],
+    /// A drawn wave: the kind tapped first; the offer then asks for its x axis (`WaveAxis`).
+    kind: Option<Kind>,
+}
+
+/// What was tapped in the offer after a sketch.
+enum OfferPick {
+    /// A kind: done, or for a wave the second question.
+    Kind(Kind),
+    /// The x axis of a wave in that kind.
+    Axis(Kind, signal_domain::WaveAxis),
 }
 
 /// A coordinate system of the open page and the signals in it (cached per change).
@@ -198,6 +215,15 @@ enum TransformMode {
         input: String,
         output: String,
     },
+    /// Phasor diagram of these periodic signals (shape ids); with a pair (input, output) also H(jω) = Y/X at their
+    /// frequency in polar, exponential and cartesian form.
+    Phasors {
+        ids: Vec<String>,
+        pair: Option<(String, String)>,
+    },
+    SPlaneStep,
+    SPlaneNyquist,
+    SPlaneClosedLoop,
 }
 
 struct SignalDrag {
@@ -219,20 +245,16 @@ struct SignalDrag {
     stepped: bool,
 }
 
-/// An end of an axis: the arrow tips make the axis longer, the other ends reach into negative values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AxisEnd {
-    XMax,
-    XMin,
-    YMax,
-    YMin,
-}
+pub(super) use kritzel_core::chart_grips::AxisEnd;
 
 struct AxisDrag {
     id: String,
     end: AxisEnd,
     /// Page point where it was grabbed.
     grab: [f64; 2],
+    /// Page point of the pointer now: a dashed line runs from the axis end to it, so the pull shows before the
+    /// range reaches the next step.
+    at: [f64; 2],
     /// The chart, its signals and its filled areas when grabbed.
     chart: Diagram,
     signals: Vec<DocShape>,
@@ -328,13 +350,21 @@ impl Editor {
     fn focus_at(&mut self, p: [f64; 2]) {
         let zoom = f64::from(self.zoom.max(0.05));
         let (pad, near_reach) = (30.0 / zoom, 40.0 / zoom);
+        // The frame with room for the move and size handles on its corners counts too (2026-12-18), so the
+        // handles stay while the pen goes to them.
+        let corner_room = 24.0 / zoom;
         let found = self
             .chart_cache()
             .iter()
             .rev()
             .find(|c| {
-                c.axes
-                    .contains(p, pad + diagram::eff_size(c.axes.geo()) * 0.8)
+                let g = c.axes.geo();
+                c.axes.contains(p, pad + diagram::eff_size(g) * 0.8)
+                    || (g.rot == 0.0
+                        && p[0] >= g.x - corner_room
+                        && p[0] <= g.x + g.w + corner_room
+                        && p[1] >= g.y - corner_room
+                        && p[1] <= g.y + g.h + corner_room)
             })
             .map(|c| {
                 let near = c
@@ -1034,12 +1064,53 @@ impl Editor {
         self.invalidate_shapes();
     }
 
-    /// Closest visible path wins before either axis, independent of the order in the file.
+    /// What a pen tap at (x, y) selects in a coordinate system (`chart_pick`).
     pub(super) fn signal_tap_target(&mut self, x: f64, y: f64) -> Option<String> {
-        self.chart_target([x, y], 10.)
+        self.chart_pick([x, y], 10.)
     }
 
+    /// What a tap selects in a coordinate system: first the whole chart, also on a curve; a curve only once its
+    /// chart or another curve of it is selected (user feedback 2026-12-18: moving or resizing the chart picked up a
+    /// curve by accident; "first the whole, then the part", as with charts in office programs). The bar's
+    /// "▦ Diagramm" segment goes back up.
+    pub(super) fn chart_pick(&mut self, p: [f64; 2], pixels: f64) -> Option<String> {
+        let (hit, chart) = self.chart_hit(p, pixels)?;
+        Some(if hit == chart || self.inside_chart(&chart) {
+            hit
+        } else {
+            chart
+        })
+    }
+
+    /// Whether the selection is this chart or one of its curves.
+    pub(super) fn inside_chart(&mut self, chart: &str) -> bool {
+        let [id] = self.sel.as_slice() else {
+            return false;
+        };
+        let id = id.clone();
+        id == chart
+            || self
+                .chart_cache()
+                .iter()
+                .any(|c| c.axes.id() == chart && c.signals.iter().any(|s| s.id == id))
+    }
+
+    /// The coordinate system a curve belongs to (a chart's own id gives the chart).
+    pub(super) fn owning_chart(&mut self, id: &str) -> Option<String> {
+        self.chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == id || c.signals.iter().any(|s| s.id == id))
+            .map(|c| c.axes.id().to_owned())
+    }
+
+    /// The nearest curve or axis line at `p`: closest visible path wins before either axis, independent of the order
+    /// in the file.
     pub(super) fn chart_target(&mut self, p: [f64; 2], pixels: f64) -> Option<String> {
+        self.chart_hit(p, pixels).map(|(hit, _)| hit)
+    }
+
+    /// Like `chart_target`, with the chart the hit belongs to.
+    fn chart_hit(&mut self, p: [f64; 2], pixels: f64) -> Option<(String, String)> {
         let reach = pixels / f64::from(self.zoom.max(0.05));
         let charts = self.chart_cache();
         let nearest = charts
@@ -1052,14 +1123,15 @@ impl Editor {
             .min_by(|a, b| a.2.total_cmp(&b.2));
         if let Some((s, c, _)) = nearest {
             let id = s.id.clone();
+            let chart = c.axes.id().to_owned();
             self.signal.contact = Some((id.clone(), c.axes.axis(p)[0]));
-            return Some(id);
+            return Some((id, chart));
         }
         charts
             .iter()
             .rev()
             .find(|c| c.axes.axis_hit(p, reach * 0.65))
-            .map(|c| c.axes.id().to_owned())
+            .map(|c| (c.axes.id().to_owned(), c.axes.id().to_owned()))
     }
 
     pub(super) fn chart_selection(&self) -> bool {
@@ -1094,7 +1166,7 @@ impl Editor {
     }
 
     /// The selected signal with its axes, when exactly one signal in a coordinate system is selected.
-    fn selected_signal(&self) -> Option<(DocShape, Signal, Axes)> {
+    pub(super) fn selected_signal(&self) -> Option<(DocShape, Signal, Axes)> {
         let [id] = &self.sel[..] else {
             return None;
         };
@@ -1122,29 +1194,64 @@ impl Editor {
 
     /// Where the axis end handles of a chart sit (page points).
     fn axis_ends(axes: &Axes) -> Vec<(AxisEnd, [f64; 2])> {
-        let (x0, x1) = axes.x_range();
-        let (y0, y1) = axes.y_range();
-        let [zx, zy] = axes.origin();
-        let geo = axes.geo();
-        let size = diagram::eff_size(geo);
-        let [sx, sy] = axes.scale();
-        // The arrow tips stick out 0.8 digit heights beyond the last value.
-        let ext = size * 0.8;
-        vec![
-            (AxisEnd::XMax, axes.page([x1 + ext / sx, zy])),
-            (AxisEnd::XMin, axes.page([x0, zy])),
-            (AxisEnd::YMax, axes.page([zx, y1 + ext / sy])),
-            (AxisEnd::YMin, axes.page([zx, y0])),
-        ]
+        chart_grips::axis_ends(axes).to_vec()
     }
 
-    fn reach(&self, src: Source) -> f64 {
-        let screen = if src == Source::Touch {
+    /// Reach of a handle in screen points for this input.
+    fn screen_reach(src: Source) -> f64 {
+        if src == Source::Touch {
             REACH_FINGER
         } else {
             REACH_PEN
-        };
-        screen / f64::from(self.zoom.max(0.05))
+        }
+    }
+
+    fn reach(&self, src: Source) -> f64 {
+        Self::screen_reach(src) / f64::from(self.zoom.max(0.05))
+    }
+
+    /// The handle of a coordinate system (move, size, axis end) at page point (x, y) for this input
+    /// (`kritzel_core::chart_grips`).
+    fn chart_grip_at(&self, axes: &Axes, x: f64, y: f64, src: Source) -> Option<ChartGrip> {
+        let px = 1.0 / f64::from(self.zoom.max(0.05));
+        chart_grips::grip_at(axes, [x, y], px, Self::screen_reach(src))
+    }
+
+    /// Starts dragging a handle of a coordinate system: an axis end changes its range, the move handle selects the
+    /// chart and moves it with what lies in it, the size handle selects it and stretches it (`start_chart_resize`).
+    fn start_chart_grip(
+        &mut self,
+        chart: Diagram,
+        axes: &Axes,
+        grip: ChartGrip,
+        src: Source,
+        press: [f64; 2],
+    ) -> bool {
+        match grip {
+            ChartGrip::Axis(end) => {
+                self.start_axis_grab(chart, end, press);
+                true
+            }
+            ChartGrip::Move | ChartGrip::Resize => {
+                self.signal.focus = Some(chart.id.clone());
+                self.signal.drawing_in = None;
+                self.sel = vec![chart.id.clone()];
+                self.sel_bar = None;
+                self.selection_scene = None;
+                self.cancel_signal_entry();
+                let (x, y) = (press[0] as f32, press[1] as f32);
+                if grip == ChartGrip::Move {
+                    self.begin_selection_move(src, x, y)
+                } else {
+                    self.start_chart_resize(
+                        x,
+                        y,
+                        chart_grips::keeps_proportions(axes),
+                        (CHART_MIN_W, CHART_MIN_H),
+                    )
+                }
+            }
+        }
     }
 
     /// Press on a handle: of the selected signal (or its line, to shift it), of an axis end of the selected or the
@@ -1165,6 +1272,36 @@ impl Editor {
         self.signal.source = Some(src);
         let (x, y) = (f64::from(x), f64::from(y));
         let reach = self.reach(src);
+        // A curve is selected: the move and size handles of its chart, drawn beside the frame, still win over the
+        // curve's line and ends, unless one of the curve's own handle dots is closer (user feedback 2026-12-18:
+        // resizing the chart dragged the curve instead).
+        if let Some((shape, _, axes)) = self.selected_signal()
+            && let Some(grip @ (ChartGrip::Move | ChartGrip::Resize)) =
+                self.chart_grip_at(&axes, x, y, src)
+            && signal::hit_near(
+                &shape,
+                &axes,
+                [x, y],
+                reach,
+                self.contact(&shape.id),
+                self.spacing(),
+            )
+            .is_none_or(|(role, at)| {
+                let grip_at = chart_grips::grips(&axes, 1.0 / f64::from(self.zoom.max(0.05)))
+                    .into_iter()
+                    .find(|(g, _)| *g == grip)
+                    .map_or(f64::INFINITY, |(_, p)| (p[0] - x).hypot(p[1] - y));
+                matches!(role, Role::Shift | Role::Start | Role::End)
+                    || (at[0] - x).hypot(at[1] - y) > grip_at
+            })
+            && let Some(Element::Diagram(chart)) = self
+                .elements()
+                .iter()
+                .find(|e| e.id() == Some(axes.id()) && !e.locked())
+                .cloned()
+        {
+            return self.start_chart_grip(chart, &axes, grip, src, [x, y]);
+        }
         if let Some((shape, sig, axes)) = self.selected_signal()
             && let Some((role, at)) = signal::hit_near(
                 &shape,
@@ -1180,7 +1317,7 @@ impl Editor {
         {
             // At low zoom the last value and the arrow tip may be closer than one pen target.
             if matches!(role, Role::End | Role::Start | Role::Shift)
-                && let Some(end) = Self::axis_end_at(&axes, x, y, reach)
+                && let Some(ChartGrip::Axis(end)) = self.chart_grip_at(&axes, x, y, src)
                 && let Some((_, tip)) = Self::axis_ends(&axes).into_iter().find(|(e, _)| *e == end)
                 && (x - tip[0]).hypot(y - tip[1]) < signal::distance(&shape, [x, y])
                 && let Some(Element::Diagram(chart)) = self
@@ -1200,9 +1337,8 @@ impl Editor {
                 self.start_pole_zero_grab(chart, axes, is_pole, index, [x, y]);
                 return true;
             }
-            if let Some(end) = Self::axis_end_at(&axes, x, y, reach) {
-                self.start_axis_grab(chart, end, [x, y]);
-                return true;
+            if let Some(grip) = self.chart_grip_at(&axes, x, y, src) {
+                return self.start_chart_grip(chart, &axes, grip, src, [x, y]);
             }
         }
         // Not selected: what is in focus where the press lands (a press focuses too, touch has no hover).
@@ -1223,22 +1359,28 @@ impl Editor {
                     self.start_pole_zero_grab(chart, axes, is_pole, index, [x, y]);
                     return true;
                 }
-                if let Some(end) = Self::axis_end_at(&axes, x, y, reach)
+                if let Some(grip) = self.chart_grip_at(&axes, x, y, src)
                     && let Some(Element::Diagram(chart)) = self
                         .elements()
                         .iter()
                         .find(|e| e.id() == Some(chart_id.as_str()))
                         .cloned()
                 {
-                    self.start_axis_grab(chart, end, [x, y]);
-                    return true;
+                    return self.start_chart_grip(chart, &axes, grip, src, [x, y]);
                 }
             }
-            let near = self.signal.near.clone().and_then(|id| {
-                let c = self.cached_chart(chart_id)?;
-                let shape = c.signals.iter().find(|s| s.id == id)?.clone();
-                Some((shape, c.axes.clone()))
-            });
+            // Only drawn handles can be grabbed: with a chart or a curve selected the faint handles of the curve under
+            // the pen are not shown, so they do not catch the pen either (user feedback 2026-12-18).
+            let near = self
+                .signal
+                .near
+                .clone()
+                .filter(|_| !self.chart_selection())
+                .and_then(|id| {
+                    let c = self.cached_chart(chart_id)?;
+                    let shape = c.signals.iter().find(|s| s.id == id)?.clone();
+                    Some((shape, c.axes.clone()))
+                });
             if let Some((shape, axes)) = near
                 && let Some(sig) = Signal::of(&shape)
                 && let Some((role, at)) = signal::hit_near(
@@ -1321,15 +1463,6 @@ impl Editor {
         })));
     }
 
-    fn axis_end_at(axes: &Axes, x: f64, y: f64, reach: f64) -> Option<AxisEnd> {
-        Self::axis_ends(axes)
-            .into_iter()
-            .map(|(end, p)| (end, (p[0] - x).hypot(p[1] - y)))
-            .filter(|(_, d)| *d <= reach)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(end, _)| end)
-    }
-
     fn start_signal_grab(
         &mut self,
         shape: DocShape,
@@ -1376,6 +1509,7 @@ impl Editor {
             id: chart.id.clone(),
             end,
             grab: press,
+            at: press,
             chart,
             signals,
             areas,
@@ -1461,6 +1595,7 @@ impl Editor {
                 Drag::Signal(d)
             }
             Drag::Axis(mut d) => {
+                d.at = [x, y];
                 if let Some(chart) = self.dragged_chart(&d, x, y)
                     && self
                         .elements()
@@ -1555,39 +1690,32 @@ impl Editor {
         true
     }
 
-    /// The chart after dragging an axis end to page point (x, y): the range changes by whole steps and the frame grows
-    /// or shrinks with it, so a unit keeps its length on the page and the signals stay where they are.
+    /// The chart after dragging an axis end to page point (x, y): the range changes by steps (half steps at the arrow
+    /// tips when a step is roomy on screen, `chart_grips::dragged_axis`) and the frame grows or shrinks with it, so a
+    /// unit keeps its length on the page and the signals stay where they are.
     fn dragged_chart(&self, d: &AxisDrag, x: f64, y: f64) -> Option<Diagram> {
         let axes = Axes::of(&d.chart)?;
         let [sx, sy] = axes.scale();
+        let zoom = f64::from(self.zoom.max(0.05));
         let mut spec = Spec::from_map(&d.chart.s);
         let (dx, dy) = ((x - d.grab[0]) / sx, (d.grab[1] - y) / sy);
-        let snap = |v: f64, step: f64| (v / step).round() * step;
         let mut chart = d.chart.clone();
         match d.end {
-            AxisEnd::XMax => {
-                let max = snap(spec.x.max + dx, spec.x.step).max(spec.x.min + spec.x.step);
-                chart.w += (max - spec.x.max) * sx;
-                spec.x.max = max;
+            AxisEnd::XMax | AxisEnd::XMin => {
+                let next = chart_grips::dragged_axis(spec.x, d.end, dx, spec.x.step * sx * zoom);
+                let grow_right = (next.max - spec.x.max) * sx;
+                let grow_left = (spec.x.min - next.min) * sx;
+                chart.x -= grow_left;
+                chart.w += grow_left + grow_right;
+                spec.x = next;
             }
-            AxisEnd::XMin => {
-                let min = snap(spec.x.min + dx, spec.x.step).min(spec.x.max - spec.x.step);
-                let grow = (spec.x.min - min) * sx;
-                chart.x -= grow;
-                chart.w += grow;
-                spec.x.min = min;
-            }
-            AxisEnd::YMax => {
-                let max = snap(spec.y.max + dy, spec.y.step).max(spec.y.min + spec.y.step);
-                let grow = (max - spec.y.max) * sy;
-                chart.y -= grow;
-                chart.h += grow;
-                spec.y.max = max;
-            }
-            AxisEnd::YMin => {
-                let min = snap(spec.y.min + dy, spec.y.step).min(spec.y.max - spec.y.step);
-                chart.h += (spec.y.min - min) * sy;
-                spec.y.min = min;
+            AxisEnd::YMax | AxisEnd::YMin => {
+                let next = chart_grips::dragged_axis(spec.y, d.end, dy, spec.y.step * sy * zoom);
+                let grow_top = (next.max - spec.y.max) * sy;
+                let grow_bottom = (spec.y.min - next.min) * sy;
+                chart.y -= grow_top;
+                chart.h += grow_top + grow_bottom;
+                spec.y = next;
             }
         }
         if chart.w < 60.0 || chart.h < 50.0 {
@@ -1702,14 +1830,21 @@ impl Editor {
                     )?
                     .0
                 } else {
-                    let (_, axes) = self.selected_coordinate_system()?;
-                    let end = Self::axis_ends(&axes)
-                        .into_iter()
-                        .find(|(_, p)| (p[0] - x).hypot(p[1] - y) <= reach)?
-                        .0;
-                    return Some(match end {
-                        AxisEnd::XMax | AxisEnd::XMin => C::ResizeHorizontal,
-                        _ => C::ResizeVertical,
+                    // The selected coordinate system, else the one in focus: its handles show either way.
+                    let axes = self
+                        .selected_coordinate_system()
+                        .map(|(_, a)| a)
+                        .or_else(|| {
+                            let id = self.signal.focus.as_deref()?;
+                            self.cached_chart(id).map(|c| c.axes.clone())
+                        })?;
+                    let px = 1.0 / f64::from(zoom.max(0.05));
+                    let grip = chart_grips::grip_at(&axes, [x, y], px, REACH_PEN)?;
+                    return Some(match grip {
+                        ChartGrip::Move => C::Grab,
+                        ChartGrip::Resize => C::ResizeNwSe,
+                        ChartGrip::Axis(end) if end.horizontal() => C::ResizeHorizontal,
+                        ChartGrip::Axis(_) => C::ResizeVertical,
                     });
                 }
             }
@@ -1808,8 +1943,30 @@ impl Editor {
             let Some(axes) = Axes::of(chart) else {
                 return;
             };
-            for (end, p) in Self::axis_ends(&axes) {
-                handle(to_screen(p), end == d.end, true, false);
+            paint_chart_grips(
+                painter,
+                th,
+                &to_screen,
+                &axes,
+                1.0 / f64::from(view.zoom.max(0.05)),
+                GripLook::Dragging(ChartGrip::Axis(d.end)),
+            );
+            // From the axis end to the pen along the axis: the pull shows before the next step is reached.
+            if let Some((_, tip)) = Self::axis_ends(&axes)
+                .into_iter()
+                .find(|(e, _)| *e == d.end)
+            {
+                let to = if d.end.horizontal() {
+                    [d.at[0], tip[1]]
+                } else {
+                    [tip[0], d.at[1]]
+                };
+                painter.extend(Shape::dashed_line(
+                    &[to_screen(tip), to_screen(to)],
+                    Stroke::new(1.5, th.acc.gamma_multiply(0.7)),
+                    5.0,
+                    4.0,
+                ));
             }
             let spec = Spec::from_map(&chart.s);
             let (name, axis) = match d.end {
@@ -1958,6 +2115,17 @@ impl Editor {
                     }
                 }
             }
+            // The chart's own handles stay in sight (faint): moving or resizing it does not need going back first.
+            if dragging.is_none() {
+                paint_chart_grips(
+                    painter,
+                    th,
+                    &to_screen,
+                    &axes,
+                    1.0 / f64::from(view.zoom.max(0.05)),
+                    GripLook::Faint,
+                );
+            }
             paint_grips(&sig, &axes, active, false, self.contact(&shape.id));
             if let Some(Drag::Signal(d)) = dragging
                 && d.id == shape.id
@@ -1975,9 +2143,18 @@ impl Editor {
                 to_screen(axes.page([x1, y1])),
             );
             painter.rect_filled(area, 4.0, th.acc.gamma_multiply(0.06));
-            for (_, p) in Self::axis_ends(&axes) {
-                handle(to_screen(p), false, true, false);
-            }
+            paint_chart_grips(
+                painter,
+                th,
+                &to_screen,
+                &axes,
+                1.0 / f64::from(view.zoom.max(0.05)),
+                if self.selection_preview().is_some() {
+                    GripLook::Hidden
+                } else {
+                    GripLook::Full
+                },
+            );
             let sp = &axes.geo().spec;
             if sp.unit_circle {
                 for &p in &sp.poles {
@@ -2009,9 +2186,14 @@ impl Editor {
         else {
             return;
         };
-        for (_, p) in Self::axis_ends(&chart.axes) {
-            handle(to_screen(p), false, true, true);
-        }
+        paint_chart_grips(
+            painter,
+            th,
+            &to_screen,
+            &chart.axes,
+            1.0 / f64::from(view.zoom.max(0.05)),
+            GripLook::Faint,
+        );
         if let Some(shape) = self
             .signal
             .near
@@ -2722,12 +2904,8 @@ impl Editor {
                 _ if matches!(kind, Kind::BodeMagnitude | Kind::BodePhase) => {
                     "Ziehe die Linie zum Verschieben; ▦ Diagramm wählt alles"
                 }
-                _ if sig.period.is_some() => {
-                    "Im Diagramm ziehen: A = Höhe, T = Periode, Linie = verschieben – oder Zahl antippen"
-                }
-                _ => {
-                    "Im Diagramm ziehen: Punkte ändern Höhe und Breite, „+“ macht periodisch, Linie verschiebt"
-                }
+                _ if sig.period.is_some() => "Ziehen: A = Höhe, T = Periode, Linie = verschieben",
+                _ => "Ziehen: Punkte = Höhe und Breite, Linie = verschieben, „+“ = periodisch",
             });
         }
         let (_, axes) = self.selected_coordinate_system()?;
@@ -2745,9 +2923,11 @@ impl Editor {
             Kind::BodeMagnitude | Kind::BodePhase => {
                 "H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)"
             }
-            _ if empty => "Einfach hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt",
+            _ if empty => {
+                "Hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt · Griffe: oben links verschieben, unten rechts Größe, Pfeilspitzen verlängern"
+            }
             _ => {
-                "Tippe oben ein Signal an, um nur es zu ändern; Umwandeln setzt das Ergebnis daneben"
+                "Kurve antippen wählt nur sie · Griffe: oben links verschieben, unten rechts Größe, Pfeilspitzen verlängern"
             }
         })
     }
@@ -2810,32 +2990,27 @@ impl Editor {
             let mut pick: Option<Form> = None;
             if forms.len() > 1 {
                 let label = format!("{} ▾", crate::i18n::tx(sig.form.label()));
-                let resp = sel_bar::text_button(
+                let form_now = sig.form;
+                let resp = sel_bar::picture_button(
                     ui,
-                    0.0,
-                    egui::RichText::new(label),
+                    &label,
                     false,
                     lk,
                     "Art des Signals ändern (Lage, Breite und Höhe bleiben)",
+                    |p, r, ink| super::chart_menus::paint_form(p, r, form_now, ink),
                 );
                 sel_bar::menu(&resp, |ui| {
-                    ui.set_min_width(220.0);
-                    super::pointer::menu_caption(ui, th, "Signal ändern zu");
-                    for &form in forms {
-                        if crate::widgets::detail_row(
-                            ui,
-                            th,
-                            form.label(),
-                            "",
-                            &[],
-                            form == sig.form,
-                            true,
-                        )
-                        .clicked()
-                        {
+                    super::pointer::menu_caption(
+                        ui,
+                        th,
+                        "Signal ändern zu (Lage, Breite und Höhe bleiben)",
+                    );
+                    if let Some(form) = super::chart_menus::form_grid(ui, th, forms, Some(form_now))
+                    {
+                        if form != form_now {
                             pick = Some(form);
-                            ui.close();
                         }
+                        ui.close();
                     }
                 });
             }
@@ -2973,9 +3148,15 @@ impl Editor {
             }
         }
 
+        // Together with another curve of the chart (e.g. right after drawing the second sine): the likely next step.
+        let chart_id = axes.id().to_owned();
+        if let Some(mode) = self.suggestion_buttons(ui, lk, &chart_id, Some(&shape.id)) {
+            self.transform_chart(&chart_id, mode, None);
+        }
         // Transforms of this one signal only.
         let options = signal_domain::transforms(&axes.geo().spec, 1, true);
-        if let Some(mode) = self.transform_menu(ui, lk, th, kind, &options, &[], true) {
+        let own = [shape.clone()];
+        if let Some(mode) = self.transform_menu(ui, lk, th, kind, &options, &own, true) {
             let chart_id = axes.id().to_owned();
             self.transform_chart(&chart_id, mode, Some(shape.id.clone()));
         }
@@ -3008,37 +3189,27 @@ impl Editor {
         }
         let mut pick: Option<Pick> = None;
 
-        // What the chart is. With content only the kinds that read the numbers the same way.
-        let resp = sel_bar::text_button(
+        // What the chart is, as a picture of its axes. With content only the kinds that read the numbers the same
+        // way; the menu is a grid of pictures (2026-12-18).
+        let resp = sel_bar::picture_button(
             ui,
-            0.0,
-            egui::RichText::new(format!("{} ▾", crate::i18n::tx(kind.label()))),
+            &format!("{} ▾", crate::i18n::tx(kind.short())),
             false,
             lk,
-            "Art des Koordinatensystems",
+            kind.label(),
+            |p, r, ink| super::chart_menus::paint_kind(p, r, kind, ink),
         );
         sel_bar::menu(&resp, |ui| {
-            ui.set_min_width(290.0);
             super::pointer::menu_caption(ui, th, "Art des Koordinatensystems");
-            for k in Kind::ALL {
-                let ok = signal_domain::can_switch(&spec, k, has_content);
-                let r = crate::widgets::detail_row(ui, th, k.label(), k.hint(), &[], k == kind, ok);
-                if !ok {
-                    r.on_hover_text(crate::i18n::tx(
-                        "Nur bei leerem Koordinatensystem – sonst über „Umwandeln“",
-                    ));
-                } else if r.clicked() {
-                    if k != kind {
-                        pick = Some(Pick::Kind(k));
-                    }
-                    ui.close();
-                }
+            if let Some(k) = super::chart_menus::kind_grid(ui, th, &spec, has_content) {
+                pick = Some(Pick::Kind(k));
+                ui.close();
             }
         });
 
         if action(
             ui,
-            "ƒ(x)",
+            "ƒ(x) Formeln",
             spec.formulas,
             "Formelbox neben dem Diagramm zeigen oder ausblenden",
         ) {
@@ -3138,24 +3309,19 @@ impl Editor {
                 );
             }
         } else if !kind.forms().is_empty() || kind.takes_equation() {
-            let resp = sel_bar::text_button(
+            let resp = sel_bar::picture_button(
                 ui,
-                0.0,
-                egui::RichText::new(crate::i18n::t("+ Signal ▾")),
+                "Signal ▾",
                 false,
                 lk,
                 "Signal einfügen (oder einfach hineinzeichnen)",
+                super::chart_menus::paint_add_signal,
             );
             sel_bar::menu(&resp, |ui| {
-                ui.set_min_width(240.0);
-                super::pointer::menu_caption(ui, th, "Einfügen (oder hineinzeichnen)");
-                for &form in kind.forms() {
-                    if crate::widgets::detail_row(ui, th, form.label(), "", &[], false, true)
-                        .clicked()
-                    {
-                        pick = Some(Pick::Add(form));
-                        ui.close();
-                    }
+                super::pointer::menu_caption(ui, th, "Einfügen – oder einfach hineinzeichnen");
+                if let Some(form) = super::chart_menus::form_grid(ui, th, kind.forms(), None) {
+                    pick = Some(Pick::Add(form));
+                    ui.close();
                 }
                 if kind.takes_equation() {
                     super::pointer::menu_separator(ui, th);
@@ -3177,80 +3343,81 @@ impl Editor {
             });
         }
 
+        // What the user most likely wants next, one tap away; everything else under "Umwandeln".
+        if let Some(mode) = self.suggestion_buttons(ui, lk, &chart.id, None) {
+            self.transform_chart(&chart.id, mode, None);
+        }
         // Transforms that make sense for this chart and its signals.
         let options = signal_domain::transforms(&spec, signals.len(), false);
         if let Some(mode) = self.transform_menu(ui, lk, th, kind, &options, &signals, false) {
             self.transform_chart(&chart.id, mode, None);
         }
 
-        // View: grid, numbers, hand-drawn.
-        let resp = sel_bar::text_button(
+        // View: the grid as one row of segments, numbers and look as switches.
+        let resp = sel_bar::icon_text_button(
             ui,
-            0.0,
-            egui::RichText::new(crate::i18n::t("Ansicht ▾")),
+            &mut self.text_icons,
+            "mi_GridOn",
+            "Ansicht ▾",
             false,
             lk,
             "Gitter, Zahlen und Aussehen",
         );
+        let icons = &mut self.text_icons;
         sel_bar::menu(&resp, |ui| {
-            ui.set_min_width(230.0);
-            super::pointer::menu_caption(ui, th, "Gitter");
-            for (value, label) in [
-                (0, "Kein Gitter"),
-                (1, "Grob"),
-                (2, "Fein"),
-                (3, "Nur Achsen"),
-            ] {
-                if crate::widgets::detail_row(ui, th, label, "", &[], spec.grid == value, true)
-                    .clicked()
-                {
-                    pick = Some(Pick::Grid(value));
-                    ui.close();
-                }
-            }
-            super::pointer::menu_separator(ui, th);
-            super::pointer::menu_caption(ui, th, "Anzeigen");
-            if crate::widgets::detail_row(
+            ui.set_min_width(280.0);
+            let grid_now = match spec.grid {
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                _ => 0,
+            };
+            if let Some(i) = super::pointer::menu_segments(
                 ui,
                 th,
+                "Gitter",
+                &["Keins", "Grob", "Fein", "Nur Achsen"],
+                grid_now,
+                None,
+            ) {
+                pick = Some(Pick::Grid(i as i64));
+            }
+            super::pointer::menu_separator(ui, th);
+            if super::pointer::menu_toggle(
+                ui,
+                icons,
+                th,
+                "mi_ShowChart",
                 "Zahlen an der x-Achse",
-                "",
-                &[],
                 !spec.hide_x_nums,
-                true,
             )
             .clicked()
             {
                 pick = Some(Pick::ToggleHideX);
-                ui.close();
             }
-            if crate::widgets::detail_row(
+            if super::pointer::menu_toggle(
                 ui,
+                icons,
                 th,
+                "mi_ShowChart",
                 "Zahlen an der y-Achse",
-                "",
-                &[],
                 !spec.hide_y_nums,
-                true,
             )
             .clicked()
             {
                 pick = Some(Pick::ToggleHideY);
-                ui.close();
             }
-            if crate::widgets::detail_row(
+            if super::pointer::menu_toggle(
                 ui,
+                icons,
                 th,
+                "mi_Gesture",
                 "Handgezeichnet",
-                "",
-                &[],
                 spec.sketch.is_some(),
-                true,
             )
             .clicked()
             {
                 pick = Some(Pick::ToggleSketch);
-                ui.close();
             }
             if matches!(kind, Kind::ZPlane | Kind::Complex) {
                 super::pointer::menu_separator(ui, th);
@@ -3285,6 +3452,21 @@ impl Editor {
                 }
             }
         });
+        // Exact numbers for the axes (range, steps, names): the axes card, now with its name beside the icon.
+        if sel_bar::icon_text_button(
+            ui,
+            &mut self.text_icons,
+            "mi_Tune",
+            "Achsen",
+            false,
+            lk,
+            "Achsen und Bereich genau eingeben",
+        )
+        .clicked()
+            && let Some(dg) = self.active_diagram()
+        {
+            self.diagram_action("Achsen", &dg);
+        }
 
         match pick {
             Some(Pick::Kind(to)) => self.change_coordinate_system(|s, d| {
@@ -3528,6 +3710,8 @@ impl Editor {
                             dot: Color32,
                             square: bool,
                             editable: Option<String>,
+                            /// A further row of the curve above (no dot, no eye of its own).
+                            sub: bool,
                         }
                         let letter = if var == "t" { "x" } else { "f" };
                         let names: Vec<(String, String)> = c
@@ -3551,15 +3735,27 @@ impl Editor {
                             let name = name_of(&shape.id).unwrap_or_default();
                             let formula = signal::formula_of(shape, var)
                                 .unwrap_or_else(|| signal_name(shape));
-                            let formula = if formula.chars().count() > 30 {
-                                format!("{}…", formula.chars().take(29).collect::<String>())
+                            // A computed curve that names itself (`X₁ = 2∠30°`, `H(jω), ω ≥ 0`) stands alone.
+                            let named = matches!(sig.form, Form::Sampled)
+                                && (formula.contains(" = ")
+                                    || formula.contains(", ")
+                                    || kind == Kind::Complex);
+                            let limit = if named { 44 } else { 30 };
+                            let formula = if formula.chars().count() > limit {
+                                format!("{}…", formula.chars().take(limit - 1).collect::<String>())
                             } else {
                                 formula
+                            };
+                            let text = if named {
+                                formula
+                            } else {
+                                format!("{name}({var}) = {formula}")
                             };
                             items.push(Item {
                                 select: shape.id.clone(),
                                 key: shape.id.clone(),
-                                job: formula_job(&format!("{name}({var}) = {formula}"), z, th.ink),
+                                job: formula_job(&text, z, th.ink),
+                                sub: false,
                                 dot,
                                 square: false,
                                 editable: (!read_only)
@@ -3570,6 +3766,22 @@ impl Editor {
                                     })
                                     .flatten(),
                             });
+                            for (word, f) in signal::extra_rows(shape) {
+                                let text = match (word.is_empty(), f.is_empty()) {
+                                    (true, _) => f,
+                                    (false, true) => crate::i18n::tx(&word).to_string(),
+                                    (false, false) => format!("{}: {f}", crate::i18n::tx(&word)),
+                                };
+                                items.push(Item {
+                                    select: shape.id.clone(),
+                                    key: shape.id.clone(),
+                                    job: formula_job(&text, z, th.muted),
+                                    dot,
+                                    square: false,
+                                    editable: None,
+                                    sub: true,
+                                });
+                            }
                             if signal::shade(shape) != Shade::None
                                 && let Some(v) =
                                     sig.integral_area(&c.axes, Some(shape), signal::shade_span(shape))
@@ -3583,6 +3795,7 @@ impl Editor {
                                     dot,
                                     square: true,
                                     editable: None,
+                                    sub: false,
                                 });
                             }
                         }
@@ -3637,6 +3850,7 @@ impl Editor {
                                 dot: argb((area.f.unwrap_or(area.c) | 0xFF00_0000) as u32),
                                 square: true,
                                 editable: None,
+                                sub: false,
                             });
                         }
                         let scroll_salt = format!("formula_rows_{chart_id}");
@@ -3662,12 +3876,12 @@ impl Editor {
                                     continue;
                                 }
                                 let on = selected == [item.select.clone()];
-                                let resp = crate::widgets::row(ui, |ui| {
-                                    let (r, _) = ui.allocate_exact_size(
-                                        vec2(16.0, crate::widgets::row_height()),
-                                        Sense::hover(),
-                                    );
-                                    if item.square {
+                                let row_h = if item.sub { 22.0 } else { crate::widgets::row_height() };
+                                let resp = crate::widgets::row_of(ui, row_h, |ui| {
+                                    let (r, _) = ui.allocate_exact_size(vec2(16.0, row_h), Sense::hover());
+                                    if item.sub {
+                                        // A further row of the curve above: indented, no mark of its own.
+                                    } else if item.square {
                                         ui.painter().rect_filled(
                                             Rect::from_center_size(r.center(), vec2(9.0, 9.0)),
                                             2.0,
@@ -3684,7 +3898,10 @@ impl Editor {
                                     let galley = ui.fonts_mut(|f| f.layout_job(item.job.clone()));
                                     let w = galley.size().x.max(60.0);
                                     let (tr, text) = ui.allocate_exact_size(
-                                        vec2(w + 10.0, galley.size().y.max(24.0)),
+                                        vec2(
+                                            w + 10.0,
+                                            galley.size().y.max(if item.sub { 18.0 } else { 24.0 }),
+                                        ),
                                         Sense::click(),
                                     );
                                     if on {
@@ -3719,7 +3936,8 @@ impl Editor {
                                         }
                                         let visible_icon =
                                             if visible { "mi_Visibility" } else { "mi_VisibilityOff" };
-                                        if crate::widgets::icon_button(
+                                        if !item.sub
+                                            && crate::widgets::icon_button(
                                             ui,
                                             th,
                                             &mut self.text_icons,
@@ -4157,12 +4375,19 @@ impl Editor {
         };
         let mut out = None;
         ui.add_enabled_ui(!options.is_empty(), |ui| {
-            let resp = sel_bar::text_button(ui, 0.0, egui::RichText::new(label), false, lk, tip)
-                .on_disabled_hover_text(crate::i18n::tx(if kind == Kind::ZPlane {
-                    "Setze zuerst einen Pol × oder eine Nullstelle ○"
-                } else {
-                    "Zeichne zuerst ein Signal hinein"
-                }));
+            let resp = sel_bar::picture_button(
+                ui,
+                &label,
+                false,
+                lk,
+                tip,
+                super::chart_menus::paint_transform,
+            )
+            .on_disabled_hover_text(crate::i18n::tx(if kind == Kind::ZPlane {
+                "Setze zuerst einen Pol × oder eine Nullstelle ○"
+            } else {
+                "Zeichne zuerst ein Signal hinein"
+            }));
             sel_bar::menu(&resp, |ui| {
                 ui.set_min_width(300.0);
                 super::pointer::menu_caption(
@@ -4174,6 +4399,11 @@ impl Editor {
                         "Ergebnis kommt daneben"
                     },
                 );
+                // Periodic signals of one frequency: their phasors and H(jω) at that frequency (a Bode plot would
+                // only know one point of it).
+                let refs: Vec<&DocShape> = signals.iter().collect();
+                let phasor_pairs = kritzel_core::phasor::pairs(&refs);
+                let has_phasor = !kritzel_core::phasor::phasors(&refs).is_empty();
                 let mut pair_caption = false;
                 for &t in options {
                     let (hint, dots, mode) = match t {
@@ -4219,11 +4449,29 @@ impl Editor {
                             Vec::new(),
                             TransformMode::SPlaneToImpulse,
                         ),
+                        Transform::SStep => (
+                            "Antwort auf den Sprung: Endwert, Überschwingen, Zeiten",
+                            Vec::new(),
+                            TransformMode::SPlaneStep,
+                        ),
+                        Transform::SNyquist => (
+                            "H(jω) in der komplexen Ebene, Phasen- und Amplitudenreserve",
+                            Vec::new(),
+                            TransformMode::SPlaneNyquist,
+                        ),
+                        Transform::SClosedLoop => (
+                            "T = H/(1 + H) mit Rückführung −1, als neue s-Ebene",
+                            Vec::new(),
+                            TransformMode::SPlaneClosedLoop,
+                        ),
                         Transform::TransferBode { input, output } => {
                             let (Some(x), Some(y)) = (signals.get(input), signals.get(output))
                             else {
                                 continue;
                             };
+                            if phasor_pairs.contains(&(input, output)) {
+                                continue;
+                            }
                             if !pair_caption {
                                 super::pointer::menu_separator(ui, th);
                                 super::pointer::menu_caption(
@@ -4263,8 +4511,156 @@ impl Editor {
                         ui.close();
                     }
                 }
+                if has_phasor && matches!(kind, Kind::Time | Kind::Function) {
+                    let letter = if kind == Kind::Function { "f" } else { "x" };
+                    // With three or more sines only x₁ → x₂, x₁ → x₃, x₂ → x₃ (not every direction twice).
+                    let shown: Vec<(usize, usize)> = if phasor_pairs.len() > 2 {
+                        phasor_pairs
+                            .iter()
+                            .copied()
+                            .filter(|(i, o)| i < o)
+                            .collect()
+                    } else {
+                        phasor_pairs.clone()
+                    };
+                    if let Some(mode) = phasor_rows(ui, th, signals, &shown, single, letter) {
+                        out = Some(mode);
+                        ui.close();
+                    }
+                }
             });
         });
+        out
+    }
+
+    /// The proposals for a chart's signals, cached per change of the page.
+    fn chart_suggestions(&mut self, chart_id: &str) -> Vec<signal_domain::Suggestion> {
+        let generation = self.shapes_gen;
+        if let Some((id, g, list)) = &self.signal.suggestions
+            && id == chart_id
+            && *g == generation
+        {
+            return list.clone();
+        }
+        let Some((spec, signals)) = self
+            .chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == chart_id)
+            .map(|c| (c.axes.geo().spec.clone(), c.signals.clone()))
+        else {
+            return Vec::new();
+        };
+        let refs: Vec<&DocShape> = signals.iter().collect();
+        let list = signal_domain::suggest(&spec, &refs);
+        self.signal.suggestions = Some((chart_id.to_owned(), generation, list.clone()));
+        list
+    }
+
+    /// Highlighted buttons for what the user most likely wants next (user feedback 2026-12-18: "two sines – he
+    /// probably wants H(jω); three – their phase shifts"). With `with`, only proposals that involve that signal and
+    /// another one (shown while a curve is selected, e.g. right after drawing the second sine). Returns the transform
+    /// to make.
+    fn suggestion_buttons(
+        &mut self,
+        ui: &mut Ui,
+        lk: sel_bar::Look,
+        chart_id: &str,
+        with: Option<&str>,
+    ) -> Option<TransformMode> {
+        let list = self.chart_suggestions(chart_id);
+        if list.is_empty() {
+            return None;
+        }
+        // Only the ids (this runs every frame while the bar shows).
+        let (kind, signals) = self.cached_chart(chart_id).map(|c| {
+            (
+                Kind::of(&c.axes.geo().spec),
+                c.signals
+                    .iter()
+                    .map(|s| s.id.clone())
+                    .collect::<Vec<String>>(),
+            )
+        })?;
+        let letter = if kind == Kind::Function { "f" } else { "x" };
+        let name = |i: usize| format!("{letter}{}", subscript(i + 1));
+        let index = with.and_then(|id| signals.iter().position(|s| s == id));
+        let mut out = None;
+        for suggestion in list {
+            let involves = |ids: &[usize]| index.is_none_or(|i| ids.len() > 1 && ids.contains(&i));
+            let (label, tip, mode) = match &suggestion {
+                signal_domain::Suggestion::Phasors(group) if involves(group) => (
+                    crate::i18n::t("Zeigerdiagramm").to_owned(),
+                    if group.len() > 1 {
+                        "Alle Sinus als Zeiger: Phasenverschiebungen, Summe (daneben)"
+                    } else {
+                        "Das Signal als Zeiger A·e^(jφ) in der komplexen Ebene (daneben)"
+                    },
+                    TransformMode::Phasors {
+                        ids: group
+                            .iter()
+                            .filter_map(|&i| signals.get(i))
+                            .cloned()
+                            .collect(),
+                        pair: None,
+                    },
+                ),
+                signal_domain::Suggestion::PhasorTransfer(i, o) if involves(&[*i, *o]) => {
+                    let (Some(x), Some(y)) = (signals.get(*i), signals.get(*o)) else {
+                        continue;
+                    };
+                    (
+                        format!("H(jω) = {}/{}", name(*o), name(*i)),
+                        "Übertragungsfunktion bei dieser Frequenz: Betrag, Phase, polar und kartesisch (daneben)",
+                        TransformMode::Phasors {
+                            ids: vec![x.clone(), y.clone()],
+                            pair: Some((x.clone(), y.clone())),
+                        },
+                    )
+                }
+                signal_domain::Suggestion::Transform(Transform::TransferBode { input, output })
+                    if involves(&[*input, *output]) =>
+                {
+                    let (Some(x), Some(y)) = (signals.get(*input), signals.get(*output)) else {
+                        continue;
+                    };
+                    (
+                        format!("Bode H = {}/{}", name(*output), name(*input)),
+                        "Übertragungsfunktion Ausgang/Eingang als Bode-Diagramm (daneben)",
+                        TransformMode::TransferBode {
+                            input: x.clone(),
+                            output: y.clone(),
+                        },
+                    )
+                }
+                signal_domain::Suggestion::Transform(t) if index.is_none() => {
+                    let Some(mode) = transform_mode(*t) else {
+                        continue;
+                    };
+                    (
+                        crate::i18n::t(t.label(kind)).to_owned(),
+                        "Vorschlag für dieses Diagramm (daneben)",
+                        mode,
+                    )
+                }
+                _ => continue,
+            };
+            if sel_bar::icon_text_button(
+                ui,
+                &mut self.text_icons,
+                "mi_AutoFixHigh",
+                &label,
+                false,
+                lk,
+                tip,
+            )
+            .clicked()
+            {
+                out = Some(mode);
+            }
+            if index.is_some() {
+                break;
+            }
+        }
         out
     }
 
@@ -4300,6 +4696,8 @@ impl Editor {
             .map(|sh| sh.c)
             .unwrap_or(0xFF1769AAu32 as i32 as i64);
         let mut approximate = false;
+        // Colors of the signals a result's curves refer to (`Curve::source`).
+        let mut source_colors: Vec<i64> = Vec::new();
 
         // A typed formula keeps its gain; without one the poles and zeros describe the system.
         let ztf = (!sp.tf.is_empty())
@@ -4352,6 +4750,49 @@ impl Editor {
                     .into_iter()
                     .collect()
             }
+            TransformMode::Phasors { ids, pair } => {
+                // Names and colors follow the chart's own order (x₁, x₂, … like the formula box).
+                let all: Vec<DocShape> = self
+                    .chart_cache()
+                    .iter()
+                    .find(|c| c.axes.id() == chart_id)
+                    .map(|c| c.signals.clone())
+                    .unwrap_or_default();
+                let letter = if Kind::of(&sp) == Kind::Function {
+                    "f"
+                } else {
+                    "x"
+                };
+                let picked: Vec<&DocShape> = all.iter().filter(|s| ids.contains(&s.id)).collect();
+                let names: Vec<String> = picked
+                    .iter()
+                    .map(|s| {
+                        let i = all.iter().position(|a| a.id == s.id).unwrap_or(0);
+                        format!("{letter}{}", subscript(i + 1))
+                    })
+                    .collect();
+                source_colors = picked.iter().map(|s| s.c).collect();
+                let at = |id: &str| picked.iter().position(|s| s.id == id);
+                let pair = pair.as_ref().and_then(|(a, b)| Some((at(a)?, at(b)?)));
+                kritzel_core::control::phasor_diagram(&picked, &names, pair, &sp.x_name)
+                    .into_iter()
+                    .collect()
+            }
+            TransformMode::SPlaneStep => stf
+                .as_ref()
+                .and_then(kritzel_core::control::s_step)
+                .into_iter()
+                .collect(),
+            TransformMode::SPlaneNyquist => stf
+                .as_ref()
+                .and_then(kritzel_core::control::s_nyquist)
+                .into_iter()
+                .collect(),
+            TransformMode::SPlaneClosedLoop => stf
+                .as_ref()
+                .map(kritzel_core::control::closed_loop_plane)
+                .into_iter()
+                .collect(),
             TransformMode::TransferBode { input, output } => match (by_id(input), by_id(output)) {
                 (Some(x), Some(y)) => {
                     color = y.c;
@@ -4370,6 +4811,13 @@ impl Editor {
             self.pending_toast = Some(
                 if matches!(mode, TransformMode::TransferBode { .. }) {
                     "Der Eingang hat zu wenig Inhalt für H = Y/X."
+                } else if matches!(mode, TransformMode::Phasors { .. }) {
+                    "Kein periodisches Signal für einen Zeiger."
+                } else if matches!(
+                    mode,
+                    TransformMode::SPlaneStep | TransformMode::SPlaneNyquist
+                ) {
+                    "Für diese Übertragungsfunktion lässt sich kein Verlauf zeichnen."
                 } else {
                     "Zeichne zuerst ein Signal in das Koordinatensystem."
                 }
@@ -4390,6 +4838,19 @@ impl Editor {
                 diagram::natural_height(&spec, w).clamp(170.0, cap)
             })
             .collect();
+        // A complex plane alone keeps equal scales on both axes, so angles and circles stay true.
+        let (w, heights) = match results.as_slice() {
+            [one] if one.spec.y_imag => {
+                let mut cw = 340.0;
+                let mut ch = diagram::natural_height(&one.spec, cw);
+                if ch > 400.0 {
+                    cw *= 400.0 / ch;
+                    ch = diagram::natural_height(&one.spec, cw);
+                }
+                (cw, vec![ch])
+            }
+            _ => (w, heights),
+        };
         let h: f64 = heights.iter().sum::<f64>() + gap * (heights.len() as f64 - 1.0);
         let page = self.page_ref();
         let (pw, ph) = (page.w, page.h);
@@ -4480,6 +4941,33 @@ impl Editor {
                     );
                     Signal::set_sampled(&mut sh, &new_axes, &pts, Some(&mark(label)));
                     created.push(Element::Shape(sh));
+                }
+                TransformedContent::Curves(list) => {
+                    for curve in list {
+                        self.next_id += 1;
+                        let c = match curve.tone {
+                            signal_transform::Tone::Signal => curve
+                                .source
+                                .and_then(|i| source_colors.get(i).copied())
+                                .unwrap_or(color),
+                            signal_transform::Tone::Neutral => 0xFF455A64_u32 as i32 as i64,
+                            signal_transform::Tone::Warning => 0xFFC62828_u32 as i32 as i64,
+                        };
+                        let mut sh = Signal::new(Form::Sampled, 0.0, 1.0).shape(
+                            &new_axes,
+                            format!("sg{}-{}", now_ms(), self.next_id),
+                            "BALLPOINT",
+                            c,
+                            2.0,
+                        );
+                        let label = (!curve.label.is_empty()).then(|| mark(curve.label.clone()));
+                        Signal::set_sampled(&mut sh, &new_axes, &curve.pts, label.as_deref());
+                        signal::set_curve_extras(&mut sh, curve.arrow, &curve.rows);
+                        if curve.dashed {
+                            sh.d = Some(1);
+                        }
+                        created.push(Element::Shape(sh));
+                    }
                 }
                 TransformedContent::Signals(list) => {
                     for sig in list {
@@ -4633,6 +5121,7 @@ impl Editor {
                 undo: self.undo.len() + 1,
                 until: now + OFFER_MS,
                 at: [b.center().0, b.t],
+                kind: None,
             });
         }
         if let Element::Stroke(stroke) = source {
@@ -4723,6 +5212,7 @@ impl Editor {
             undo: self.undo.len(),
             until: now + OFFER_MS,
             at: [x, b.t],
+            kind: None,
         });
         true
     }
@@ -4755,16 +5245,38 @@ impl Editor {
             self.signal.offer = None;
             return;
         }
-        let Some((at, until)) = self.signal.offer.as_ref().map(|o| (o.at, o.until)) else {
+        let Some((at, until, chosen, wave)) = self.signal.offer.as_ref().map(|o| {
+            (
+                o.at,
+                o.until,
+                o.kind,
+                o.proposal.signal.is_some_and(|s| s.period.is_some()),
+            )
+        }) else {
             return;
         };
-        if let Some(kind) = self.chart_offer_ui(ui, th, cx, at, until) {
-            self.accept_chart_offer(cx.tip_time, kind);
+        match self.chart_offer_ui(ui, th, cx, at, until, chosen, wave) {
+            // A wave as a time signal or function: ask for the axis next, with fresh time to answer.
+            Some(OfferPick::Kind(kind))
+                if wave && !signal_domain::WaveAxis::choices(kind).is_empty() =>
+            {
+                if let Some(o) = self.signal.offer.as_mut() {
+                    o.kind = Some(kind);
+                    o.until = cx.tip_time + OFFER_MS * 2;
+                }
+            }
+            Some(OfferPick::Kind(kind)) => self.accept_chart_offer(cx.tip_time, kind, None),
+            Some(OfferPick::Axis(kind, axis)) => {
+                self.accept_chart_offer(cx.tip_time, kind, Some(axis));
+            }
+            None => {}
         }
     }
 
     /// The offer after a free sketch asks what it should become (user wish 2026-12-17): one chip per kind, x(t),
-    /// |X(f)|, Ω on −π…π, x[k], y(x). Ignoring it keeps the ink.
+    /// |X(f)|, Ω on −π…π, x[k], y(x). A drawn wave then asks for its x axis in a second row (user feedback
+    /// 2026-12-18): ωt in π, t in ms (50 Hz), t in s or without unit. Ignoring it keeps the ink.
+    #[allow(clippy::too_many_arguments)]
     fn chart_offer_ui(
         &mut self,
         ui: &Ui,
@@ -4772,7 +5284,9 @@ impl Editor {
         cx: &CanvasFrame,
         at: [f64; 2],
         until: u64,
-    ) -> Option<Kind> {
+        chosen: Option<Kind>,
+        wave: bool,
+    ) -> Option<OfferPick> {
         let remaining = until.saturating_sub(cx.tip_time);
         if remaining == 0 {
             return None;
@@ -4794,24 +5308,57 @@ impl Editor {
             .show(ui.ctx(), |ui| {
                 super::pointer::menu_frame(ui, th)
                     .show(ui, |ui| {
-                        crate::widgets::row(ui, |ui| {
-                            ui.spacing_mut().item_spacing.x = 6.;
+                        let caption = |ui: &mut Ui, text: &'static str| {
                             ui.label(
-                                egui::RichText::new(crate::i18n::t("Koordinatensystem:"))
+                                egui::RichText::new(crate::i18n::t(text))
                                     .font(font(13., W::Semi))
                                     .color(th.ink),
                             );
-                            let mut chosen = None;
-                            for kind in Kind::OFFER {
-                                if crate::widgets::chip(ui, th, false, kind.short())
+                        };
+                        // A wave is most often a time signal or a function: those first.
+                        let kinds: &[Kind] = if wave {
+                            &[
+                                Kind::Time,
+                                Kind::Function,
+                                Kind::Sequence,
+                                Kind::Spectrum,
+                                Kind::SpectrumNorm,
+                            ]
+                        } else {
+                            &Kind::OFFER
+                        };
+                        let mut pick = crate::widgets::row(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            caption(ui, "Koordinatensystem:");
+                            let mut pick = None;
+                            for &kind in kinds {
+                                if crate::widgets::chip(ui, th, chosen == Some(kind), kind.short())
                                     .on_hover_text(crate::i18n::tx(kind.label()))
                                     .clicked()
                                 {
-                                    chosen = Some(kind);
+                                    pick = Some(OfferPick::Kind(kind));
                                 }
                             }
-                            chosen
-                        })
+                            pick
+                        });
+                        if let Some(kind) = chosen {
+                            let axes = crate::widgets::row(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.;
+                                caption(ui, "Achse:");
+                                let mut pick = None;
+                                for &axis in signal_domain::WaveAxis::choices(kind) {
+                                    if crate::widgets::chip(ui, th, false, axis.label(kind))
+                                        .on_hover_text(crate::i18n::tx(axis.hint(kind)))
+                                        .clicked()
+                                    {
+                                        pick = Some(OfferPick::Axis(kind, axis));
+                                    }
+                                }
+                                pick
+                            });
+                            pick = pick.or(axes);
+                        }
+                        pick
                     })
                     .inner
             });
@@ -4819,7 +5366,7 @@ impl Editor {
         area.inner
     }
 
-    fn accept_chart_offer(&mut self, now: u64, kind: Kind) {
+    fn accept_chart_offer(&mut self, now: u64, kind: Kind, axis: Option<signal_domain::WaveAxis>) {
         if !self.valid_chart_offer(now) {
             return;
         }
@@ -4829,7 +5376,16 @@ impl Editor {
         let mut chart = o.proposal.chart;
         self.next_id += 1;
         chart.id = format!("dg{}-{}", now_ms(), self.next_id);
-        let (spec, scale) = signal_domain::offer_spec(&Spec::from_map(&chart.s), kind);
+        let source = Spec::from_map(&chart.s);
+        let (spec, scale) = signal_domain::offer_spec(&source, kind);
+        // A wave on its chosen axis (same place on the page, other numbers and names).
+        let (spec, scale, wave_sig) = match (axis, o.proposal.signal) {
+            (Some(axis), Some(sig)) => {
+                let (spec, sig) = signal_domain::wave_axis(&source, sig, kind, axis);
+                (spec, 1.0, Some(sig))
+            }
+            _ => (spec, scale, None),
+        };
         let mut map = serde_json::Map::new();
         spec.write_into(&mut map);
         chart.s = map;
@@ -4838,7 +5394,7 @@ impl Editor {
         };
         let mut selected = chart.id.clone();
         let mut result = vec![Element::Diagram(chart)];
-        if let Some(sig) = o.proposal.signal {
+        if let Some(sig) = wave_sig.or(o.proposal.signal) {
             let sig = signal_domain::scaled(sig, scale);
             let Some(mut shape) = self
                 .elements()
@@ -4872,9 +5428,10 @@ impl Editor {
         self.invalidate_shapes();
     }
 
-    /// "In Koordinatensystem" for a selected free wave: a coordinate system is built around it and the wave becomes a
-    /// sine signal with round values (period 2, amplitude 1), in place.
-    pub(super) fn wave_to_chart(&mut self) {
+    /// "In Koordinatensystem" for a selected free wave: a coordinate system of `kind` is built around it and the wave
+    /// becomes a sine signal with round values on the chosen x axis (`WaveAxis`: ωt in π, t in ms or s, or plain with
+    /// period 2), amplitude 1, in place.
+    pub(super) fn wave_to_chart(&mut self, kind: Kind, axis: signal_domain::WaveAxis) {
         let Some((id, wave)) = self.selected_wave() else {
             return;
         };
@@ -4925,9 +5482,6 @@ impl Editor {
             s,
             extra: Default::default(),
         };
-        let Some(axes) = Axes::of(&chart) else {
-            return;
-        };
         // value = −(y − middle)/A = sin(phase + π + π t) = sin(π (t − t0)) with T = 2.
         let t0 = -(wave.phase + std::f64::consts::PI) / std::f64::consts::PI;
         let t0 = ((t0 * 2.0).round() / 2.0).rem_euclid(2.0);
@@ -4940,8 +5494,16 @@ impl Editor {
             period: Some(2.0),
             from: None,
             to: None,
-        }
-        .fit_range(&axes);
+        };
+        // The chosen axis: same place on the page, other numbers and names.
+        let (spec, sig) = signal_domain::wave_axis(&spec, sig, kind, axis);
+        let mut s = serde_json::Map::new();
+        spec.write_into(&mut s);
+        let chart = Diagram { s, ..chart };
+        let Some(axes) = Axes::of(&chart) else {
+            return;
+        };
+        let sig = sig.fit_range(&axes);
         let mut new_shape = sig.shape(&axes, shape.id.clone(), &shape.pen, shape.c, shape.w);
         new_shape.d = shape.d;
         if let Some(k) = kritzel_core::sketch::Sketch::of(&shape) {
@@ -4997,6 +5559,92 @@ fn number_value(text: &str) -> Option<f64> {
 }
 
 /// Short name of a signal for the scope switch and menus: its form, or the label of a computed curve.
+/// The phasor rows of "Umwandeln ▾": one per pair of signals of one frequency (input → output, H(jω) at that
+/// frequency in polar, exponential and cartesian form with the phasor diagram), and one with the phasors of all
+/// (or of the selected signal only). Names follow the formula box (x₁, x₂, …).
+fn phasor_rows(
+    ui: &mut Ui,
+    th: &Theme,
+    signals: &[DocShape],
+    pairs: &[(usize, usize)],
+    single: bool,
+    letter: &str,
+) -> Option<TransformMode> {
+    let refs: Vec<&DocShape> = signals.iter().collect();
+    let periodic: Vec<String> = kritzel_core::phasor::phasors(&refs)
+        .into_iter()
+        .map(|(i, _)| signals[i].id.clone())
+        .collect();
+    let name = |i: usize| format!("{letter}{}", subscript(i + 1));
+    let mut out = None;
+    super::pointer::menu_separator(ui, th);
+    super::pointer::menu_caption(ui, th, "Zeiger & H(jω) bei einer Frequenz");
+    for &(i, o) in pairs {
+        let (x, y) = (&signals[i], &signals[o]);
+        let title = format!("H(jω) = Y/X: {} → {}", name(i), name(o));
+        if crate::widgets::detail_row(
+            ui,
+            th,
+            &title,
+            "Betrag, Phase, Δt · polar, kartesisch · Zeigerdiagramm",
+            &[argb(x.c as u32), argb(y.c as u32)],
+            false,
+            true,
+        )
+        .clicked()
+        {
+            out = Some(TransformMode::Phasors {
+                ids: periodic.clone(),
+                pair: Some((x.id.clone(), y.id.clone())),
+            });
+        }
+    }
+    let dots: Vec<Color32> = signals
+        .iter()
+        .filter(|s| periodic.contains(&s.id))
+        .map(|s| argb(s.c as u32))
+        .collect();
+    if crate::widgets::detail_row(
+        ui,
+        th,
+        "Zeigerdiagramm",
+        if single {
+            "Dieses Signal als Zeiger A·e^(jφ) in der komplexen Ebene"
+        } else {
+            "Alle Sinus-Signale als Zeiger in der komplexen Ebene"
+        },
+        &dots,
+        false,
+        true,
+    )
+    .clicked()
+    {
+        out = Some(TransformMode::Phasors {
+            ids: periodic,
+            pair: None,
+        });
+    }
+    out
+}
+
+/// The transform to make for a menu transform that needs no signal choice (pairs are made by the caller).
+fn transform_mode(t: Transform) -> Option<TransformMode> {
+    Some(match t {
+        Transform::Spectrum => TransformMode::TimeToSpectrum,
+        Transform::Inverse => TransformMode::SpectrumToTime,
+        Transform::ImpulseResponse => TransformMode::ZPlaneToImpulse,
+        Transform::FrequencyResponse => TransformMode::ZPlaneToFreq,
+        Transform::ZBode => TransformMode::ZPlaneToBode,
+        Transform::PhaseResponse => TransformMode::ZPlaneToPhase,
+        Transform::SBode => TransformMode::SPlaneToBode,
+        Transform::SImpulse => TransformMode::SPlaneToImpulse,
+        Transform::SStep => TransformMode::SPlaneStep,
+        Transform::SNyquist => TransformMode::SPlaneNyquist,
+        Transform::SClosedLoop => TransformMode::SPlaneClosedLoop,
+        Transform::TransferBode { .. } => return None,
+    })
+}
+
 fn signal_name(shape: &DocShape) -> String {
     let Some(sig) = Signal::of(shape) else {
         return crate::i18n::t("Signal").to_owned();
@@ -5184,6 +5832,95 @@ fn set_area_look(shape: &mut DocShape, look: AreaLook, seed: u32) {
 }
 
 /// A small rounded label with a value, above `at` (screen).
+/// How the handles of a coordinate system are drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum GripLook {
+    /// In focus under the hovering pen, nothing selected: lighter, but grabbable.
+    Faint,
+    /// The chart is selected.
+    Full,
+    /// This handle is being dragged: it alone is filled.
+    Dragging(ChartGrip),
+    /// While the selection moves or stretches.
+    Hidden,
+}
+
+/// The handles of a coordinate system (`kritzel_core::chart_grips`), each drawn as what it does: a four-way arrow to
+/// move, a diagonal arrow to change the size, a double arrow along the axis at each axis end.
+fn paint_chart_grips(
+    painter: &egui::Painter,
+    th: &Theme,
+    to_screen: &dyn Fn([f64; 2]) -> Pos2,
+    axes: &Axes,
+    px: f64,
+    look: GripLook,
+) {
+    if look == GripLook::Hidden {
+        return;
+    }
+    let tablet = cfg!(target_os = "android");
+    let alpha = if look == GripLook::Faint { 0.62 } else { 1.0 };
+    for (grip, at) in chart_grips::grips(axes, px) {
+        // While an axis end is dragged only the axis handles show.
+        if matches!(look, GripLook::Dragging(ChartGrip::Axis(_)))
+            && !matches!(grip, ChartGrip::Axis(_))
+        {
+            continue;
+        }
+        let c = to_screen(at);
+        let active = look == GripLook::Dragging(grip);
+        let (fill, ink) = if active {
+            (th.acc, th.onacc)
+        } else {
+            (
+                th.surface.gamma_multiply(0.96 * alpha),
+                th.acc.gamma_multiply(alpha),
+            )
+        };
+        let edge = Stroke::new(1.5, th.acc.gamma_multiply(alpha));
+        let arrow = |from: Pos2, to: Pos2, w: f32| {
+            let d = (to - from).normalized();
+            let side = vec2(-d.y, d.x);
+            let head = 3.6;
+            painter.line_segment([from, to], Stroke::new(w, ink));
+            for (tip, dir) in [(to, d), (from, -d)] {
+                painter.line_segment([tip, tip - dir * head + side * head], Stroke::new(w, ink));
+                painter.line_segment([tip, tip - dir * head - side * head], Stroke::new(w, ink));
+            }
+        };
+        match grip {
+            ChartGrip::Move | ChartGrip::Resize => {
+                let r = if tablet { 17.0 } else { 12.5 };
+                painter.circle(c, r, fill, edge);
+                let a = r * 0.5;
+                if grip == ChartGrip::Move {
+                    arrow(c - vec2(a, 0.0), c + vec2(a, 0.0), 1.6);
+                    arrow(c - vec2(0.0, a), c + vec2(0.0, a), 1.6);
+                } else {
+                    let k = a * 0.8;
+                    arrow(c - vec2(k, k), c + vec2(k, k), 1.6);
+                }
+            }
+            ChartGrip::Axis(end) => {
+                let (long, short) = if tablet { (30.0, 20.0) } else { (24.0, 15.0) };
+                let size = if end.horizontal() {
+                    vec2(long, short)
+                } else {
+                    vec2(short, long)
+                };
+                let rect = Rect::from_center_size(c, size);
+                painter.rect(rect, short / 2.0, fill, edge, egui::StrokeKind::Middle);
+                let a = long * 0.28;
+                if end.horizontal() {
+                    arrow(c - vec2(a, 0.0), c + vec2(a, 0.0), 1.5);
+                } else {
+                    arrow(c - vec2(0.0, a), c + vec2(0.0, a), 1.5);
+                }
+            }
+        }
+    }
+}
+
 fn pill(painter: &egui::Painter, th: &Theme, at: Pos2, text: &str) {
     let galley = painter.layout_no_wrap(text.to_owned(), font(13.0, W::Semi), th.ink);
     let size = galley.size() + vec2(16.0, 8.0);
@@ -5382,6 +6119,275 @@ mod tests {
         assert_eq!(ed.signal.drawing_in.as_deref(), Some(id.as_str()));
     }
 
+    /// Page position of a chart handle (`chart_grips`) at the editor's zoom.
+    fn grip_point(ed: &Editor, axes: &Axes, grip: ChartGrip) -> [f64; 2] {
+        chart_grips::grips(axes, 1.0 / f64::from(ed.zoom.max(0.05)))
+            .into_iter()
+            .find(|(g, _)| *g == grip)
+            .map(|(_, p)| p)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_move_handle_drags_an_unselected_chart_with_its_signals() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        let ink = stroke_through(&axes, &[[1.0, 0.0], [1.0, 1.0], [2.0, 1.0], [2.0, 0.0]]);
+        assert!(ed.try_signal(&ink));
+        ed.sel.clear();
+        let before = chart_axes(&ed, &id).geo().clone();
+        let p = grip_point(&ed, &axes, ChartGrip::Move);
+        assert!(ed.begin_signal_drag(Source::Stift, p[0] as f32, p[1] as f32));
+        assert_eq!(
+            ed.sel,
+            vec![id.clone()],
+            "grabbing the handle selects the chart"
+        );
+        assert!(ed.drag_sel.is_some(), "and moves it");
+        let to = [p[0] + 40.0, p[1] + 25.0];
+        ed.move_selection_drag(to[0] as f32, to[1] as f32);
+        ed.finish_selection_drag(to[0] as f32, to[1] as f32);
+        let after = chart_axes(&ed, &id);
+        assert!(
+            (after.geo().x - before.x - 40.0).abs() < 1.0,
+            "{} → {}",
+            before.x,
+            after.geo().x
+        );
+        assert!((after.geo().y - before.y - 25.0).abs() < 1.0);
+        // The pulse came along: still between t = 1 and 2 on the moved axes.
+        let pulse = ed
+            .elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Shape(s) if s.k == signal::KIND => Signal::of(s),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((pulse.t0, pulse.width), (1.0, 1.0));
+    }
+
+    fn signal_of(ed: &Editor, id: &str) -> Signal {
+        ed.elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Shape(s) if s.id == id => Signal::of(s),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// User feedback 2026-12-18: "first the whole, then the part". A tap on a curve of a chart that is not selected
+    /// picks the chart; once the chart (or one of its curves) is selected, a tap on a curve picks that curve; the axis
+    /// goes back to the chart.
+    #[test]
+    fn a_tap_picks_the_whole_chart_first_and_the_curve_second() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        let ink = stroke_through(&axes, &[[1.0, 0.0], [1.0, 1.0], [2.0, 1.0], [2.0, 0.0]]);
+        assert!(ed.try_signal(&ink));
+        let sid = ed
+            .elements()
+            .last()
+            .and_then(Element::id)
+            .unwrap()
+            .to_owned();
+        ed.sel.clear();
+        let on = axes.page([1.5, 1.0]);
+        assert_eq!(
+            ed.signal_tap_target(on[0], on[1]),
+            Some(id.clone()),
+            "first the chart"
+        );
+        ed.sel = vec![id.clone()];
+        assert_eq!(
+            ed.signal_tap_target(on[0], on[1]),
+            Some(sid.clone()),
+            "then the curve"
+        );
+        ed.sel = vec![sid.clone()];
+        let axis = axes.page([4.5, 0.0]);
+        assert_eq!(
+            ed.signal_tap_target(axis[0], axis[1]),
+            Some(id.clone()),
+            "the axis: the chart again"
+        );
+        // Something else selected (another object): a curve tap starts with its chart again.
+        ed.sel = vec!["elsewhere".into()];
+        assert_eq!(ed.signal_tap_target(on[0], on[1]), Some(id));
+    }
+
+    /// Mouse (and finger with a selection): pressing on a curve that is not the selected one and dragging moves the
+    /// whole chart with everything in it, never the curve alone; a tap without moving picks the curve.
+    #[test]
+    fn dragging_on_a_curve_that_is_not_selected_moves_the_whole_chart() {
+        let (mut ed, id) = editor_with_chart();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &id);
+        let ink = stroke_through(&axes, &[[1.0, 0.0], [1.0, 1.0], [2.0, 1.0], [2.0, 0.0]]);
+        assert!(ed.try_signal(&ink));
+        let sid = ed
+            .elements()
+            .last()
+            .and_then(Element::id)
+            .unwrap()
+            .to_owned();
+        for selected in [vec![], vec![id.clone()]] {
+            ed.sel.clone_from(&selected);
+            let before = chart_axes(&ed, &id).geo().clone();
+            let on = chart_axes(&ed, &id).page([1.5, 1.0]);
+            let to = [on[0] + 40.0, on[1] + 30.0];
+            let (a, b) = (
+                egui::pos2(on[0] as f32, on[1] as f32),
+                egui::pos2(to[0] as f32, to[1] as f32),
+            );
+            assert!(ed.start_object_touch(Source::Maus, a, a.x, a.y, 1.0, 0));
+            assert!(ed.move_object_touch(Source::Maus, b, b.x, b.y));
+            assert!(ed.finish_object_touch(Source::Maus, b, b.x, b.y));
+            let after = chart_axes(&ed, &id);
+            assert!(
+                (after.geo().x - before.x - 40.0).abs() < 6.0
+                    && (after.geo().y - before.y - 30.0).abs() < 6.0,
+                "selected {selected:?}: the chart moved ({}, {}) → ({}, {})",
+                before.x,
+                before.y,
+                after.geo().x,
+                after.geo().y
+            );
+            let pulse = signal_of(&ed, &sid);
+            assert_eq!(
+                (pulse.t0, pulse.width, pulse.height),
+                (1.0, 1.0, 1.0),
+                "the curve kept its place"
+            );
+        }
+        // A tap without moving on the curve of the selected chart picks the curve.
+        ed.sel = vec![id.clone()];
+        let on = chart_axes(&ed, &id).page([1.5, 1.0]);
+        let a = egui::pos2(on[0] as f32, on[1] as f32);
+        assert!(ed.start_object_touch(Source::Maus, a, a.x, a.y, 1.0, 0));
+        assert!(ed.finish_object_touch(Source::Maus, a, a.x, a.y));
+        assert_eq!(ed.sel, vec![sid]);
+    }
+
+    /// With a curve selected, the chart's size handle still resizes the chart even when the curve runs right past
+    /// it (user feedback 2026-12-18: "I wanted to enlarge the coordinate system but dragged the function").
+    #[test]
+    fn with_a_curve_selected_the_size_handle_still_resizes_the_chart() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        let (_, x1) = axes.x_range();
+        let (y0, _) = axes.y_range();
+        // Flat along the bottom of the axes, into the bottom right corner.
+        let sig = Signal {
+            base: y0,
+            ..pulse(Form::Step, 0.0, 1.0)
+        };
+        let sig = Signal {
+            t0: x1 + 5.0,
+            ..sig
+        };
+        let sid = put_signal(&mut ed, &axes, sig, "bottom", 0);
+        ed.sel = vec![sid.clone()];
+        let shape = ed
+            .elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Shape(s) if s.id == sid => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap();
+        // Zoomed out far enough, the curve lies within the pen's reach of the size handle.
+        let zoom = [1.0f32, 0.5, 0.3, 0.2, 0.15, 0.12, 0.1, 0.08]
+            .into_iter()
+            .find(|&z| {
+                ed.zoom = z;
+                let g = grip_point(&ed, &axes, ChartGrip::Resize);
+                signal::hit_near(&shape, &axes, g, REACH_PEN / f64::from(z), None, 0.).is_some()
+            })
+            .expect("some zoom puts the curve next to the size handle");
+        ed.zoom = zoom;
+        let (w, h) = (axes.geo().w, axes.geo().h);
+        let p = grip_point(&ed, &axes, ChartGrip::Resize);
+        assert!(ed.begin_signal_drag(Source::Stift, p[0] as f32, p[1] as f32));
+        assert!(ed.signal.drag.is_none(), "the curve is not dragged");
+        assert_eq!(
+            ed.sel,
+            vec![id.clone()],
+            "the chart is selected for resizing"
+        );
+        let to = [p[0] + w * 0.25, p[1] + h * 0.25];
+        assert!(ed.move_sel_scale(to[0] as f32, to[1] as f32));
+        assert!(ed.finish_sel_scale(to[0] as f32, to[1] as f32));
+        let after = chart_axes(&ed, &id);
+        assert!(
+            after.geo().w > w * 1.15 && after.geo().h > h * 1.15,
+            "{w}×{h} → {}×{}",
+            after.geo().w,
+            after.geo().h
+        );
+        assert_eq!(signal_of(&ed, &sid).base, y0, "the curve kept its values");
+    }
+
+    #[test]
+    fn the_size_handle_stretches_width_and_height_on_their_own() {
+        let (mut ed, id) = editor_with_chart();
+        ed.sel.clear();
+        let axes = chart_axes(&ed, &id);
+        let (w, h) = (axes.geo().w, axes.geo().h);
+        let p = grip_point(&ed, &axes, ChartGrip::Resize);
+        assert!(ed.begin_signal_drag(Source::Stift, p[0] as f32, p[1] as f32));
+        assert_eq!(ed.sel, vec![id.clone()]);
+        let to = [p[0] + w * 0.5, p[1]];
+        assert!(ed.move_sel_scale(to[0] as f32, to[1] as f32));
+        assert!(ed.finish_sel_scale(to[0] as f32, to[1] as f32));
+        let after = chart_axes(&ed, &id);
+        assert!(
+            (after.geo().w - w * 1.5).abs() < 2.0,
+            "{w} → {}",
+            after.geo().w
+        );
+        assert!(
+            (after.geo().h - h).abs() < 1.0,
+            "only wider: {h} → {}",
+            after.geo().h
+        );
+        assert_eq!(
+            after.x_range(),
+            axes.x_range(),
+            "the axes keep their ranges"
+        );
+        // Never smaller than the smallest chart.
+        let p = grip_point(&ed, &after, ChartGrip::Resize);
+        assert!(ed.begin_signal_drag(Source::Stift, p[0] as f32, p[1] as f32));
+        let far = [after.geo().x - 500.0, after.geo().y - 500.0];
+        ed.move_sel_scale(far[0] as f32, far[1] as f32);
+        ed.finish_sel_scale(far[0] as f32, far[1] as f32);
+        let small = chart_axes(&ed, &id);
+        assert!(small.geo().w >= CHART_MIN_W - 1.0 && small.geo().h >= CHART_MIN_H - 1.0);
+    }
+
+    #[test]
+    fn the_pen_grabs_the_arrow_short_of_its_tip_and_pulls_half_steps() {
+        let (mut ed, id) = editor_with_chart();
+        ed.sel.clear();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &id);
+        let (_, tip) = Editor::axis_ends(&axes)
+            .into_iter()
+            .find(|(e, _)| *e == AxisEnd::XMax)
+            .unwrap();
+        // 14 points before the tip, a little off the line: still the arrow end, not a stroke.
+        let press = [tip[0] - 14.0, tip[1] + 4.0];
+        assert!(ed.begin_signal_drag(Source::Stift, press[0] as f32, press[1] as f32));
+        let [sx, _] = axes.scale();
+        assert!(sx >= 40.0, "a step is roomy at 100 %: {sx}");
+        let to = [press[0] + 0.6 * sx, press[1]];
+        ed.move_signal_drag(Source::Stift, to[0] as f32, to[1] as f32);
+        ed.finish_signal_drag(Source::Stift, to[0] as f32, to[1] as f32);
+        assert_eq!(chart_axes(&ed, &id).x_range(), (-1.0, 6.5));
+    }
+
     #[test]
     fn the_height_handle_of_a_signal_in_focus_is_grabbed_directly() {
         let (mut ed, id) = editor_with_chart();
@@ -5485,7 +6491,7 @@ mod tests {
         let before = geom::element_bounds(&wave).unwrap();
         ed.elements_mut().push(wave);
         ed.sel = vec!["w".into()];
-        ed.wave_to_chart();
+        ed.wave_to_chart(Kind::Time, signal_domain::WaveAxis::Plain);
         let charts = ed.page_charts();
         assert_eq!(charts.len(), 1);
         let Some(Element::Shape(s)) = ed.elements().iter().find(|e| e.id() == Some("w")) else {
@@ -5504,6 +6510,59 @@ mod tests {
             after.l < before.l && after.r > before.r && (after.t - before.t).abs() < 2.0,
             "{before:?} {after:?}"
         );
+    }
+
+    /// The wave's axis is asked for (user feedback 2026-12-18): over ωt the same wave is sin(ωt) with ticks in π/2,
+    /// as y(x) it is a function with x in π; the curve stays where it was drawn.
+    #[test]
+    fn a_free_wave_becomes_a_time_signal_over_omega_t_or_a_function_of_x() {
+        for (kind, axis, x_name) in [
+            (Kind::Time, signal_domain::WaveAxis::Angle, "ωt"),
+            (Kind::Function, signal_domain::WaveAxis::Angle, "x"),
+            (Kind::Time, signal_domain::WaveAxis::Mains, "t/ms"),
+        ] {
+            let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+            let wave = kritzel_core::shapes::shape_from_drag(
+                "SINE",
+                (100.0, 200.0),
+                (400.0, 260.0),
+                "w",
+                "BALLPOINT",
+                -16777216,
+                2.0,
+            )
+            .unwrap();
+            let before = geom::element_bounds(&wave).unwrap();
+            ed.elements_mut().push(wave);
+            ed.sel = vec!["w".into()];
+            ed.wave_to_chart(kind, axis);
+            let charts = ed.page_charts();
+            assert_eq!(charts.len(), 1);
+            let spec = &charts[0].geo().spec;
+            assert_eq!(spec.x_name, x_name);
+            assert_eq!(Kind::of(spec), kind, "{x_name}");
+            let Some(Element::Shape(s)) = ed.elements().iter().find(|e| e.id() == Some("w")) else {
+                panic!()
+            };
+            let sig = Signal::of(s).unwrap();
+            let period = if axis == signal_domain::WaveAxis::Mains {
+                20.0
+            } else {
+                std::f64::consts::TAU
+            };
+            assert!(
+                (sig.period.unwrap() - period).abs() < 1e-5,
+                "{:?}",
+                sig.period
+            );
+            let after = geom::element_bounds(&Element::Shape(s.clone())).unwrap();
+            assert!(
+                (after.t - before.t).abs() < 2.0
+                    && after.l < before.l + 2.0
+                    && after.r > before.r - 2.0,
+                "{x_name}: {before:?} {after:?}"
+            );
+        }
     }
 
     /// A hand-drawn stroke through axis points: a little wobble like a real hand.
@@ -5686,10 +6745,10 @@ mod tests {
         ed.chart_suggestions = true;
         assert!(ed.after_sketch(100));
         assert!(ed.valid_chart_offer(100 + OFFER_MS - 1));
-        ed.accept_chart_offer(100 + OFFER_MS, Kind::Time);
+        ed.accept_chart_offer(100 + OFFER_MS, Kind::Time, None);
         assert_eq!(ed.elements(), std::slice::from_ref(&pulse));
         assert!(ed.after_sketch(5000));
-        ed.accept_chart_offer(5500, Kind::Time);
+        ed.accept_chart_offer(5500, Kind::Time, None);
         assert_eq!(ed.selected_signal().unwrap().1.form, Form::Rect);
         ed.do_undo();
         assert_eq!(ed.elements(), &[pulse]);
@@ -5704,7 +6763,7 @@ mod tests {
         );
         ed.append_element(wave);
         assert!(ed.after_sketch(10000));
-        ed.accept_chart_offer(10050, Kind::Time);
+        ed.accept_chart_offer(10050, Kind::Time, None);
         let (_, s, axes) = ed.selected_signal().unwrap();
         assert_eq!(s.form, Form::Sine);
         assert!(s.fills_axis());
@@ -5748,7 +6807,7 @@ mod tests {
         ed.commit_held_shapes(ink.p.clone(), 100);
         assert_eq!(ed.elements().len(), 5);
         assert!(ed.after_sketch(100));
-        ed.accept_chart_offer(300, Kind::Time);
+        ed.accept_chart_offer(300, Kind::Time, None);
         assert_eq!(ed.elements().len(), 2);
         assert_eq!(ed.selected_signal().unwrap().1.form, Form::Rect);
         ed.do_undo();
@@ -5776,7 +6835,7 @@ mod tests {
             );
         }
         assert!(ed.after_sketch(100));
-        ed.accept_chart_offer(300, Kind::Time);
+        ed.accept_chart_offer(300, Kind::Time, None);
         assert!(matches!(ed.elements(), [Element::Diagram(_)]));
         ed.do_undo();
         assert_eq!(ed.elements().len(), 2);
@@ -6151,6 +7210,106 @@ mod tests {
     }
 
     #[test]
+    fn two_sines_give_phasors_and_h_beside_the_chart() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let mut x = pulse(Form::Sine, 1.0, 1.0);
+        x.period = Some(2.0);
+        let mut y = x;
+        (y.height, y.t0) = (0.5, 0.25);
+        let x = put_signal(&mut ed, &axes, x, "x", -16776961);
+        let y = put_signal(&mut ed, &axes, y, "y", -65536);
+        // The menu offers the pair (and no Bode plot that would only know one frequency).
+        let signals = ed
+            .chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == chart)
+            .unwrap()
+            .signals
+            .clone();
+        let refs: Vec<&DocShape> = signals.iter().collect();
+        assert_eq!(kritzel_core::phasor::pairs(&refs), vec![(0, 1), (1, 0)]);
+        let before = ed.elements().len();
+        ed.transform_chart(
+            &chart,
+            TransformMode::Phasors {
+                ids: vec![x.clone(), y.clone()],
+                pair: Some((x, y)),
+            },
+            None,
+        );
+        let new: Vec<&Element> = ed.elements()[before..].iter().collect();
+        let Element::Diagram(plane) = new[0] else {
+            panic!("a chart first")
+        };
+        let spec = Spec::from_map(&plane.s);
+        assert_eq!(Kind::of(&spec), Kind::Complex);
+        // Equal scales: angles stay true.
+        let a = Axes::of(plane).unwrap();
+        let [sx, sy] = a.scale();
+        assert!((sx - sy).abs() / sx < 0.03, "{sx} {sy}");
+        let curves: Vec<&DocShape> = new
+            .iter()
+            .filter_map(|e| match e {
+                Element::Shape(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        // X₁, X₂ in their signals' colors, H dashed, Δφ as an arc.
+        assert_eq!(curves.len(), 4);
+        assert_eq!((curves[2].c, curves[3].c), (-16776961, -65536));
+        assert!(curves.iter().all(|c| signal::has_arrow(c)));
+        assert_eq!(curves[0].d, Some(1));
+        let h = signal::equation(curves[0]).unwrap();
+        assert!(h.starts_with("H(jπ) = X₂/X₁"), "{h}");
+        let rows = signal::extra_rows(curves[0]);
+        assert!(
+            rows.iter()
+                .any(|(w, f)| w == "Ausgang eilt nach" && f.starts_with("Δt"))
+        );
+        assert!(
+            signal::paths(curves[2]).unwrap().len() == 2,
+            "line and arrow head"
+        );
+        ed.do_undo();
+        assert_eq!(ed.elements().len(), before);
+    }
+
+    #[test]
+    fn a_typed_h_of_s_gives_nyquist_step_and_closed_loop() {
+        let (mut ed, chart) = editor_with_chart();
+        ed.change_coordinate_system(|s, _| *s = Kind::Complex.spec());
+        assert!(ed.save_transfer("2/(s+1)^3"));
+        let spec = chart_axes(&ed, &chart).geo().spec.clone();
+        let options = signal_domain::transforms(&spec, 0, false);
+        assert!(options.contains(&Transform::SNyquist) && options.contains(&Transform::SStep));
+        for (mode, kind) in [
+            (TransformMode::SPlaneNyquist, Kind::Complex),
+            (TransformMode::SPlaneStep, Kind::Time),
+            (TransformMode::SPlaneClosedLoop, Kind::Complex),
+        ] {
+            let before = ed.elements().len();
+            ed.transform_chart(&chart, mode, None);
+            let Some(Element::Diagram(d)) = ed.elements().get(before) else {
+                panic!("a new chart")
+            };
+            assert_eq!(Kind::of(&Spec::from_map(&d.s)), kind);
+        }
+        // The closed loop is a new s-plane with its own formula and poles.
+        let last = ed
+            .elements()
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Element::Diagram(d) => Some(Spec::from_map(&d.s)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(last.tf.starts_with("T(s) = 2/("), "{}", last.tf);
+        assert_eq!(last.poles.len(), 3);
+    }
+
+    #[test]
     fn a_bode_chart_keeps_drawn_asymptotes_as_ink() {
         let (mut ed, chart) = editor_with_chart();
         ed.change_coordinate_system(|s, _| *s = Kind::BodeMagnitude.spec());
@@ -6170,7 +7329,7 @@ mod tests {
             let wave = hand_curve(&axes, |x| (x * std::f64::consts::PI).sin(), 0., 4., "w", -1);
             ed.append_element(wave);
             assert!(ed.after_sketch(100));
-            ed.accept_chart_offer(200, kind);
+            ed.accept_chart_offer(200, kind, None);
             ed
         };
         let ed = draw(Kind::SpectrumNorm);
@@ -6187,6 +7346,115 @@ mod tests {
         let ed = draw(Kind::Spectrum);
         let (_, _, axes) = ed.selected_signal().unwrap();
         assert_eq!(axes.geo().spec.x_name, "f");
+    }
+
+    /// User feedback 2026-12-18: a drawn wave asks what it is and on which axis. Over ωt it becomes sin(ωt + φ) with
+    /// the phase on 15°, as y(x) with x in π a function.
+    #[test]
+    fn the_offer_asks_for_the_axis_of_a_drawn_wave() {
+        let chart = editor_with_chart().0;
+        let id = chart.sel[0].clone();
+        let axes = chart_axes(&chart, &id);
+        for (kind, axis, name) in [
+            (Kind::Time, signal_domain::WaveAxis::Angle, "ωt"),
+            (Kind::Function, signal_domain::WaveAxis::Angle, "x"),
+            (Kind::Time, signal_domain::WaveAxis::Seconds, "t/s"),
+        ] {
+            let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+            ed.zoom = 1.;
+            let wave = hand_curve(&axes, |x| (x * std::f64::consts::PI).sin(), 0., 4., "w", -1);
+            ed.append_element(wave);
+            assert!(ed.after_sketch(100));
+            assert!(
+                ed.signal
+                    .offer
+                    .as_ref()
+                    .is_some_and(|o| o.proposal.signal.is_some_and(|s| s.period.is_some())),
+                "a wave: the offer will ask for the axis"
+            );
+            ed.accept_chart_offer(200, kind, Some(axis));
+            let (_, sig, axes) = ed.selected_signal().unwrap();
+            let spec = &axes.geo().spec;
+            assert_eq!((spec.x_name.as_str(), Kind::of(spec)), (name, kind));
+            let period = if axis == signal_domain::WaveAxis::Seconds {
+                1.0
+            } else {
+                std::f64::consts::TAU
+            };
+            assert!(
+                (sig.period.unwrap() - period).abs() < 1e-5,
+                "{name}: {:?}",
+                sig.period
+            );
+            if axis == signal_domain::WaveAxis::Angle {
+                let steps = sig.t0 / (std::f64::consts::TAU / 24.0);
+                assert!(
+                    (steps - steps.round()).abs() < 1e-6,
+                    "phase on 15°: {}",
+                    sig.t0
+                );
+            }
+        }
+    }
+
+    /// Three sines of one frequency: the bar proposes their phasor diagram, which shows all three with the phase
+    /// shifts against the first one; two sines: H(jω) first.
+    #[test]
+    fn three_sines_are_proposed_as_a_phasor_diagram_with_their_phase_shifts() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let mut ids = Vec::new();
+        for (k, (t0, color)) in [
+            (0.0, -16776961),
+            (2.0 / 3.0, -65536),
+            (4.0 / 3.0, -16744448),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut x = pulse(Form::Sine, 1.0, 1.0);
+            (x.period, x.t0) = (Some(2.0), t0);
+            ids.push(put_signal(&mut ed, &axes, x, &format!("s{k}"), color));
+            if k == 1 {
+                assert_eq!(
+                    ed.chart_suggestions(&chart)[0],
+                    signal_domain::Suggestion::PhasorTransfer(0, 1),
+                    "two sines: H(jω) first"
+                );
+            }
+        }
+        let list = ed.chart_suggestions(&chart);
+        assert_eq!(list[0], signal_domain::Suggestion::Phasors(vec![0, 1, 2]));
+        let before = ed.elements().len();
+        ed.transform_chart(
+            &chart,
+            TransformMode::Phasors {
+                ids: ids.clone(),
+                pair: None,
+            },
+            None,
+        );
+        let curves: Vec<&DocShape> = ed.elements()[before..]
+            .iter()
+            .filter_map(|e| match e {
+                Element::Shape(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        let labels: Vec<String> = curves
+            .iter()
+            .map(|c| signal::equation(c).unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(curves.len(), 5, "{labels:?}");
+        assert!(labels[3].starts_with("∠X₂ − ∠X₁ = −120°"), "{labels:?}");
+        assert!(labels[4].starts_with("∠X₃ − ∠X₁ = 120°"), "{labels:?}");
+        // The arcs take the color of the phasor they lead to.
+        assert_eq!((curves[3].c, curves[4].c), (-65536, -16744448));
+        assert!(
+            signal::extra_rows(curves[0])
+                .iter()
+                .any(|(w, _)| w == "Symmetrisches Drehstromsystem")
+        );
     }
 
     #[test]
@@ -6610,6 +7878,11 @@ mod tests {
         ed.append_element(wave);
         assert!(ed.after_sketch(0));
         render(&mut ed, "signal-ux-5-angebot-mit-art", 560.);
+        // A wave as a time signal: the second question, its axis (2026-12-18).
+        if let Some(o) = ed.signal.offer.as_mut() {
+            o.kind = Some(Kind::Time);
+        }
+        render(&mut ed, "signal-ux-5b-angebot-achse", 560.);
         // A typed H(s): the s-plane with its poles and zero, the keypad, and the Bode plot in Hz beside it.
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "ux2", "title": "UX 2", "folder": "",
@@ -6635,6 +7908,107 @@ mod tests {
         ed.transform_chart(&s_plane, TransformMode::SPlaneToBode, None);
         ed.sel = vec![s_plane.clone()];
         render(&mut ed, "signal-ux-7-s-ebene-und-bode-in-hz", 760.);
+        // Control engineering on a typed loop: Nyquist curve with its margins, step response, closed loop.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "ux4", "title": "UX 4", "folder": "",
+            "pages": [{"id": "p1", "w": 1100, "h": 1100, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.tool = Tool::Pen("BALLPOINT");
+        ed.zoom = 0.8;
+        ed.insert_coordinate_system(Some((40.0, 140.0)));
+        let loop_plane = ed.sel[0].clone();
+        ed.change_coordinate_system(|s, d| {
+            *s = Kind::Complex.spec();
+            d.w = 260.0;
+            if let Some(h) = diagram::equal_scale_height(s, d.w) {
+                d.h = h;
+            }
+        });
+        assert!(ed.save_transfer("2/(s+1)^3"));
+        ed.transform_chart(&loop_plane, TransformMode::SPlaneNyquist, None);
+        let nyquist = ed.sel[0].clone();
+        ed.set_formula_panel(&nyquist, true);
+        ed.transform_chart(&loop_plane, TransformMode::SPlaneStep, None);
+        let step = ed.sel[0].clone();
+        ed.set_formula_panel(&step, true);
+        ed.sel.clear();
+        render(&mut ed, "signal-ux-8-ortskurve-und-sprungantwort", 900.);
+        // Two sines: phasors and H(jω) in every form.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "ux5", "title": "UX 5", "folder": "",
+            "pages": [{"id": "p1", "w": 1100, "h": 842, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.tool = Tool::Pen("BALLPOINT");
+        ed.zoom = 0.9;
+        ed.insert_coordinate_system(Some((40.0, 140.0)));
+        let chart = ed.sel[0].clone();
+        let axes = chart_axes(&ed, &chart);
+        let mut sx = pulse(Form::Sine, 1.5, 1.0);
+        sx.period = Some(2.0);
+        let mut sy = sx;
+        (sy.height, sy.t0) = (0.9, 0.25);
+        let xi = put_signal(&mut ed, &axes, sx, "x", BLUE);
+        let yi = put_signal(&mut ed, &axes, sy, "y", RED);
+        ed.transform_chart(
+            &chart,
+            TransformMode::Phasors {
+                ids: vec![xi.clone(), yi.clone()],
+                pair: Some((xi, yi)),
+            },
+            None,
+        );
+        let plane = ed.sel[0].clone();
+        ed.set_formula_panel(&plane, true);
+        ed.sel = vec![chart.clone()];
+        render(&mut ed, "signal-ux-9-zeiger-und-h-von-j-omega", 760.);
+        // Three sines 120° apart over ωt: the bar proposes the phasor diagram; it shows the shifts and the zero sum.
+        let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
+            "id": "ux6", "title": "UX 6", "folder": "",
+            "pages": [{"id": "p1", "w": 1100, "h": 842, "tpl": "GRID"}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.tool = Tool::Pen("BALLPOINT");
+        ed.zoom = 0.9;
+        ed.insert_coordinate_system(Some((40.0, 140.0)));
+        let chart = ed.sel[0].clone();
+        ed.change_coordinate_system(|s, _| {
+            s.x = diagram::Axis {
+                min: 0.0,
+                max: 4.0 * std::f64::consts::PI,
+                step: std::f64::consts::FRAC_PI_2,
+            };
+            s.y = diagram::Axis {
+                min: -1.5,
+                max: 1.5,
+                step: 0.5,
+            };
+            s.x_pi = true;
+            s.x_name = "ωt".into();
+        });
+        let axes = chart_axes(&ed, &chart);
+        assert_eq!(Kind::of(&axes.geo().spec), Kind::Time);
+        let tau = std::f64::consts::TAU;
+        let mut ids = Vec::new();
+        for (k, color) in [BLUE, RED, 0xFF2E7D32_u32 as i32 as i64]
+            .into_iter()
+            .enumerate()
+        {
+            let mut sg = pulse(Form::Sine, 1.0, tau);
+            (sg.period, sg.t0) = (Some(tau), k as f64 * tau / 3.0);
+            ids.push(put_signal(&mut ed, &axes, sg, &format!("L{k}"), color));
+        }
+        ed.sel = vec![chart.clone()];
+        render(&mut ed, "signal-ux-12-drei-sinus-vorschlag", 560.);
+        ed.transform_chart(&chart, TransformMode::Phasors { ids, pair: None }, None);
+        let plane = ed.sel[0].clone();
+        ed.set_formula_panel(&plane, true);
+        ed.sel.clear();
+        render(&mut ed, "signal-ux-13-drehstrom-zeiger", 760.);
         // The formula box: a sine with a shaded range (its integral as a row) and a pulse, worked on and as a legend.
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "ux3", "title": "UX 3", "folder": "",
@@ -6700,7 +8074,7 @@ mod tests {
     fn example_notebook_signals() {
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "beispiel-signale", "title": "Beispiel Signale", "folder": "",
-            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}]
+            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}, {"id":"p5","w":595,"h":842}, {"id":"p6","w":595,"h":842}, {"id":"p7","w":595,"h":842}]
         }))
         .unwrap();
         let mut ed = Editor::new(KritzelFile::new(meta), None);
@@ -6717,8 +8091,8 @@ mod tests {
             "hinweis",
             "Einfügen › Koordinatensystem (oder Rechtsklick › Tabellen und Diagramme). Mit dem Stift hineinzeichnen:\n\
              Rechteck, Dirac, Sprung, Dreieck, Sägezahn, Rampe, Exponential und Sinus werden übernommen.\n\
-             Signal antippen: Griffe ziehen (Höhe, Breite, Periode, „+“ macht periodisch), die Linie verschiebt.\n\
-             Koordinatensystem antippen: die Achsenenden ziehen, Hilfslinien und Handgezeichnet in der Leiste.",
+             Erster Tipp wählt das ganze Koordinatensystem (Achsenenden ziehen, Leiste mit Vorschlägen),\n\
+             zweiter Tipp auf eine Kurve nur sie: Griffe ziehen (Höhe, Breite, Periode, „+“ macht periodisch).",
             40.0,
             52.0,
             10.0,
@@ -6918,6 +8292,160 @@ mod tests {
             },
             None,
         );
+        ed.sel.clear();
+        // Page 5 (2026-12-18): two sines of one frequency, their phasors and H(jω) in every form.
+        ed.go(4);
+        ed.elements_mut().push(text(
+            "title5",
+            "Zeiger und H(jω) aus zwei Sinus-Signalen",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.elements_mut().push(text(
+            "hint7",
+            "Eingang x₁ (blau) und Ausgang x₂ (rot) haben dieselbe Frequenz.\n\
+             Umwandeln › H(jω) = Y/X: x₁ → x₂ setzt das Zeigerdiagramm darunter: X₁, X₂ als Pfeile,\n\
+             H gestrichelt, Δφ als Bogen. Die Formelbox zeigt H polar, exponentiell, kartesisch, in dB und Δt.",
+            40.,
+            56.,
+            10.,
+        ));
+        let sine_in = Signal {
+            form: Form::Sine,
+            t0: 0.,
+            width: 1.,
+            height: 1.5,
+            base: 0.,
+            period: Some(2.),
+            from: None,
+            to: None,
+        };
+        add(
+            &mut ed,
+            (40., 110.),
+            false,
+            &[
+                (sine_in, blue),
+                (
+                    Signal {
+                        height: 0.9,
+                        t0: 0.25,
+                        ..sine_in
+                    },
+                    red,
+                ),
+            ],
+        );
+        ed.transform_chart(
+            "ks-110",
+            TransformMode::Phasors {
+                ids: vec!["ks-110-s0".into(), "ks-110-s1".into()],
+                pair: Some(("ks-110-s0".into(), "ks-110-s1".into())),
+            },
+            None,
+        );
+        let plane = ed.sel[0].clone();
+        ed.set_formula_panel(&plane, true);
+        ed.sel.clear();
+        // Page 6 (2026-12-18): control engineering on a typed open loop L(s) = 2/(s+1)^3.
+        ed.go(5);
+        ed.elements_mut().push(text(
+            "title6",
+            "Regelungstechnik: Ortskurve, Sprungantwort, Regelkreis",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.elements_mut().push(text(
+            "hint8",
+            "s-Ebene mit H(s) = 2/(s+1)^3. Umwandeln bietet Bode, Ortskurve (Nyquist), h(t), Sprungantwort\n\
+             und den geschlossenen Regelkreis T = H/(1 + H). Die Formelboxen zeigen Phasen- und Amplitudenreserve,\n\
+             ob der Kreis stabil ist, Endwert, Anstiegs- und Einschwingzeit.",
+            40.,
+            56.,
+            10.,
+        ));
+        add(&mut ed, (40., 110.), false, &[]);
+        ed.sel = vec!["ks-110".into()];
+        ed.change_coordinate_system(|s, d| {
+            *s = Kind::Complex.spec();
+            d.w = 220.0;
+            if let Some(h) = diagram::equal_scale_height(s, d.w) {
+                d.h = h;
+            }
+        });
+        assert!(ed.save_transfer("2/(s+1)^3"));
+        for mode in [TransformMode::SPlaneNyquist, TransformMode::SPlaneStep] {
+            ed.transform_chart("ks-110", mode, None);
+            let made = ed.sel[0].clone();
+            ed.set_formula_panel(&made, true);
+        }
+        ed.sel.clear();
+        // Page 7 (2026-12-18): three sines over ωt, 120° apart, and their phasor diagram (three-phase system).
+        ed.go(6);
+        ed.elements_mut().push(text(
+            "title7",
+            "Drei Sinus über ωt: Phasenverschiebung und Drehstrom",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.elements_mut().push(text(
+            "hint9",
+            "Eine gezeichnete Welle fragt: x(t) oder y(x), dann die Achse (ωt in π, t in ms bei 50 Hz, t in s).\n\
+             Mit drei Sinus gleicher Frequenz schlägt die Leiste das Zeigerdiagramm vor: alle Zeiger, die\n\
+             Verschiebungen gegen x₁ als Bögen und die Summe (hier 0: symmetrisches Drehstromsystem).",
+            40.,
+            56.,
+            10.,
+        ));
+        add(&mut ed, (40., 110.), false, &[]);
+        ed.sel = vec!["ks-110".into()];
+        let tau = std::f64::consts::TAU;
+        ed.change_coordinate_system(|s, _| {
+            s.x = diagram::Axis {
+                min: 0.0,
+                max: 2.0 * tau,
+                step: std::f64::consts::FRAC_PI_2,
+            };
+            s.y = diagram::Axis {
+                min: -1.5,
+                max: 1.5,
+                step: 0.5,
+            };
+            s.x_pi = true;
+            s.x_name = "ωt".into();
+            s.y_name = "u(t)".into();
+        });
+        let axes = chart_axes(&ed, "ks-110");
+        let green = 0xFF2E7D32_u32 as i32 as i64;
+        let mut ids = Vec::new();
+        for (n, color) in [blue, red, green].into_iter().enumerate() {
+            let sig = Signal {
+                form: Form::Sine,
+                t0: n as f64 * tau / 3.0,
+                width: tau,
+                height: 1.0,
+                base: 0.,
+                period: Some(tau),
+                from: None,
+                to: None,
+            };
+            let id = format!("ks-110-s{n}");
+            ed.elements_mut().push(Element::Shape(sig.shape(
+                &axes,
+                id.clone(),
+                "BALLPOINT",
+                color,
+                2.2,
+            )));
+            ids.push(id);
+        }
+        ed.invalidate_shapes();
+        ed.transform_chart("ks-110", TransformMode::Phasors { ids, pair: None }, None);
+        let plane = ed.sel[0].clone();
+        ed.set_formula_panel(&plane, true);
         ed.sel.clear();
         ed.go(0);
         let dir =

@@ -5,6 +5,7 @@
 //! (`kritzel_core::angle_shape`, `kritzel_core::wave`).
 use super::*;
 use kritzel_core::angle_shape::{self, Angle, Mark};
+use kritzel_core::signal_domain;
 use kritzel_core::wave::{MM_PER_POINT, Wave};
 
 /// Room around an angle's value for a tap, in screen points: the pen is precise, mouse and finger get more.
@@ -341,7 +342,7 @@ impl Editor {
     }
 
     /// "Winkel …" for a selected angle and "Welle …" for a selected wave in the selection bar (both views).
-    pub(super) fn geometry_buttons(&mut self, ui: &mut Ui, lk: sel_bar::Look) {
+    pub(super) fn geometry_buttons(&mut self, ui: &mut Ui, lk: sel_bar::Look, th: &Theme) {
         let [id] = &self.sel[..] else {
             return;
         };
@@ -375,19 +376,46 @@ impl Editor {
                 self.open_wave_dialog();
             }
         }
-        // A free wave can move into a coordinate system (user wish 2026-12-13/14).
-        if !angle
-            && sel_bar::text_button(
+        // A free wave can move into a coordinate system (user wish 2026-12-13/14); it asks what it is and on which
+        // axis (user feedback 2026-12-18): a time signal over ωt, t in ms or s, or a function y(x).
+        if !angle {
+            let resp = sel_bar::text_button(
                 ui,
                 0.0,
-                egui::RichText::new(crate::i18n::t("In Koordinatensystem")),
+                egui::RichText::new(format!("{} ▾", crate::i18n::t("In Koordinatensystem"))),
                 false,
                 lk,
-                "Achsen um die Welle legen; danach Periode und Amplitude ziehen",
-            )
-            .clicked()
-        {
-            self.wave_to_chart();
+                "Achsen um die Welle legen: Zeitsignal oder Funktion, mit passender Achse",
+            );
+            let mut chosen = None;
+            sel_bar::menu(&resp, |ui| {
+                ui.set_min_width(280.0);
+                for (caption, kind) in [
+                    ("Zeitsignal x(t)", signal_domain::Kind::Time),
+                    ("Funktion y(x)", signal_domain::Kind::Function),
+                ] {
+                    super::pointer::menu_caption(ui, th, caption);
+                    for &axis in signal_domain::WaveAxis::choices(kind) {
+                        if crate::widgets::detail_row(
+                            ui,
+                            th,
+                            axis.label(kind),
+                            axis.hint(kind),
+                            &[],
+                            false,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            chosen = Some((kind, axis));
+                            ui.close();
+                        }
+                    }
+                }
+            });
+            if let Some((kind, axis)) = chosen {
+                self.wave_to_chart(kind, axis);
+            }
         }
     }
 

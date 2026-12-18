@@ -109,6 +109,12 @@ impl Editor {
         }) {
             return false;
         }
+        self.begin_selection_move(source, x, y)
+    }
+
+    /// Moves the selection with the pointer from (x, y) on, wherever it was pressed: the move handle of a coordinate
+    /// system (`chart_grips`) starts here after selecting the chart.
+    pub(super) fn begin_selection_move(&mut self, source: Source, x: f32, y: f32) -> bool {
         let targets = self.sel_targets();
         if targets.is_empty() {
             return false;
@@ -478,7 +484,7 @@ impl Editor {
         now: u64,
     ) -> bool {
         let id = self
-            .chart_target(
+            .chart_pick(
                 [x.into(), y.into()],
                 if source == Source::Touch { 18. } else { 10. },
             )
@@ -506,7 +512,16 @@ impl Editor {
                     .expanded(8.0 / zoom as f64)
                     .contains(x as f64, y as f64)
             });
-        let on_group = within_group && id.as_ref().is_none_or(|id| self.sel.contains(id));
+        // A press on a curve that is not the selected one drags its whole coordinate system, never the curve (user
+        // feedback 2026-12-18); a tap still picks the curve (`chart_pick`).
+        let chart_drag = id
+            .clone()
+            .filter(|id| !self.sel.contains(id))
+            .and_then(|id| self.owning_chart(&id).filter(|chart| *chart != id));
+        let on_group = (within_group && id.as_ref().is_none_or(|id| self.sel.contains(id)))
+            || chart_drag
+                .as_ref()
+                .is_some_and(|chart| self.sel.as_slice() == [chart.clone()]);
         if id.is_none() && !on_group {
             return false;
         }
@@ -518,6 +533,8 @@ impl Editor {
             vec![]
         } else if on_group {
             self.sel.clone()
+        } else if let Some(chart) = &chart_drag {
+            vec![chart.clone()]
         } else {
             id.clone().into_iter().collect()
         };

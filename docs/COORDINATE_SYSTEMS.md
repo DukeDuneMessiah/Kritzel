@@ -223,6 +223,94 @@ quickly" and "scribble a little and it paints the rest, cleverly, and writes the
   switched to the user's recorded handwriting (as the chart digits already use "Eigene Ziffern") without touching the
   rows. Recording letters and operators is the next step for that.
 
+## 3.9 Pen handles, picture menus, phasors and control engineering (user feedback 2026-12-18)
+
+"With the pen I cannot reliably lengthen, resize and drag the coordinate system; the menu of a selected coordinate
+system is not intuitive and not pretty; with two sine curves I want to say: make me a transfer function, and show it
+in polar form and in the complex plane; make it the universal tool for signals & systems and control engineering."
+
+**Why the pen missed** (found by trying it): the axis-end handles were 12 px dots exactly at the arrow tips; a pen
+tap had to land within 6.5 px of an axis line to select the chart; moving needed the thin dashed frame; the eight
+generic scale handles of a selection sat on top of the axis ends; axis ends moved only in whole steps, so a short
+drag did nothing and a missed drag selected instead; the move and resize spots were outside the focus zone.
+
+- **Dedicated chart grips** (`kritzel_core::chart_grips`): a move grip (four-way arrows) just outside the top left
+  corner, a resize grip (diagonal arrows) just outside the bottom right corner, and a pill with a double arrow on
+  each axis end. They show faintly on hover (focus) and fully when selected; the generic scale handles are left out
+  for charts. The axis end is a capsule from the tip 22 screen points towards the origin, so the pen grabs the arrow
+  short of its tip. Nearest grip wins.
+- **Half steps and a ghost line**: the far ends of the axes snap to half steps when a step is at least 40 px on the
+  screen (the near ends keep whole steps, at least one step remains); while dragging, a dashed line runs from the
+  axis end to the pen.
+- **Free resize**: the resize grip stretches width and height on their own (x/y charts), the s- and z-plane keep
+  their proportions; a chart never gets smaller than 120 × 90 pt. Moving takes the chart's signals, areas and
+  formula box along (one undo step).
+- **Focus zone**: a chart is in focus while the pointer is anywhere over its frame plus 24 pt, so the grips appear
+  where they are needed.
+- **Picture menus** (`editor_chart_menus.rs`, `widgets::picture_tile`): the kind of chart and the signal forms are
+  grids of tiles with a small picture drawn from the signal model itself (`signal::pictogram`) instead of word lists;
+  the bar's buttons carry a picture or icon with a short name (`x(t) ▾`, `ƒ(x) Formeln`, `Signal ▾`, `Umwandeln ▾`,
+  `Ansicht ▾`, `Achsen`); "Ansicht" shows the grid as one segmented row and numbers and look as switches; the hints
+  under the bar are short.
+- **Phasors and H(jω) from two sines** (`kritzel_core::phasor`, `kritzel_core::control::phasor_diagram`): when two or
+  more periodic signals of one chart share a frequency, "Umwandeln ▾" offers `H(jω) = Y/X: x₁ → x₂` (instead of a
+  Bode plot that would know only one frequency) and `Zeigerdiagramm`. A complex plane at equal scale appears beside
+  the chart with the phasors as arrows in their signals' colors (`X = A·e^{jφ}`, sine reference, so
+  `A·sin(ωt + φ)`), `H` as a dashed arrow and the phase shift as an arc. Its formula box shows `H(jω) = Y/X` in polar
+  form (`0,707∠−45°`), exponential form (`0,707·e^(−jπ/4)`), cartesian form (`0,5 − j0,5`), the gain in dB, whether
+  the output leads or lags and by how much time `Δt = Δφ/ω`, and each phasor with its time form. Other periodic forms
+  (rectangle, triangle, sawtooth, impulse train) use their fundamental and are marked `≈`.
+- **Control engineering on H(s)** (`kritzel_core::control`): an s-plane with a typed `H(s)` (or poles and zeros)
+  offers besides Bode and h(t): **Ortskurve (Nyquist)** — `H(jω)` for ω ≥ 0 with a direction arrow, its mirror for
+  ω < 0 dashed, the critical point −1 in red, and in the formula box the phase margin φR, the gain margin AR (dB, with
+  their ω) and whether the closed loop is stable; **Sprungantwort y(t)** — with final value `H(0)`, overshoot, rise
+  time 10–90 % and settling time ±2 %; **Geschlossener Regelkreis** — `T = H/(1 + H)` as a new s-plane with its
+  formula, poles and zeros (so Bode, Nyquist and step response of the closed loop are one tap away).
+- Everything is computed once on the tap; nothing of it runs per frame or while writing.
+
+Next in this direction (see `docs/FEATURE_WISHES.md`, 2026-12-18): root locus over a gain K, phasor arithmetic
+(impedances R, jωL, 1/(jωC)), convolution and correlation of two signals beside them, Bode markers at
+the margins, sampling with aliasing, a PID block that writes its H(s).
+
+## 3.10 First the whole, then the part; the wave's axis; proposals (user feedback 2026-12-18, second round)
+
+"I often wanted to enlarge or move the coordinate system and hit the function instead and dragged it. When I draw a
+sine it must ask: is it y or which time range? With two sines it should guess I probably want H(jω) or a Bode plot;
+with three sines I want to see their phase shifts."
+
+**Why the curve was hit** (found in the code): a tap on a curve always picked the curve, never the chart, so the
+easiest way to select a chart (tapping what is drawn in it) selected a curve; with the chart selected, a mouse or
+finger drag that started on a curve moved the curve instead of the chart; with a curve selected, the chart's size
+handle was not checked before the curve's line; and with the chart selected, the invisible handles of the curve
+under the pen could still be grabbed.
+
+- **First the whole, then the part** (`Editor::chart_pick`, as with charts in office programs): the first tap on a
+  curve, an axis or anything drawn in a coordinate system selects the whole chart; once the chart (or one of its
+  curves) is selected, a tap on a curve selects that curve; a tap on an axis goes back to the chart; the bar's
+  "▦ Diagramm" segment does the same. Pen, mouse, finger and the lasso tap follow the same rule.
+- **A drag never moves a curve by accident**: with the mouse or finger, pressing on a curve that is not the
+  selected one and dragging moves the whole chart with everything in it; a tap without moving picks the curve.
+- **Visible handles win**: with a curve selected the chart's move and size handles stay in sight (faint) and win
+  over the curve's line and ends; only a closer handle dot of the curve itself beats them. With a chart or curve
+  selected, handles that are not drawn do not catch the pen.
+- **A drawn wave asks for its axis** (`signal_domain::WaveAxis`, `wave_axis`): the offer after a free wave asks
+  first what it is (x(t) and y(x) first), then in a second row which x axis: **ωt in π** (period 2π, ticks 0, π/2,
+  π …, phase snapped to 15°; the usual axis for phase shifts), **t in ms · 50 Hz** (period 20 ms), **t in s · T =
+  1 s**, or **ohne Einheit** (period 2, as before); for y(x) **x in π** gives y = sin(x). "In Koordinatensystem ▾"
+  for a selected free wave offers the same choices as a menu. The curve stays where it was drawn. A π axis named
+  `ωt`, `x`, `φ` or `θ` is no longer read as a spectrum.
+- **Proposals in the bar** (`signal_domain::suggest`, cached per change): beside "Umwandeln" the bar shows up to two
+  buttons with a wand icon for the likely next step: two sines of one frequency → `H(jω) = x₂/x₁` and
+  `Zeigerdiagramm`; three or more → `Zeigerdiagramm` first; an input and a response (not two sines) → `Bode H =
+  x₂/x₁`; one sine → its phasor; otherwise the spectrum; an s-plane → Bode and step response; a z-plane → Bode and
+  impulse response. With a curve selected (e.g. right after drawing the second sine) the proposal that pairs it with
+  another curve shows too.
+- **All phase shifts at once** (`control::phasor_diagram` without a pair): every phasor, the shift of each against
+  the first as an arc (growing radii) with `∠X₂ − ∠X₁ = −120°`, lead or lag and `Δt`, and the **sum phasor**
+  `X₁ + X₂ + …` dashed with its time form (superposition, e.g. `u = u_R + u_L`). A zero sum is a row instead; three
+  equal phasors 120° apart are named a symmetric three-phase system. Over an ωt axis formulas read `sin(ωt − 120°)`
+  and `H(jω)`, without Δt. With three or more sines the H rows list each pair once (x₁ → x₂, x₁ → x₃, x₂ → x₃).
+
 ## 4. Architecture
 
 - `kritzel_core::signal` (new): the signal model in axis units (kind, t₀, width, height, offset, period, range),
@@ -260,6 +348,11 @@ quickly" and "scribble a little and it paints the rest, cleverly, and writes the
   are stored in `poles`/`zeros` as well, moving one by hand clears `tf`), `"fp"` (formula box shown), `"fpa"` (its
   offset from the chart's top right corner, page points) and `"fph"` (rows shown only while working on the chart:
   signal ids or `<id>#area`). Older versions ignore them.
+- Computed curves (`f: "sampled"`, 2026-12-18) may run in any direction (Nyquist curves, phasors) and carry
+  `"arrow": true` (arrow head at the end, phasors) or `"arrow": "mid"` (halfway, direction of rising ω) and
+  `"rows": [["Phasenreserve", "φR = 67,6° (ω = 0,766)"], ["", "= 0,5 − j0,5"]]`: further formula box rows, a German
+  word the app translates (may be empty) and a formula. Dashed curves use the shape's line style `d`. Older versions
+  draw the curve without head and rows.
 - A filled area is a bucket fill shape (`"k": "POLY"`, `"region": true`, outline in `p`, fill `f`) with
   `"area": {"chart", "a", "b", "up", "lo", "A"}`: its chart, range, upper and lower curve (signal ids, empty for the t
   axis) and the integral. Older versions show the filled polygon.
@@ -280,4 +373,5 @@ quickly" and "scribble a little and it paints the rest, cleverly, and writes the
 - Sampling x(t) into x[k] with a chosen Ts (aliasing demos), and the inverse with a chosen reconstruction.
 - Bode of a pair of signals in two different charts (today both lie in one chart).
 - Sum and cross-correlation of signals, convolution with a mirrored operand (the earlier signal diagram had them).
+- Root locus, phasor arithmetic and impedances, Bode markers at the margins (section 3.9).
 

@@ -138,6 +138,8 @@ use text::{TextEdit, TextTap};
 mod alignment;
 #[path = "editor_blocks.rs"]
 mod blocks_ui;
+#[path = "editor_chart_menus.rs"]
+mod chart_menus;
 #[path = "editor_chart.rs"]
 mod chart_ui;
 #[path = "editor_clip_bg.rs"]

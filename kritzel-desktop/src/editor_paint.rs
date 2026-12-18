@@ -1424,6 +1424,9 @@ impl Editor {
             - 10.0
             - if self.rot_handle().is_some() || self.part_buttons().is_some() {
                 34.0
+            } else if self.selected_coordinate_system().is_some() {
+                // Room for the move handle on the frame's corner.
+                14.0
             } else {
                 0.0
             };

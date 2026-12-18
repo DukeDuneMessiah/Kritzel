@@ -2610,14 +2610,199 @@ pub fn paths(shape: &Shape) -> Option<Vec<Vec<Point>>> {
         .and_then(Value::as_array)
         .is_some();
     let is_hatched = shade(shape) == Shade::Hatch;
-    if !has_breaks && !is_hatched {
+    let arrow = arrow_at(shape);
+    if !has_breaks && !is_hatched && arrow == ArrowAt::None {
         return None;
     }
     let mut out = shape_branches(shape);
+    let head = match arrow {
+        ArrowAt::None => None,
+        ArrowAt::End => out.last().and_then(|b| arrow_head(b, shape.w)),
+        ArrowAt::Middle => out
+            .iter()
+            .max_by(|a, b| length(a).total_cmp(&length(b)))
+            .and_then(|b| arrow_head(&up_to_half(b), shape.w)),
+    };
+    out.extend(head);
     if is_hatched {
         out.extend(hatch_segments(shape));
     }
     Some(out)
+}
+
+/// Where a computed curve shows its direction with an arrow head: at its end (`"arrow": true`, phasors) or halfway
+/// along (`"arrow": "mid"`, the direction of rising ω on a Nyquist curve).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrowAt {
+    None,
+    End,
+    Middle,
+}
+
+pub fn arrow_at(shape: &Shape) -> ArrowAt {
+    match shape.extra.get(ARROW) {
+        Some(Value::Bool(true)) => ArrowAt::End,
+        Some(Value::String(s)) if s == "mid" => ArrowAt::Middle,
+        _ => ArrowAt::None,
+    }
+}
+
+pub fn has_arrow(shape: &Shape) -> bool {
+    arrow_at(shape) != ArrowAt::None
+}
+
+/// File key of [`arrow_at`].
+pub const ARROW: &str = "arrow";
+
+fn length(line: &[Point]) -> f64 {
+    line.windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+/// The first half of a line by length (ending exactly halfway).
+fn up_to_half(line: &[Point]) -> Vec<Point> {
+    let half = length(line) / 2.0;
+    let mut out = vec![line[0]];
+    let mut run = 0.0;
+    for w in line.windows(2) {
+        let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        if run + d >= half && d > 0.0 {
+            let u = (half - run) / d;
+            out.push([
+                w[0][0] + u * (w[1][0] - w[0][0]),
+                w[0][1] + u * (w[1][1] - w[0][1]),
+            ]);
+            return out;
+        }
+        run += d;
+        out.push(w[1]);
+    }
+    out
+}
+
+/// The two strokes of an arrow head at the end of `line` (page points), pointing along its last stretch.
+fn arrow_head(line: &[Point], width: f64) -> Option<Vec<Point>> {
+    let tip = *line.last()?;
+    let head = (width * 3.5).max(8.0).min(length(line) * 0.45);
+    if head < 1.0 {
+        return None;
+    }
+    // The point a head length back along the line gives the direction (a curve bends under its head).
+    let back = line
+        .iter()
+        .rev()
+        .find(|p| (tip[0] - p[0]).hypot(tip[1] - p[1]) >= head)
+        .copied()
+        .unwrap_or(line[0]);
+    let (dx, dy) = (tip[0] - back[0], tip[1] - back[1]);
+    let len = dx.hypot(dy);
+    if len < 1e-6 {
+        return None;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let (sin, cos) = 26f64.to_radians().sin_cos();
+    let b = [tip[0] - ux * head * cos, tip[1] - uy * head * cos];
+    let side = [-uy * head * sin, ux * head * sin];
+    Some(vec![
+        [b[0] + side[0], b[1] + side[1]],
+        tip,
+        [b[0] - side[0], b[1] - side[1]],
+    ])
+}
+
+/// Extra rows of a computed curve in the formula box (`"rows": [["Phasenreserve", "φR = 52°"], …]`): a German word
+/// for the UI to translate (may be empty) and a formula.
+pub fn extra_rows(shape: &Shape) -> Vec<(String, String)> {
+    shape
+        .extra
+        .get(ROWS)
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    let a = r.as_array()?;
+                    Some((
+                        a.first()?.as_str()?.to_owned(),
+                        a.get(1)?.as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// File key of [`extra_rows`].
+pub const ROWS: &str = "rows";
+
+/// Stores the look and rows of a computed curve on its shape.
+pub fn set_curve_extras(shape: &mut Shape, arrow: ArrowAt, rows: &[(String, String)]) {
+    match arrow {
+        ArrowAt::None => {
+            shape.extra.remove(ARROW);
+        }
+        ArrowAt::End => {
+            shape.extra.insert(ARROW.into(), Value::Bool(true));
+        }
+        ArrowAt::Middle => {
+            shape.extra.insert(ARROW.into(), "mid".into());
+        }
+    }
+    if rows.is_empty() {
+        shape.extra.remove(ROWS);
+    } else {
+        shape.extra.insert(
+            ROWS.into(),
+            Value::Array(rows.iter().map(|(w, f)| json!([w, f])).collect()),
+        );
+    }
+}
+
+/// A small picture of a signal form for menus (2026-12-18: forms are chosen from pictures, not from a word list):
+/// the form's own line from the signal model, in the unit square with x to the right and y up, and the height of
+/// its time axis. An impulse gets its arrow head as a second path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pictogram {
+    pub paths: Vec<Vec<Point>>,
+    pub axis_y: f64,
+}
+
+pub fn pictogram(form: Form) -> Pictogram {
+    let (lo, hi) = (-0.5, 3.5);
+    let mut sig = Signal::new(form, 0.5, 1.0);
+    match form {
+        Form::Rect => sig.width = 1.5,
+        Form::Triangle => (sig.t0, sig.width) = (0.25, 2.5),
+        Form::Step | Form::Dirac => sig.t0 = 1.0,
+        Form::Sine => (sig.t0, sig.period) = (0.0, Some(2.0)),
+        Form::Saw => (sig.t0, sig.period) = (0.0, Some(1.5)),
+        Form::Ramp => sig.width = 2.5,
+        Form::Line => (sig.t0, sig.width, sig.height, sig.base) = (lo, hi - lo, 1.0, -0.15),
+        Form::Exp => (sig.t0, sig.width) = (0.25, 0.7),
+        Form::Equation | Form::Discrete | Form::Sampled => {}
+    }
+    let points = sig.vertices(lo, hi);
+    let v_lo = points.iter().fold(0.0_f64, |m, p| m.min(p[1]));
+    let v_hi = points
+        .iter()
+        .fold(0.0_f64, |m, p| m.max(p[1]))
+        .max(v_lo + 1e-9);
+    let x = |t: f64| (t - lo) / (hi - lo);
+    let y = |v: f64| 0.14 + 0.72 * (v - v_lo) / (v_hi - v_lo);
+    let line: Vec<Point> = points.iter().map(|p| [x(p[0]), y(p[1])]).collect();
+    let mut paths = vec![line];
+    if form == Form::Dirac {
+        let tip = [x(sig.t0), y(sig.height)];
+        paths.push(vec![
+            [tip[0] - 0.07, tip[1] - 0.12],
+            tip,
+            [tip[0] + 0.07, tip[1] - 0.12],
+        ]);
+    }
+    Pictogram {
+        paths,
+        axis_y: y(0.0),
+    }
 }
 
 /// A number for people: at most three decimals, no trailing zeros, the language's decimal sign.
@@ -2632,9 +2817,70 @@ pub fn format_value(v: f64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::diagram::Spec;
+
+    #[test]
+    fn a_computed_curve_can_end_in_an_arrow() {
+        let chart = chart();
+        let axes = Axes::of(&chart).unwrap();
+        let mut sh =
+            Signal::new(Form::Sampled, 0.0, 1.0).shape(&axes, "a".into(), "BALLPOINT", 0, 2.0);
+        Signal::set_sampled(
+            &mut sh,
+            &axes,
+            &[[0.0, 0.0], [2.0, 1.0]],
+            Some("X₁ = 2∠30°"),
+        );
+        assert!(paths(&sh).is_none(), "a plain curve is drawn as its line");
+        set_curve_extras(
+            &mut sh,
+            ArrowAt::End,
+            &[("Phasenreserve".into(), "φR = 52°".into())],
+        );
+        let p = paths(&sh).unwrap();
+        assert_eq!(p.len(), 2, "line and head");
+        let tip = *p[0].last().unwrap();
+        assert_eq!(p[1][1], tip);
+        assert_eq!(
+            extra_rows(&sh),
+            vec![("Phasenreserve".to_owned(), "φR = 52°".to_owned())]
+        );
+        // Halfway: the head sits in the middle of the line.
+        set_curve_extras(&mut sh, ArrowAt::Middle, &[]);
+        let p = paths(&sh).unwrap();
+        let (a, b) = (p[0][0], *p[0].last().unwrap());
+        let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        assert!((p[1][1][0] - mid[0]).abs() < 1e-6 && (p[1][1][1] - mid[1]).abs() < 1e-6);
+        set_curve_extras(&mut sh, ArrowAt::None, &[]);
+        assert!(!has_arrow(&sh) && extra_rows(&sh).is_empty());
+    }
+
+    #[test]
+    fn every_form_has_a_picture_inside_the_unit_square() {
+        for form in Form::ALL {
+            let pic = pictogram(form);
+            assert!(!pic.paths.is_empty() && pic.paths[0].len() >= 2, "{form:?}");
+            for p in pic.paths.iter().flatten() {
+                assert!(
+                    (-0.01..=1.01).contains(&p[0]) && (-0.01..=1.01).contains(&p[1]),
+                    "{form:?} {p:?}"
+                );
+            }
+            assert!((0.0..=1.0).contains(&pic.axis_y));
+        }
+        // The sine swings around its axis, the step rises from it.
+        let sine = pictogram(Form::Sine);
+        assert!((sine.axis_y - 0.5).abs() < 0.02);
+        let step = pictogram(Form::Step);
+        assert!((step.axis_y - 0.14).abs() < 1e-9);
+        assert_eq!(
+            pictogram(Form::Dirac).paths.len(),
+            2,
+            "impulse with its head"
+        );
+    }
 
     pub(crate) fn chart() -> Diagram {
         let mut s = Map::new();

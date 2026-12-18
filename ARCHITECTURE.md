@@ -145,6 +145,12 @@ Workflow for a new feature:
     `"fp"`, `"fpa"`, `"fph"` describe the chart's formula box (shown, position, rows kept visible). A filled area
     between curves is a bucket fill `POLY` with `"area": {"chart", "a", "b", "up", "lo", "A"}`
     (`docs/COORDINATE_SYSTEMS.md` 3.8); older versions draw the filled polygon.
+    Computed `sampled` curves (2026-12-18) may run in any direction (phasors, Nyquist curves) and carry `"arrow"`
+    (`true` = head at the end, `"mid"` = halfway) and `"rows"` (`[[word, formula], …]`, further formula box rows; the
+    word is German UI text the app translates). Older versions draw the curve without head and rows.
+    A time or function chart may have a π axis (`xp`) when its x name is `ωt`, `x`, `φ` or `θ` (2026-12-18, a drawn
+    wave over ωt or y = sin(x)); older versions read such a chart as a normalized spectrum but draw it the same.
+    Time axes may be named `t/ms` or `t/s`.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.
 - **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole

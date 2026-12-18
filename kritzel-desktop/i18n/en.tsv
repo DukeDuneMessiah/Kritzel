@@ -3428,3 +3428,62 @@ Wert der Konstante eingeben	Enter constant value
 Steigung eingeben	Enter slope
 Durchgehend	Full axis
 Durchgehende Gerade oder Strecke (Punkt zu Punkt)	Full line or point-to-point segment
+Ziehen: A = Höhe, T = Periode, Linie = verschieben	Drag: A = height, T = period, line = move
+Ziehen: Punkte = Höhe und Breite, Linie = verschieben, „+“ = periodisch	Drag: points = height and width, line = move, “+” = periodic
+Hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt · Griffe: oben links verschieben, unten rechts Größe, Pfeilspitzen verlängern	Draw into it: rectangle, Dirac, step, sine … are recognized · Handles: top left moves, bottom right resizes, arrow tips extend
+Kurve antippen wählt nur sie · Griffe: oben links verschieben, unten rechts Größe, Pfeilspitzen verlängern	Tap a curve to pick only it · Handles: top left moves, bottom right resizes, arrow tips extend
+Signal ändern zu (Lage, Breite und Höhe bleiben)	Change signal to (position, width and height stay)
+Einfügen – oder einfach hineinzeichnen	Insert – or simply draw into it
+Keins	None
+Achsen und Bereich genau eingeben	Enter axes and range exactly
+Antwort auf den Sprung: Endwert, Überschwingen, Zeiten	Response to a step: final value, overshoot, times
+H(jω) in der komplexen Ebene, Phasen- und Amplitudenreserve	H(jω) in the complex plane, phase and gain margin
+T = H/(1 + H) mit Rückführung −1, als neue s-Ebene	T = H/(1 + H) with feedback −1, as a new s-plane
+Kein periodisches Signal für einen Zeiger.	No periodic signal for a phasor.
+Für diese Übertragungsfunktion lässt sich kein Verlauf zeichnen.	No curve can be drawn for this transfer function.
+Zeiger & H(jω) bei einer Frequenz	Phasors & H(jω) at one frequency
+Zeigerdiagramm	Phasor diagram
+Dieses Signal als Zeiger A·e^(jφ) in der komplexen Ebene	This signal as a phasor A·e^(jφ) in the complex plane
+Alle Sinus-Signale als Zeiger in der komplexen Ebene	All sine signals as phasors in the complex plane
+Betrag, Phase, Δt · polar, kartesisch · Zeigerdiagramm	Magnitude, phase, Δt · polar, cartesian · phasor diagram
+Sprungantwort y(t)	Step response y(t)
+Ortskurve (Nyquist)	Nyquist plot
+Geschlossener Regelkreis	Closed loop
+Ausgang eilt vor	Output leads
+Ausgang eilt nach	Output lags
+In Phase	In phase
+Aus den Grundschwingungen	From the fundamentals
+Grundschwingung	Fundamental
+Phasenreserve	Phase margin
+Keine Durchtrittsfrequenz (|H| ≠ 1)	No crossover frequency (|H| ≠ 1)
+Amplitudenreserve	Gain margin
+Geschlossener Kreis stabil	Closed loop stable
+Geschlossener Kreis instabil	Closed loop unstable
+Kritischer Punkt	Critical point
+Kein Endwert (nicht stabil)	No final value (not stable)
+Endwert	Final value
+Überschwingen	Overshoot
+Anstiegszeit 10–90 %	Rise time 10–90 %
+Einschwingzeit ±2 %	Settling time ±2 %
+Antwort auf den Einheitssprung ε(t)	Response to the unit step ε(t)
+Achse:	Axis:
+x in π	x in π
+ωt in π	ωt in π
+t in ms · 50 Hz	t in ms · 50 Hz
+t in s · T = 1 s	t in s · T = 1 s
+ohne Einheit	no unit
+y = sin(x): Periode 2π, Achse 0, π/2, π …	y = sin(x): period 2π, axis 0, π/2, π …
+Periode 2π, Achse 0, π/2, π … – gut für Phasenverschiebungen	Period 2π, axis 0, π/2, π … – good for phase shifts
+Periode 20 ms (Netz, 50 Hz), Achse t/ms	Period 20 ms (mains, 50 Hz), axis t/ms
+Periode 1 s, Achse t/s	Period 1 s, axis t/s
+Periode 2, Achse ohne Einheit	Period 2, axis without unit
+Achsen um die Welle legen: Zeitsignal oder Funktion, mit passender Achse	Put axes around the wave: time signal or function, with a fitting axis
+Eilt vor	Leads
+Eilt nach	Lags
+Gegenphasig	In antiphase
+Symmetrisches Drehstromsystem	Balanced three-phase system
+Alle Sinus als Zeiger: Phasenverschiebungen, Summe (daneben)	All sines as phasors: phase shifts and sum (beside it)
+Das Signal als Zeiger A·e^(jφ) in der komplexen Ebene (daneben)	The signal as a phasor A·e^(jφ) in the complex plane (beside it)
+Übertragungsfunktion bei dieser Frequenz: Betrag, Phase, polar und kartesisch (daneben)	Transfer function at this frequency: magnitude, phase, polar and Cartesian (beside it)
+Übertragungsfunktion Ausgang/Eingang als Bode-Diagramm (daneben)	Transfer function output/input as a Bode plot (beside it)
+Vorschlag für dieses Diagramm (daneben)	Suggestion for this chart (beside it)

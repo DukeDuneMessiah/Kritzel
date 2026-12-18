@@ -183,6 +183,77 @@ pub(super) fn text_button(
     )
 }
 
+/// A button with a small picture (drawn by `paint` into a 26 × 18 rect in the bar's ink) before a short text: the
+/// kind of a coordinate system, a signal form, "+ Signal", "Umwandeln" (2026-12-18), so the bar reads by pictures.
+pub(super) fn picture_button(
+    ui: &mut Ui,
+    text: &str,
+    on: bool,
+    lk: Look,
+    tip: &str,
+    paint: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> Response {
+    let color = if ui.is_enabled() {
+        lk.ink
+    } else {
+        lk.ink.gamma_multiply(0.38)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(crate::i18n::tx(text), font(13.0, W::Medium), color);
+    let pic = vec2(26.0, 18.0);
+    let width = 8.0 + pic.x + 6.0 + galley.size().x + 10.0;
+    button(ui, width, on, lk, tip, |p, r| {
+        let pic_rect = Rect::from_min_size(pos2(r.left() + 8.0, r.center().y - pic.y / 2.0), pic);
+        paint(p, pic_rect, color);
+        p.galley(
+            pos2(pic_rect.right() + 6.0, r.center().y - galley.size().y / 2.0),
+            galley,
+            color,
+        );
+    })
+}
+
+/// An icon followed by a short text (the axes card "Achsen", "Ansicht").
+pub(super) fn icon_text_button(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    icon: &'static str,
+    text: &str,
+    on: bool,
+    lk: Look,
+    tip: &str,
+) -> Response {
+    let color = if ui.is_enabled() {
+        lk.ink
+    } else {
+        lk.ink.gamma_multiply(0.38)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(crate::i18n::tx(text), font(13.0, W::Medium), color);
+    let size = lk.icon * 0.9;
+    let width = 8.0 + size + 6.0 + galley.size().x + 10.0;
+    let resp = button(ui, width, on, lk, tip, |p, r| {
+        p.galley(
+            pos2(
+                r.left() + 8.0 + size + 6.0,
+                r.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            color,
+        );
+    });
+    icons.paint(
+        ui.painter(),
+        pos2(resp.rect.left() + 8.0 + size / 2.0, resp.rect.center().y),
+        size,
+        icon,
+        color,
+    );
+    resp
+}
+
 /// Small menu below the button; closes only on a click outside.
 pub(super) fn menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
     egui::Popup::from_toggle_button_response(resp)
@@ -534,7 +605,22 @@ impl Editor {
                             ui.horizontal_wrapped(|ui| {
                                 ui.set_max_width(max_w.min(620.0));
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                for (i, group) in layout.specific.iter().enumerate() {
+                                // The whole chart shows "Achsen" with its name among its own buttons.
+                                let whole_chart = self.selected_signal().is_none();
+                                let groups: Vec<Vec<_>> = layout
+                                    .specific
+                                    .iter()
+                                    .map(|g| {
+                                        g.iter()
+                                            .filter(|e| {
+                                                !(whole_chart && e.item == Item::DiagramAxes)
+                                            })
+                                            .copied()
+                                            .collect()
+                                    })
+                                    .filter(|g: &Vec<_>| !g.is_empty())
+                                    .collect();
+                                for (i, group) in groups.iter().enumerate() {
                                     if i > 0 {
                                         separator(ui, lk);
                                     }
@@ -544,7 +630,7 @@ impl Editor {
                                         }
                                     }
                                 }
-                                if !layout.specific.is_empty() {
+                                if !groups.is_empty() {
                                     separator(ui, lk);
                                 }
                                 self.signal_buttons(ui, lk, th);
@@ -605,7 +691,7 @@ impl Editor {
                         if let Some(pick) = self.wire_marks_button(ui, lk, th) {
                             mark_pick = Some(pick);
                         }
-                        self.geometry_buttons(ui, lk);
+                        self.geometry_buttons(ui, lk, th);
                         self.signal_buttons(ui, lk, th);
                         self.sketch_button(ui, lk);
                         separator(ui, lk);

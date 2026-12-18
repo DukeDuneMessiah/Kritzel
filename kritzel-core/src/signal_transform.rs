@@ -12,9 +12,59 @@ type Point = [f64; 2];
 /// Output signal geometry produced by a 1-click domain transformation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransformedContent {
-    Discrete { stems: Vec<Point>, label: String },
-    Sampled { pts: Vec<Point>, label: String },
+    Discrete {
+        stems: Vec<Point>,
+        label: String,
+    },
+    Sampled {
+        pts: Vec<Point>,
+        label: String,
+    },
     Signals(Vec<Signal>),
+    /// Several curves with their own look (phasor arrows, a Nyquist curve with its mirror and the point −1).
+    Curves(Vec<Curve>),
+}
+
+/// One computed curve of a result chart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Curve {
+    /// Points in axis units; need not run left to right (Nyquist curves and arrows in the complex plane).
+    pub pts: Vec<Point>,
+    /// The curve's formula in the formula box (`X₁ = 2∠30°`).
+    pub label: String,
+    /// More rows under it in the formula box: a word for the UI to translate (may be empty) and a formula.
+    pub rows: Vec<(String, String)>,
+    /// Where an arrow head shows its direction.
+    pub arrow: signal::ArrowAt,
+    pub dashed: bool,
+    /// The source signal whose color it takes (index into the signals given), else the result color.
+    pub source: Option<usize>,
+    pub tone: Tone,
+}
+
+/// What a computed curve stands for, so the UI can pick its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// A signal or result (its source's color, else the result color).
+    Signal,
+    /// A derived quantity such as `H = Y/X` (a quiet grey-blue).
+    Neutral,
+    /// A point to stay away from, such as −1 in a Nyquist plot (red).
+    Warning,
+}
+
+impl Curve {
+    pub fn new(pts: Vec<Point>, label: impl Into<String>) -> Self {
+        Curve {
+            pts,
+            label: label.into(),
+            rows: Vec::new(),
+            arrow: signal::ArrowAt::None,
+            dashed: false,
+            source: None,
+            tone: Tone::Signal,
+        }
+    }
 }
 
 /// Companion coordinate system and signal(s) produced by a domain transformation.
@@ -119,7 +169,7 @@ fn nice_step(span: f64) -> f64 {
 }
 
 /// A round step for any span (no lower limit, for milliseconds and microvolts).
-fn fine_step(span: f64) -> f64 {
+pub(crate) fn fine_step(span: f64) -> f64 {
     if !span.is_finite() || span <= 0.0 {
         return 1.0;
     }
@@ -139,7 +189,7 @@ fn fine_step(span: f64) -> f64 {
 }
 
 /// An axis around `lo … hi` (always including 0) with a round step of any size.
-fn fine_axis(lo: f64, hi: f64) -> Axis {
+pub(crate) fn fine_axis(lo: f64, hi: f64) -> Axis {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
     let span = (hi - lo).max(1e-12);
     let step = fine_step(span);
@@ -638,7 +688,7 @@ pub struct BodePair {
     pub approximate: bool,
 }
 
-fn decades(lo: f64, hi: f64) -> (f64, f64) {
+pub(crate) fn decades(lo: f64, hi: f64) -> (f64, f64) {
     let mut a = lo.max(1e-6).log10().floor();
     let mut b = hi.max(lo * 10.0).log10().ceil();
     if b - a < 2.0 {
@@ -758,7 +808,7 @@ fn bode_pair(
     })
 }
 
-fn log_grid(range: (f64, f64), n: usize) -> impl Iterator<Item = f64> {
+pub(crate) fn log_grid(range: (f64, f64), n: usize) -> impl Iterator<Item = f64> {
     (0..=n).map(move |i| 10f64.powf(range.0 + (range.1 - range.0) * i as f64 / n as f64))
 }
 
