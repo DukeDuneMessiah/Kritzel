@@ -1188,3 +1188,13 @@ sine (no selecting), and the −3 dB points of a Bode magnitude. Still open from
 arithmetic and impedances, convolution and correlation, PID blocks, a measuring bracket for Δt on the time chart,
 Fourier series with partial sums, sampling and aliasing, state space, complex numbers as points, phase and gain margin
 drawn into a Bode pair, star/delta picture, a measured point placed in a Bode pair.
+
+**Done 2026-12-19, fifth round** (`docs/COORDINATE_SYSTEMS.md`, section 3.16): the phase and gain margin drawn into
+the Bode pair of an s-plane, the root locus over K (asymptotes, breakaway points, K_krit, the poles for K = 1),
+convolution, cross- and autocorrelation of the signals of a chart (impulses and sequences included, impossible
+integrals not offered), the Fourier series with partial sums S₁ and S₉, coefficients as fractions of π, the general
+term and the line spectrum, and sampling with aliasing (the alias sine through the samples, the sequence x[k]). All
+linked to their source. Edge case fixed on the way: a result chart no longer lands half off a fixed page when there
+is room elsewhere on it. Still open: phasor arithmetic and impedances, PID blocks, a measuring bracket for Δt, state
+space, complex numbers as points, star/delta picture, a measured point placed in a Bode pair, a freely chosen T_s
+and order of the partial sum.

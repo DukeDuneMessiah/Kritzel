@@ -6,21 +6,23 @@
 //! Each returns a [`TransformResult`]: a new chart beside the source, made once on request (never per frame). Words
 //! for the formula box are German UI strings the UI translates; formulas are language-neutral.
 
+use crate::convolution::three;
 use crate::diagram::{Axis, Spec};
 use crate::model::Shape;
 use crate::phasor::{self, Phasor};
 use crate::signal::{format_value, ArrowAt};
 use crate::signal_transform::{
-    fine_axis, fine_step, log_grid, Curve, Tone, TransformResult, TransformedContent,
+    bode_rows, db_axis, deg_axis, fine_axis, fine_step, log_grid, BodePair, Curve, Tone,
+    TransformResult, TransformedContent,
 };
 use crate::transfer::{Cx, Transfer};
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 type Point = [f64; 2];
 
 /// A complex plane around `x0 … x1`, `y0 … y1` (always with the origin) whose two axes share one step, so the
 /// chart can show it at equal scale and angles stay true.
-fn plane(x0: f64, x1: f64, y0: f64, y1: f64) -> Spec {
+pub(crate) fn plane(x0: f64, x1: f64, y0: f64, y1: f64) -> Spec {
     let (ax, ay) = (fine_axis(x0, x1), fine_axis(y0, y1));
     let step = ax.step.max(ay.step);
     let fit = |lo: f64, hi: f64| {
@@ -492,7 +494,7 @@ fn omega_range(tf: &Transfer) -> (f64, f64) {
 
 /// Splits a curve where it leaves `|z| ≤ cap` (towards a pole on the imaginary axis) into pieces of two or more
 /// points.
-fn pieces(pts: &[Point], cap: f64) -> Vec<Vec<Point>> {
+pub(crate) fn pieces(pts: &[Point], cap: f64) -> Vec<Vec<Point>> {
     let mut out: Vec<Vec<Point>> = Vec::new();
     let mut cur: Vec<Point> = Vec::new();
     for p in pts {
@@ -586,6 +588,144 @@ pub fn s_nyquist(tf: &Transfer) -> Option<TransformResult> {
         spec,
         content: TransformedContent::Curves(curves),
     })
+}
+
+/// The y value of a curve that runs left to right, at `x` (linear between samples).
+fn value_at(pts: &[Point], x: f64) -> Option<f64> {
+    pts.windows(2)
+        .find(|w| (w[0][0] - x) * (w[1][0] - x) <= 0.0 && w[0][0] != w[1][0])
+        .map(|w| w[0][1] + (x - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][1] - w[0][1]))
+}
+
+/// The Bode plot of `H(s)` read as an open loop, with its stability margins drawn in (user wish 2026-12-18, "Bode
+/// markers at the margins"): on the magnitude a dashed line at the crossover frequency `f_D` (|H| = 0 dB) and the
+/// gain margin `AR` as a dashed arrow from |H| up to 0 dB where the phase is −180°; on the phase the −180° line and
+/// the phase margin `φR` as a dashed arrow from it to the phase at `f_D`. The formula box gives both with f and ω,
+/// the −3 dB point and whether the closed loop is stable. Without a crossover and a −180° phase it is the plain pair.
+pub fn s_bode_margins(tf: &Transfer) -> Option<BodePair> {
+    let mut pair = crate::signal_transform::s_bode(tf)?;
+    let m = margins(tf);
+    if m.phase.is_none() && m.gain.is_none() {
+        return Some(pair);
+    }
+    let (
+        TransformedContent::Sampled {
+            pts: mag,
+            label: mag_label,
+        },
+        TransformedContent::Sampled {
+            pts: ph,
+            label: ph_label,
+        },
+    ) = (&pair.magnitude.content, &pair.phase.content)
+    else {
+        return Some(pair);
+    };
+    let (mag, ph) = (mag.clone(), ph.clone());
+    let (x0, x1) = (pair.magnitude.spec.x.min, pair.magnitude.spec.x.max);
+    let inside = |w: f64| {
+        let x = (w / TAU).log10();
+        (x.is_finite() && x >= x0 && x <= x1).then_some(x)
+    };
+    let at = |w: f64| format!("f = {}, ω = {}", three(w / TAU), three(w));
+
+    // Magnitude: the curve, the crossover and the gain margin.
+    let mut main = Curve::new(mag.clone(), mag_label.clone());
+    main.rows = bode_rows(&mag, "f");
+    let mut levels: Vec<f64> = mag.iter().map(|p| p[1]).collect();
+    levels.push(0.0);
+    let mut mag_curves = vec![main];
+    let mut gain_arrow = None;
+    if let Some((gm, w)) = m.gain {
+        mag_curves[0].rows.push((
+            "Amplitudenreserve".into(),
+            format!("AR = {} dB ({})", three(gm), at(w)),
+        ));
+        if let Some(x) = inside(w) {
+            levels.push(-gm);
+            let mut c = Curve::new(vec![[x, -gm], [x, 0.0]], format!("AR = {} dB", three(gm)));
+            c.dashed = true;
+            c.arrow = ArrowAt::End;
+            c.tone = if gm < 0.0 {
+                Tone::Warning
+            } else {
+                Tone::Neutral
+            };
+            gain_arrow = Some(c);
+        }
+    }
+    let y = db_axis(&levels);
+    if let Some((_, w)) = m.phase {
+        if let Some(x) = inside(w) {
+            let mut c = Curve::new(
+                vec![[x, y.min], [x, 0.0]],
+                format!("f_D = {}", three(w / TAU)),
+            );
+            c.rows = vec![("Durchtrittsfrequenz (|H| = 0 dB)".into(), String::new())];
+            c.dashed = true;
+            c.tone = Tone::Neutral;
+            mag_curves.push(c);
+        }
+    }
+    mag_curves.extend(gain_arrow);
+    pair.magnitude.spec.y = y;
+    pair.magnitude.content = TransformedContent::Curves(mag_curves);
+
+    // Phase: the curve, the −180° line and the phase margin.
+    let mut main = Curve::new(ph.clone(), ph_label.clone());
+    let mut levels: Vec<f64> = ph.iter().map(|p| p[1]).collect();
+    let mut extra = Vec::new();
+    // The −180° line on the branch the drawn phase uses.
+    let mut line = None;
+    if let Some((pm, w)) = m.phase {
+        main.rows.push((
+            "Phasenreserve".into(),
+            format!("φR = {}° ({})", three(pm), at(w)),
+        ));
+        if let Some(x) = inside(w) {
+            if let Some(p) = value_at(&ph, x) {
+                // −180° on the branch of the drawn phase (the margin is measured to it).
+                let r = ((p - pm + 180.0) / 360.0).round() * 360.0 - 180.0;
+                line = Some(r);
+                let mut c = Curve::new(vec![[x, r], [x, p]], format!("φR = {}°", three(pm)));
+                c.dashed = true;
+                c.arrow = ArrowAt::End;
+                c.tone = if pm < 0.0 {
+                    Tone::Warning
+                } else {
+                    Tone::Neutral
+                };
+                extra.push(c);
+            }
+        }
+    }
+    if line.is_none() {
+        if let Some(p) = m.gain.and_then(|(_, w)| value_at(&ph, inside(w)?)) {
+            line = Some(((p + 180.0) / 360.0).round() * 360.0 - 180.0);
+        }
+    }
+    let closed = closed_loop(tf);
+    main.rows.push((
+        if closed.stable() {
+            "Geschlossener Kreis stabil"
+        } else {
+            "Geschlossener Kreis instabil"
+        }
+        .into(),
+        "T = H/(1 + H)".into(),
+    ));
+    let mut ph_curves = vec![main];
+    if let Some(r) = line {
+        levels.push(r);
+        let mut c = Curve::new(vec![[x0, r], [x1, r]], format!("{}°", format_value(r)));
+        c.dashed = true;
+        c.tone = Tone::Neutral;
+        ph_curves.push(c);
+    }
+    ph_curves.extend(extra);
+    pair.phase.spec.y = deg_axis(&levels);
+    pair.phase.content = TransformedContent::Curves(ph_curves);
+    Some(pair)
 }
 
 /// Formula box rows of a Nyquist curve: margins and closed-loop stability.
@@ -903,6 +1043,51 @@ mod tests {
             "{:?}",
             curves[0].rows
         );
+    }
+
+    #[test]
+    fn an_open_loop_bode_pair_shows_its_margins() {
+        // L(s) = 2/(s + 1)³: crossover at ω ≈ 0,766 with φR ≈ 67,6°, phase −180° at ω = √3 with AR = 20·lg 4.
+        let tf = Transfer::parse("2/(s+1)^3", 's').unwrap();
+        let pair = s_bode_margins(&tf).unwrap();
+        let TransformedContent::Curves(mag) = &pair.magnitude.content else {
+            panic!("curves")
+        };
+        assert!(mag[0].label.starts_with("|H"), "{}", mag[0].label);
+        let ar = mag.iter().find(|c| c.label.starts_with("AR = ")).unwrap();
+        assert_eq!(ar.label, "AR = 12 dB");
+        assert!(ar.dashed && ar.arrow == ArrowAt::End);
+        // From |L| = −12 dB up to 0 dB at f = √3/2π.
+        let x = (3f64.sqrt() / TAU).log10();
+        assert!((ar.pts[0][0] - x).abs() < 1e-3 && (ar.pts[0][1] + 12.04).abs() < 0.05);
+        assert_eq!(ar.pts[1][1], 0.0);
+        assert!(mag.iter().any(|c| c.label == "f_D = 0,122"));
+        assert!(mag[0]
+            .rows
+            .iter()
+            .any(|(w, f)| w == "Amplitudenreserve" && f.contains("ω = 1,73")));
+        let TransformedContent::Curves(ph) = &pair.phase.content else {
+            panic!("curves")
+        };
+        assert!(
+            ph.iter().any(|c| c.label == "−180°"),
+            "{:?}",
+            ph.iter().map(|c| &c.label).collect::<Vec<_>>()
+        );
+        let pm = ph.iter().find(|c| c.label.starts_with("φR = ")).unwrap();
+        assert_eq!(pm.label, "φR = 67,6°");
+        assert!((pm.pts[0][1] + 180.0).abs() < 0.5 && (pm.pts[1][1] + 112.4).abs() < 0.5);
+        assert!(pair.phase.spec.y.min <= -180.0);
+        assert!(ph[0]
+            .rows
+            .iter()
+            .any(|(w, _)| w == "Geschlossener Kreis stabil"));
+        // A plain low pass has no crossover and no −180°: the plain pair.
+        let lp = s_bode_margins(&Transfer::parse("1/(s+1)", 's').unwrap()).unwrap();
+        assert!(matches!(
+            lp.magnitude.content,
+            TransformedContent::Sampled { .. }
+        ));
     }
 
     #[test]

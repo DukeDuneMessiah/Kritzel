@@ -3531,3 +3531,48 @@ Leiterspannung	Line-to-line voltage
 Grenzfrequenz (−3 dB)	Cut-off frequency (−3 dB)
 Durchlassbereich (−3 dB)	Passband (−3 dB)
 Bandbreite	Bandwidth
+Durchtrittsfrequenz (|H| = 0 dB)	Crossover frequency (|H| = 0 dB)
+Faltung	Convolution
+Kreuzkorrelation	Cross-correlation
+Autokorrelation	Autocorrelation
+Ähnlichkeit bei Verschiebung um τ	Similarity at a shift by τ
+mit sich selbst (ein Puls wird ein Dreieck)	with itself (a pulse becomes a triangle)
+Energie bei τ = 0, gerade	Energy at τ = 0, even
+Faltung und Korrelation	Convolution and correlation
+Dieses Integral existiert nicht: beide Signale laufen ohne Ende weiter.	This integral does not exist: both signals go on without end.
+Länge = Summe der Längen	Length = sum of the lengths
+Fläche = Produkt der Flächen	Area = product of the areas
+Maximum	Maximum
+Impulse falten: Orte addieren, Gewichte multiplizieren	Convolving impulses: add the places, multiply the weights
+Energie	Energy
+Gerade, größter Wert bei τ = 0	Even, largest at τ = 0
+Größte Ähnlichkeit	Best match
+Über eine Periode gemittelt	Averaged over one period
+Leistung	Power
+Periodisch wie das Signal	Periodic like the signal
+Fourier-Reihe	Fourier series
+Teilsummen S₁, S₉ und Linienspektrum Aₙ	Partial sums S₁, S₉ and line spectrum Aₙ
+Periodisch: Fourier-Reihe	Periodic: Fourier series
+Eine Fourier-Reihe braucht ein periodisches Signal.	A Fourier series needs a periodic signal.
+Grundfrequenz	Fundamental frequency
+Gleichanteil	DC component
+Nur ungerade n	Odd n only
+An Sprüngen bleibt ≈ 9 % Überschwingen (Gibbs)	At jumps ≈ 9 % overshoot remains (Gibbs)
+Abtasten	Sample
+f_s = 10·f₀: Folge x[k], Abtasttheorem erfüllt	f_s = 10·f₀: sequence x[k], sampling theorem holds
+Folge x[k] = x(k·T_s) und die Abtastwerte im Signal	Sequence x[k] = x(k·T_s) and the samples on the signal
+f_s = 1,25·f₀ < 2·f₀: der Sinus erscheint langsamer	f_s = 1.25·f₀ < 2·f₀: the sine appears slower
+Zu viele Abtastwerte für dieses Koordinatensystem.	Too many samples for this coordinate system.
+Abtastung	Sampling
+Abtasttheorem erfüllt	Sampling theorem holds
+Abtasttheorem verletzt: Aliasing	Sampling theorem violated: aliasing
+Die Abtastwerte liegen auf einem langsameren Sinus	The samples lie on a slower sine
+Wurzelortskurve	Root locus
+Pole von 1 + K·L(s) = 0 für K = 0 … ∞, Stabilitätsgrenze	Poles of 1 + K·L(s) = 0 for K = 0 … ∞, stability limit
+Pole des geschlossenen Kreises für K = 0 … ∞	Closed-loop poles for K = 0 … ∞
+Asymptoten	Asymptotes
+Verzweigungspunkt	Breakaway point
+Stabilitätsgrenze: instabil ab	Stability limit: unstable from
+Stabilitätsgrenze: stabil ab	Stability limit: stable from
+Mit K = 1 (wie eingegeben) stabil	With K = 1 (as typed) stable
+Mit K = 1 (wie eingegeben) instabil	With K = 1 (as typed) unstable

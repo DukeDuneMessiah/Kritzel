@@ -296,6 +296,26 @@ enum TransformMode {
     SPlaneStep,
     SPlaneNyquist,
     SPlaneClosedLoop,
+    SPlaneRootLocus,
+    /// `(a * b)(t)` of two signals of the chart (shape ids; the same id twice convolves a signal with itself).
+    Convolve {
+        a: String,
+        b: String,
+    },
+    /// `φ_ab(τ) = ∫ a(t)·b(t + τ) dt`; the same id twice is the autocorrelation.
+    Correlate {
+        a: String,
+        b: String,
+    },
+    /// The Fourier series of one periodic signal (shape id): partial sums and line spectrum.
+    FourierSeries {
+        id: String,
+    },
+    /// `x[k] = x(k·T_s)` of one signal; `alias`: a sine below twice its frequency (`sampling::rate`).
+    Sample {
+        id: String,
+        alias: bool,
+    },
 }
 
 impl TransformMode {
@@ -315,6 +335,12 @@ impl TransformMode {
             TransformMode::SPlaneStep => "s-step",
             TransformMode::SPlaneNyquist => "s-nyquist",
             TransformMode::SPlaneClosedLoop => "s-closed",
+            TransformMode::SPlaneRootLocus => "s-locus",
+            TransformMode::Convolve { .. } => "convolve",
+            TransformMode::Correlate { .. } => "correlate",
+            TransformMode::FourierSeries { .. } => "fourier",
+            TransformMode::Sample { alias: false, .. } => "sample",
+            TransformMode::Sample { alias: true, .. } => "sample-alias",
         }
     }
 
@@ -340,6 +366,22 @@ impl TransformMode {
             "s-step" => TransformMode::SPlaneStep,
             "s-nyquist" => TransformMode::SPlaneNyquist,
             "s-closed" => TransformMode::SPlaneClosedLoop,
+            "s-locus" => TransformMode::SPlaneRootLocus,
+            "convolve" => {
+                let (a, b) = link.pair.clone()?;
+                TransformMode::Convolve { a, b }
+            }
+            "correlate" => {
+                let (a, b) = link.pair.clone()?;
+                TransformMode::Correlate { a, b }
+            }
+            "fourier" => TransformMode::FourierSeries {
+                id: link.ids.first()?.clone(),
+            },
+            "sample" | "sample-alias" => TransformMode::Sample {
+                id: link.ids.first()?.clone(),
+                alias: link.mode == "sample-alias",
+            },
             _ => return None,
         })
     }
@@ -5723,6 +5765,11 @@ impl Editor {
                             Vec::new(),
                             TransformMode::SPlaneClosedLoop,
                         ),
+                        Transform::SRootLocus => (
+                            "Pole von 1 + K·L(s) = 0 für K = 0 … ∞, Stabilitätsgrenze",
+                            Vec::new(),
+                            TransformMode::SPlaneRootLocus,
+                        ),
                         Transform::TransferBode { input, output } => {
                             let (Some(x), Some(y)) = (signals.get(input), signals.get(output))
                             else {
@@ -5783,6 +5830,13 @@ impl Editor {
                         phasor_pairs.clone()
                     };
                     if let Some(mode) = phasor_rows(ui, th, signals, &shown, single, letter) {
+                        out = Some(mode);
+                        ui.close();
+                    }
+                }
+                if matches!(kind, Kind::Time | Kind::Function | Kind::Sequence) {
+                    let letter = if kind == Kind::Function { "f" } else { "x" };
+                    if let Some(mode) = combine_rows(ui, th, signals, single, letter, kind) {
                         out = Some(mode);
                         ui.close();
                     }
@@ -6015,7 +6069,7 @@ impl Editor {
             )],
             TransformMode::SPlaneToBode => stf
                 .as_ref()
-                .and_then(signal_transform::s_bode)
+                .and_then(kritzel_core::control::s_bode_margins)
                 .map(|b| vec![b.magnitude, b.phase])
                 .unwrap_or_default(),
             TransformMode::SPlaneToImpulse => stf
@@ -6075,6 +6129,66 @@ impl Editor {
                 .map(kritzel_core::control::closed_loop_plane)
                 .into_iter()
                 .collect(),
+            TransformMode::SPlaneRootLocus => stf
+                .as_ref()
+                .and_then(kritzel_core::root_locus::root_locus)
+                .into_iter()
+                .collect(),
+            TransformMode::Convolve { a, b } | TransformMode::Correlate { a, b } => {
+                let op = if matches!(mode, TransformMode::Convolve { .. }) {
+                    kritzel_core::convolution::Operation::Convolution
+                } else {
+                    kritzel_core::convolution::Operation::Correlation
+                };
+                // Names as in the formula box: x₁, x₂, … in the chart's own order.
+                let letter = if Kind::of(&sp) == Kind::Function {
+                    "f"
+                } else {
+                    "x"
+                };
+                let at = |id: &str| all.iter().position(|s| s.id == id);
+                match (at(a), at(b)) {
+                    (Some(i), Some(j)) => {
+                        color = all[i].c;
+                        let (na, nb) = (
+                            format!("{letter}{}", subscript(i + 1)),
+                            format!("{letter}{}", subscript(j + 1)),
+                        );
+                        kritzel_core::convolution::combine(
+                            &all[i],
+                            &all[j],
+                            [&na, &nb],
+                            op,
+                            &source_axes,
+                        )
+                        .into_iter()
+                        .collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            TransformMode::FourierSeries { id } | TransformMode::Sample { id, .. } => {
+                let letter = if Kind::of(&sp) == Kind::Function {
+                    "f"
+                } else {
+                    "x"
+                };
+                match all.iter().position(|s| &s.id == id) {
+                    Some(i) => {
+                        color = all[i].c;
+                        source_colors = vec![all[i].c];
+                        let name = format!("{letter}{}", subscript(i + 1));
+                        match mode {
+                            TransformMode::Sample { alias, .. } => {
+                                kritzel_core::sampling::sample(&all[i], &name, &source_axes, *alias)
+                            }
+                            _ => kritzel_core::fourier_series::series(&all[i], &name, &source_axes),
+                        }
+                        .unwrap_or_default()
+                    }
+                    None => Vec::new(),
+                }
+            }
             TransformMode::TransferBode { input, output } => match (by_id(input), by_id(output)) {
                 (Some(x), Some(y)) => {
                     color = y.c;
@@ -6202,9 +6316,20 @@ impl Editor {
                     "Der Eingang hat zu wenig Inhalt für H = Y/X."
                 } else if matches!(mode, TransformMode::Phasors { .. }) {
                     "Kein periodisches Signal für einen Zeiger."
+                } else if matches!(mode, TransformMode::FourierSeries { .. }) {
+                    "Eine Fourier-Reihe braucht ein periodisches Signal."
+                } else if matches!(mode, TransformMode::Sample { .. }) {
+                    "Zu viele Abtastwerte für dieses Koordinatensystem."
                 } else if matches!(
                     mode,
-                    TransformMode::SPlaneStep | TransformMode::SPlaneNyquist
+                    TransformMode::Convolve { .. } | TransformMode::Correlate { .. }
+                ) {
+                    "Dieses Integral existiert nicht: beide Signale laufen ohne Ende weiter."
+                } else if matches!(
+                    mode,
+                    TransformMode::SPlaneStep
+                        | TransformMode::SPlaneNyquist
+                        | TransformMode::SPlaneRootLocus
                 ) {
                     "Für diese Übertragungsfunktion lässt sich kein Verlauf zeichnen."
                 } else {
@@ -6452,6 +6577,12 @@ impl Editor {
                 Some((input.clone(), output.clone())),
             ),
             TransformMode::Phasors { ids, pair } => (ids.clone(), pair.clone()),
+            TransformMode::Convolve { a, b } | TransformMode::Correlate { a, b } => {
+                (vec![a.clone(), b.clone()], Some((a.clone(), b.clone())))
+            }
+            TransformMode::FourierSeries { id } | TransformMode::Sample { id, .. } => {
+                (vec![id.clone()], None)
+            }
             _ => (only.map(str::to_owned).into_iter().collect(), None),
         };
         // Phasors of every sine of the chart: a sine drawn in later joins them.
@@ -7480,6 +7611,186 @@ fn phasor_rows(
     out
 }
 
+/// "Faltung und Korrelation" in "Umwandeln ▾": the convolution and the cross-correlation of each pair of the first
+/// three signals, the autocorrelation of each (of one or two signals), and with a single signal its convolution with
+/// itself (a pulse with itself is a triangle). Rows whose integral does not exist are left out
+/// (`convolution::exists`: a sine with a step, two steps correlated).
+fn combine_rows(
+    ui: &mut Ui,
+    th: &Theme,
+    signals: &[DocShape],
+    single: bool,
+    letter: &str,
+    kind: Kind,
+) -> Option<TransformMode> {
+    use kritzel_core::convolution::{Operation, exists};
+    let usable: Vec<(usize, &DocShape)> = signals
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| Signal::of(s).is_some())
+        .take(3)
+        .collect();
+    let name = |i: usize| format!("{letter}{}", subscript(i + 1));
+    let var = if kind == Kind::Sequence {
+        "k"
+    } else if kind == Kind::Function {
+        "x"
+    } else {
+        "t"
+    };
+    let mut rows: Vec<(String, String, Vec<Color32>, TransformMode)> = Vec::new();
+    // A periodic signal: its Fourier series (kinds with a time or x axis, not sequences).
+    if kind != Kind::Sequence {
+        for &(i, a) in &usable {
+            if kritzel_core::fourier_series::has_series(a) {
+                rows.push((
+                    if single {
+                        crate::i18n::t("Fourier-Reihe").to_owned()
+                    } else {
+                        format!("{} {}", crate::i18n::t("Fourier-Reihe"), name(i))
+                    },
+                    crate::i18n::t("Teilsummen S₁, S₉ und Linienspektrum Aₙ").to_owned(),
+                    vec![argb(a.c as u32)],
+                    TransformMode::FourierSeries { id: a.id.clone() },
+                ));
+            }
+        }
+    }
+    let series = rows.len();
+    // Sampling: x[k] = x(k·T_s); a sine also below twice its frequency (aliasing).
+    if kind != Kind::Sequence {
+        for &(i, a) in &usable {
+            if !kritzel_core::sampling::can_sample(a) {
+                continue;
+            }
+            let who = if single {
+                String::new()
+            } else {
+                format!(" {}", name(i))
+            };
+            rows.push((
+                format!("{}{who}", crate::i18n::t("Abtasten")),
+                if kritzel_core::sampling::can_alias(a) {
+                    crate::i18n::t("f_s = 10·f₀: Folge x[k], Abtasttheorem erfüllt").to_owned()
+                } else {
+                    crate::i18n::t("Folge x[k] = x(k·T_s) und die Abtastwerte im Signal").to_owned()
+                },
+                vec![argb(a.c as u32)],
+                TransformMode::Sample {
+                    id: a.id.clone(),
+                    alias: false,
+                },
+            ));
+            if kritzel_core::sampling::can_alias(a) {
+                rows.push((
+                    format!("{}{who}: Aliasing", crate::i18n::t("Abtasten")),
+                    crate::i18n::t("f_s = 1,25·f₀ < 2·f₀: der Sinus erscheint langsamer")
+                        .to_owned(),
+                    vec![argb(a.c as u32)],
+                    TransformMode::Sample {
+                        id: a.id.clone(),
+                        alias: true,
+                    },
+                ));
+            }
+        }
+    }
+    let sampled = rows.len();
+    for (n, &(i, a)) in usable.iter().enumerate() {
+        for &(j, b) in &usable[n + 1..] {
+            if exists(a, b, Operation::Convolution) {
+                rows.push((
+                    format!("{} {} * {}", crate::i18n::t("Faltung"), name(i), name(j)),
+                    format!("∫ {}(τ)·{}({var} − τ) dτ", name(i), name(j)),
+                    vec![argb(a.c as u32), argb(b.c as u32)],
+                    TransformMode::Convolve {
+                        a: a.id.clone(),
+                        b: b.id.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    for (n, &(i, a)) in usable.iter().enumerate() {
+        for &(j, b) in &usable[n + 1..] {
+            if exists(a, b, Operation::Correlation) {
+                rows.push((
+                    format!(
+                        "{} φ{}{}",
+                        crate::i18n::t("Kreuzkorrelation"),
+                        subscript(i + 1),
+                        subscript(j + 1)
+                    ),
+                    crate::i18n::t("Ähnlichkeit bei Verschiebung um τ").to_owned(),
+                    vec![argb(a.c as u32), argb(b.c as u32)],
+                    TransformMode::Correlate {
+                        a: a.id.clone(),
+                        b: b.id.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    let alone = usable.len() == 1;
+    if usable.len() <= 2 {
+        for &(i, a) in &usable {
+            if alone && exists(a, a, Operation::Convolution) {
+                rows.push((
+                    format!("{} {} * {}", crate::i18n::t("Faltung"), name(i), name(i)),
+                    crate::i18n::t("mit sich selbst (ein Puls wird ein Dreieck)").to_owned(),
+                    vec![argb(a.c as u32)],
+                    TransformMode::Convolve {
+                        a: a.id.clone(),
+                        b: a.id.clone(),
+                    },
+                ));
+            }
+            if exists(a, a, Operation::Correlation) {
+                let title = if single {
+                    crate::i18n::t("Autokorrelation").to_owned()
+                } else {
+                    format!(
+                        "{} φ{}{}",
+                        crate::i18n::t("Autokorrelation"),
+                        subscript(i + 1),
+                        subscript(i + 1)
+                    )
+                };
+                rows.push((
+                    title,
+                    crate::i18n::t("Energie bei τ = 0, gerade").to_owned(),
+                    vec![argb(a.c as u32)],
+                    TransformMode::Correlate {
+                        a: a.id.clone(),
+                        b: a.id.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    let mut out = None;
+    for (n, (title, hint, dots, mode)) in rows.into_iter().enumerate() {
+        if n == 0 || n == series || n == sampled {
+            super::pointer::menu_separator(ui, th);
+            super::pointer::menu_caption(
+                ui,
+                th,
+                if n < series {
+                    "Periodisch: Fourier-Reihe"
+                } else if n < sampled {
+                    "Abtasten"
+                } else {
+                    "Faltung und Korrelation"
+                },
+            );
+        }
+        if crate::widgets::detail_row(ui, th, &title, &hint, &dots, false, true).clicked() {
+            out = Some(mode);
+        }
+    }
+    out
+}
+
 /// The transform to make for a menu transform that needs no signal choice (pairs are made by the caller).
 fn transform_mode(t: Transform) -> Option<TransformMode> {
     Some(match t {
@@ -7494,6 +7805,7 @@ fn transform_mode(t: Transform) -> Option<TransformMode> {
         Transform::SStep => TransformMode::SPlaneStep,
         Transform::SNyquist => TransformMode::SPlaneNyquist,
         Transform::SClosedLoop => TransformMode::SPlaneClosedLoop,
+        Transform::SRootLocus => TransformMode::SPlaneRootLocus,
         Transform::TransferBode { .. } => return None,
     })
 }
@@ -10172,6 +10484,199 @@ mod tests {
         assert_eq!(points(&ed, &curve), kept);
     }
 
+    /// Two pulses: "Faltung" puts their trapezoid beside the chart, linked: a wider pulse widens it; the
+    /// correlation names the delay, and a sine with a step offers no convolution (it does not exist).
+    #[test]
+    fn two_pulses_convolve_beside_the_chart_and_follow_their_source() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let a = put_signal(&mut ed, &axes, pulse(Form::Rect, 1.0, 1.0), "a", -16776961);
+        let mut later = pulse(Form::Rect, 1.0, 2.0);
+        later.t0 = 1.0;
+        let b = put_signal(&mut ed, &axes, later, "b", -65536);
+        let before = ed.elements().len();
+        ed.transform_chart(
+            &chart,
+            TransformMode::Convolve {
+                a: a.clone(),
+                b: b.clone(),
+            },
+            None,
+        );
+        let result = ed.sel[0].clone();
+        let spec = chart_axes(&ed, &result).geo().spec.clone();
+        assert_eq!(spec.link.as_ref().unwrap().mode, "convolve");
+        assert_eq!(spec.y_name, "y(t)");
+        let formulas = chart_formulas(&mut ed, &result);
+        assert_eq!(formulas[0].1, "y(t) = (x₁ * x₂)(t)");
+        assert_eq!(formulas[0].2, -16776961, "the color of x₁");
+        let rows = |ed: &mut Editor| {
+            let id = chart_formulas(ed, &result)[0].0.clone();
+            let shape = ed
+                .elements()
+                .iter()
+                .find_map(|e| match e {
+                    Element::Shape(s) if s.id == id => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            signal::extra_rows(&shape)
+        };
+        assert!(
+            rows(&mut ed).iter().any(|(_, f)| f == "t = 1 … 4"),
+            "{:?}",
+            rows(&mut ed)
+        );
+        let ctx = egui::Context::default();
+        change_source_signal(&mut ed, &a, |s| s.width = 2.0);
+        ed.follow_links(&ctx);
+        assert!(
+            rows(&mut ed).iter().any(|(_, f)| f == "t = 1 … 5"),
+            "follows: {:?}",
+            rows(&mut ed)
+        );
+        // One undo takes the change and what followed it back; one more the result.
+        ed.do_undo();
+        ed.do_undo();
+        assert_eq!(ed.elements().len(), before);
+        ed.transform_chart(
+            &chart,
+            TransformMode::Correlate {
+                a: a.clone(),
+                b: b.clone(),
+            },
+            None,
+        );
+        let phi = ed.sel[0].clone();
+        assert_eq!(chart_axes(&ed, &phi).geo().spec.x_name, "τ");
+        let id = chart_formulas(&mut ed, &phi)[0].0.clone();
+        let shape = ed
+            .elements()
+            .iter()
+            .find_map(|e| match e {
+                Element::Shape(s) if s.id == id => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            signal::extra_rows(&shape)
+                .iter()
+                .any(|(w, _)| w == "Größte Ähnlichkeit")
+        );
+        // A sine and a step: no convolution in the menu.
+        let mut sine = pulse(Form::Sine, 1.0, 2.0);
+        sine.period = Some(2.0);
+        let wave = sine.shape(&axes, "w".into(), "BALLPOINT", 0, 2.0);
+        let step = Signal::new(Form::Step, 0.0, 1.0).shape(&axes, "s".into(), "BALLPOINT", 0, 2.0);
+        assert!(!kritzel_core::convolution::exists(
+            &wave,
+            &step,
+            kritzel_core::convolution::Operation::Convolution
+        ));
+    }
+
+    /// A square wave: its Fourier series beside it (partial sums over the wave, line spectrum below), linked: a
+    /// longer period follows in the formula box.
+    #[test]
+    fn a_square_wave_gets_its_fourier_series_with_partial_sums_and_lines() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let mut square = pulse(Form::Rect, 1.0, 1.0);
+        square.period = Some(2.0);
+        let id = put_signal(&mut ed, &axes, square, "q", -16776961);
+        let before = ed.elements().len();
+        ed.transform_chart(
+            &chart,
+            TransformMode::FourierSeries { id: id.clone() },
+            None,
+        );
+        let charts: Vec<(String, Spec)> = ed.elements()[before..]
+            .iter()
+            .filter_map(|e| match e {
+                Element::Diagram(d) => Some((d.id.clone(), Spec::from_map(&d.s))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(charts.len(), 2, "partial sums and line spectrum");
+        assert_eq!(charts[0].1.link.as_ref().unwrap().mode, "fourier");
+        assert_eq!(charts[1].1.link.as_ref().unwrap().part, 1);
+        assert_eq!(Kind::of(&charts[1].1), Kind::Sequence);
+        let sums = chart_formulas(&mut ed, &charts[0].0);
+        let names: Vec<&str> = sums.iter().map(|f| f.1.as_str()).collect();
+        assert_eq!(names, vec!["S₉(t)", "S₁(t)", "x₁(t)"]);
+        let row = |ed: &mut Editor| {
+            let first = chart_formulas(ed, &charts[0].0)[0].0.clone();
+            let shape = ed
+                .elements()
+                .iter()
+                .find_map(|e| match e {
+                    Element::Shape(s) if s.id == first => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            signal::extra_rows(&shape)
+                .into_iter()
+                .find(|(w, _)| w == "Grundfrequenz")
+                .unwrap()
+                .1
+        };
+        assert!(
+            row(&mut ed).starts_with("f₀ = 1/T = 0,5"),
+            "{}",
+            row(&mut ed)
+        );
+        change_source_signal(&mut ed, &id, |s| s.period = Some(4.0));
+        ed.follow_links(&egui::Context::default());
+        assert!(
+            row(&mut ed).starts_with("f₀ = 1/T = 0,25"),
+            "{}",
+            row(&mut ed)
+        );
+    }
+
+    /// A sine sampled below twice its frequency: the samples over the sine, the slower alias through them and the
+    /// sequence x[k]; a shorter period keeps the same story (the rate follows the sine).
+    #[test]
+    fn a_sine_sampled_too_slowly_shows_its_alias() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let mut sine = pulse(Form::Sine, 1.0, 2.0);
+        sine.period = Some(2.0);
+        let id = put_signal(&mut ed, &axes, sine, "s", -16776961);
+        let before = ed.elements().len();
+        ed.transform_chart(
+            &chart,
+            TransformMode::Sample {
+                id: id.clone(),
+                alias: true,
+            },
+            None,
+        );
+        let charts: Vec<(String, Spec)> = ed.elements()[before..]
+            .iter()
+            .filter_map(|e| match e {
+                Element::Diagram(d) => Some((d.id.clone(), Spec::from_map(&d.s))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(charts.len(), 2);
+        assert_eq!(charts[0].1.link.as_ref().unwrap().mode, "sample-alias");
+        assert_eq!(charts[1].1.y_name, "x₁[k]");
+        let names = |ed: &mut Editor| -> Vec<String> {
+            chart_formulas(ed, &charts[0].0)
+                .into_iter()
+                .map(|f| f.1)
+                .collect()
+        };
+        assert_eq!(
+            names(&mut ed),
+            vec!["x₁(k·T_s)", "Alias: f = 0,125", "x₁(t)"]
+        );
+        change_source_signal(&mut ed, &id, |s| s.period = Some(4.0));
+        ed.follow_links(&egui::Context::default());
+        assert_eq!(names(&mut ed)[1], "Alias: f = 0,0625");
+    }
+
     #[test]
     fn a_typed_h_of_s_gives_nyquist_step_and_closed_loop() {
         let (mut ed, chart) = editor_with_chart();
@@ -10180,9 +10685,11 @@ mod tests {
         let spec = chart_axes(&ed, &chart).geo().spec.clone();
         let options = signal_domain::transforms(&spec, 0, false);
         assert!(options.contains(&Transform::SNyquist) && options.contains(&Transform::SStep));
+        assert!(options.contains(&Transform::SRootLocus));
         for (mode, kind) in [
             (TransformMode::SPlaneNyquist, Kind::Complex),
             (TransformMode::SPlaneStep, Kind::Time),
+            (TransformMode::SPlaneRootLocus, Kind::Complex),
             (TransformMode::SPlaneClosedLoop, Kind::Complex),
         ] {
             let before = ed.elements().len();
@@ -11003,7 +11510,7 @@ mod tests {
     fn example_notebook_signals() {
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "beispiel-signale", "title": "Beispiel Signale", "folder": "",
-            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}, {"id":"p5","w":595,"h":842}, {"id":"p6","w":595,"h":842}, {"id":"p7","w":595,"h":842}, {"id":"p8","w":595,"h":842}, {"id":"p9","w":595,"h":842}, {"id":"p10","w":595,"h":842}]
+            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}, {"id":"p5","w":595,"h":842}, {"id":"p6","w":595,"h":842}, {"id":"p7","w":595,"h":842}, {"id":"p8","w":595,"h":842}, {"id":"p9","w":595,"h":842}, {"id":"p10","w":595,"h":842}, {"id":"p11","w":595,"h":842}, {"id":"p12","w":595,"h":842}, {"id":"p13","w":595,"h":842}, {"id":"p14","w":595,"h":842}, {"id":"p15","w":595,"h":842}]
         }))
         .unwrap();
         let mut ed = Editor::new(KritzelFile::new(meta), None);
@@ -11566,6 +12073,189 @@ mod tests {
             600.,
             10.,
         ));
+        // Pages 11 and 12 (2026-12-19, fifth round): the open loop of page 6 again, its Bode pair with the margins
+        // drawn in, and its root locus.
+        let open_loop = |ed: &mut Editor| {
+            add(ed, (40., 116.), false, &[]);
+            ed.sel = vec!["ks-116".into()];
+            ed.change_coordinate_system(|s, d| {
+                *s = Kind::Complex.spec();
+                d.w = 200.0;
+                if let Some(h) = diagram::equal_scale_height(s, d.w) {
+                    d.h = h;
+                }
+            });
+            assert!(ed.save_transfer("2/(s+1)^3"));
+        };
+        ed.go(10);
+        ed.elements_mut().push(text(
+            "title11",
+            "Regelkreis: Reserven im Bode-Diagramm",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.elements_mut().push(text(
+            "hint15",
+            "s-Ebene mit L(s) = 2/(s+1)^3, Umwandeln › Bode-Diagramm. Eingezeichnet: die Durchtrittsfrequenz f_D\n\
+             (|L| = 0 dB), die Amplitudenreserve AR als Pfeil bis 0 dB und die Phasenreserve φR als Pfeil über der\n\
+             −180°-Linie. Die Formelbox nennt beide mit f und ω, die −3-dB-Frequenz und ob der Kreis stabil ist.",
+            40.,
+            56.,
+            10.,
+        ));
+        open_loop(&mut ed);
+        ed.transform_chart("ks-116", TransformMode::SPlaneToBode, None);
+        let made = ed.sel[0].clone();
+        ed.set_formula_panel(&made, true);
+        ed.sel.clear();
+        ed.go(11);
+        ed.elements_mut().push(text(
+            "title12",
+            "Regelkreis: Wurzelortskurve",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.elements_mut().push(text(
+            "hint16",
+            "Umwandeln › Wurzelortskurve: die Pole von 1 + K·L(s) = 0 für K = 0 … ∞, mit Pfeilen in Richtung\n\
+             wachsender Verstärkung. Gestrichelt die Asymptoten (Schwerpunkt σ_a, Winkel), als Quadrate die Pole\n\
+             für K = 1, wie eingegeben. Die Formelbox nennt die Stabilitätsgrenze K_krit = 4 bei s = ±j1,73.",
+            40.,
+            56.,
+            10.,
+        ));
+        open_loop(&mut ed);
+        ed.transform_chart("ks-116", TransformMode::SPlaneRootLocus, None);
+        let made = ed.sel[0].clone();
+        ed.set_formula_panel(&made, true);
+        ed.sel.clear();
+        // Page 13 (2026-12-19, fifth round): two pulses, their convolution and their cross-correlation.
+        ed.go(12);
+        ed.elements_mut()
+            .push(text("title13", "Faltung und Korrelation", 40., 28., 18.));
+        ed.elements_mut().push(text(
+            "hint17",
+            "Umwandeln › Faltung: x₁ * x₂ daneben, ein Trapez. Die Formelbox zeigt, wo es nicht null ist (die Längen\n\
+             addieren sich), seine Fläche (das Produkt der Flächen) und sein Maximum. Die Kreuzkorrelation φ₁₂(τ)\n\
+             findet die Verschiebung, bei der sich beide am ähnlichsten sind. Beide folgen ihren Pulsen.",
+            40.,
+            56.,
+            10.,
+        ));
+        add(
+            &mut ed,
+            (40., 110.),
+            false,
+            &[
+                (
+                    Signal {
+                        t0: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                        from: None,
+                        to: None,
+                        ..pulse
+                    },
+                    blue,
+                ),
+                (
+                    Signal {
+                        t0: 2.0,
+                        width: 2.0,
+                        height: 1.0,
+                        from: None,
+                        to: None,
+                        ..pulse
+                    },
+                    red,
+                ),
+            ],
+        );
+        for mode in [
+            TransformMode::Convolve {
+                a: "ks-110-s0".into(),
+                b: "ks-110-s1".into(),
+            },
+            TransformMode::Correlate {
+                a: "ks-110-s0".into(),
+                b: "ks-110-s1".into(),
+            },
+        ] {
+            ed.transform_chart("ks-110", mode, None);
+            let made = ed.sel[0].clone();
+            ed.set_formula_panel(&made, true);
+        }
+        ed.sel.clear();
+        // Page 14 (2026-12-19, fifth round): a square wave and its Fourier series.
+        ed.go(13);
+        ed.elements_mut()
+            .push(text("title14", "Fourier-Reihe", 40., 28., 18.));
+        ed.elements_mut().push(text(
+            "hint18",
+            "Umwandeln › Fourier-Reihe: die Teilsummen S₁ und S₉ über dem Rechtecksignal (an den Sprüngen bleibt\n\
+             das Überschwingen von Gibbs), die Koeffizienten als Brüche von π (bₙ = 2/(nπ), nur ungerade n) und\n\
+             darunter das Linienspektrum Aₙ. Ändere die Periode des Signals: die Reihe zieht mit.",
+            40.,
+            56.,
+            10.,
+        ));
+        let mut square = Signal {
+            t0: 0.0,
+            width: 1.0,
+            height: 1.0,
+            from: None,
+            to: None,
+            ..pulse
+        };
+        square.period = Some(2.0);
+        add(&mut ed, (40., 110.), false, &[(square, blue)]);
+        ed.transform_chart(
+            "ks-110",
+            TransformMode::FourierSeries {
+                id: "ks-110-s0".into(),
+            },
+            None,
+        );
+        let made = ed.sel[0].clone();
+        ed.set_formula_panel(&made, true);
+        ed.sel.clear();
+        // Page 15 (2026-12-19, fifth round): a sine sampled too slowly.
+        ed.go(14);
+        ed.elements_mut()
+            .push(text("title15", "Abtasten und Aliasing", 40., 28., 18.));
+        ed.elements_mut().push(text(
+            "hint19",
+            "Umwandeln › Abtasten: Aliasing tastet den Sinus mit f_s = 1,25·f₀ ab, unter 2·f₀. Die Abtastwerte liegen\n\
+             auf einem langsameren Sinus (rot gestrichelt, f = |f₀ − f_s|), darunter die Folge x[k] = x(k·T_s).\n\
+             „Abtasten“ ohne Aliasing nimmt zehn Werte pro Periode: das Abtasttheorem ist erfüllt.",
+            40.,
+            56.,
+            10.,
+        ));
+        let wave = Signal {
+            form: Form::Sine,
+            t0: 0.0,
+            width: 2.0,
+            height: 1.0,
+            base: 0.0,
+            period: Some(2.0),
+            from: None,
+            to: None,
+        };
+        add(&mut ed, (40., 110.), false, &[(wave, red)]);
+        ed.transform_chart(
+            "ks-110",
+            TransformMode::Sample {
+                id: "ks-110-s0".into(),
+                alias: true,
+            },
+            None,
+        );
+        let made = ed.sel[0].clone();
+        ed.set_formula_panel(&made, true);
+        ed.sel.clear();
         ed.go(0);
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/signale");

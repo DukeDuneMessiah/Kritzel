@@ -1,0 +1,279 @@
+//! Sampling and aliasing (user wish 2026-12-18): `x[k] = x(k·T_s)` of a drawn signal, as the stems over the signal
+//! and as a sequence of its own, and for a sine sampled below twice its frequency the alias it turns into.
+//!
+//! The rate follows the signal, so a linked result stays meaningful when the signal changes: a sine is sampled ten
+//! times per period (the sampling theorem holds) or 1,25 times (it does not: the samples lie on a slow sine of
+//! `|f₀ − f_s| = 0,25·f₀`); another periodic signal eight times per period, anything else four times per step of
+//! the time axis. Computed once on request and when a linked source changes; never per frame.
+
+use crate::convolution::{part, three};
+use crate::diagram::{Axis, Spec};
+use crate::model::Shape;
+use crate::signal::{Axes, Form, Signal};
+use crate::signal_transform::{fine_axis, Curve, Tone, TransformResult, TransformedContent};
+use std::f64::consts::TAU;
+
+type Point = [f64; 2];
+
+/// Samples a sine gets per period, sampled well or below the Nyquist rate.
+const FINE: f64 = 10.0;
+const ALIAS: f64 = 1.25;
+
+/// The frequency of a sine that repeats without end.
+fn sine_frequency(sig: &Signal) -> Option<f64> {
+    (sig.form == Form::Sine && sig.from.is_none() && sig.to.is_none())
+        .then_some(sig.period?)
+        .filter(|p| *p > 0.0 && p.is_finite())
+        .map(|p| 1.0 / p)
+}
+
+/// Whether a signal can be sampled here (it has a curve; impulses and sequences cannot).
+pub fn can_sample(shape: &Shape) -> bool {
+    Signal::of(shape).is_some_and(|s| !matches!(s.form, Form::Dirac | Form::Discrete))
+}
+
+/// Whether sampling it can show aliasing (a sine without end).
+pub fn can_alias(shape: &Shape) -> bool {
+    Signal::of(shape).is_some_and(|s| sine_frequency(&s).is_some())
+}
+
+/// The sampling rate `f_s` for a signal on a chart with `axes`.
+pub fn rate(shape: &Shape, axes: &Axes, alias: bool) -> Option<f64> {
+    let sig = Signal::of(shape)?;
+    if let Some(f0) = sine_frequency(&sig) {
+        return Some(f0 * if alias { ALIAS } else { FINE });
+    }
+    if alias {
+        return None;
+    }
+    match sig.period.filter(|p| *p > 0.0 && p.is_finite()) {
+        Some(p) => Some(8.0 / p),
+        None => {
+            let step = axes.geo().spec.x.step.abs();
+            (step > 0.0).then(|| 4.0 / step)
+        }
+    }
+}
+
+/// Samples the signal `shape` (named `name`, e.g. `x₁`): the chart with the signal, its samples as stems and the alias
+/// a sine turns into, and the sequence `x₁[k]`. `None` when nothing can be sampled or more than 400 samples would fall
+/// on the chart.
+pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec<TransformResult>> {
+    if !can_sample(shape) {
+        return None;
+    }
+    let sig = Signal::of(shape)?;
+    let fs = rate(shape, axes, alias)?;
+    let ts = 1.0 / fs;
+    let p = part(shape, sig, (0.0, 0.0));
+    if !p.has_curve() {
+        return None;
+    }
+    let source = &axes.geo().spec;
+    let (x0, x1) = axes.x_range();
+    let (x0, x1) = (x0.min(x1), x0.max(x1));
+    let (k0, k1) = ((x0 / ts).ceil() as i64, (x1 / ts).floor() as i64);
+    if k1 < k0 || k1 - k0 > 400 {
+        return None;
+    }
+    let samples: Vec<(i64, f64)> = (k0..=k1).map(|k| (k, p.value(k as f64 * ts))).collect();
+    let time = if source.x_name.is_empty() {
+        "t".to_owned()
+    } else {
+        source.x_name.clone()
+    };
+    let var: String = time
+        .split(['/', ' ', '['])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("t")
+        .to_owned();
+
+    // The signal in grey, the samples as stems from the axis (one path), the alias dashed in red.
+    const N: usize = 600;
+    let line: Vec<Point> = (0..=N)
+        .map(|i| {
+            let t = x0 + (x1 - x0) * i as f64 / N as f64;
+            [t, p.value(t)]
+        })
+        .collect();
+    let mut signal = Curve::new(line.clone(), format!("{name}({var})"));
+    signal.tone = Tone::Neutral;
+    let mut stems: Vec<Point> = Vec::with_capacity(samples.len() * 3);
+    for &(k, v) in &samples {
+        let t = k as f64 * ts;
+        stems.extend([[t, 0.0], [t, v], [t, 0.0]]);
+    }
+    let mut taken = Curve::new(stems, format!("{name}(k·T_s)"));
+    taken.rows.push((
+        "Abtastung".into(),
+        format!("T_s = {}, f_s = 1/T_s = {}", three(ts), three(fs)),
+    ));
+    let mut curves = vec![taken];
+    let mut lo = line.iter().map(|q| q[1]).fold(0.0_f64, f64::min);
+    let mut hi = line.iter().map(|q| q[1]).fold(0.0_f64, f64::max);
+    if let Some(f0) = sine_frequency(&sig) {
+        let ratio = fs / f0;
+        if ratio > 2.0 {
+            curves[0].rows.push((
+                "Abtasttheorem erfüllt".into(),
+                format!("f_s = {}·f₀ > 2·f₀", three(ratio)),
+            ));
+        } else {
+            curves[0].rows.push((
+                "Abtasttheorem verletzt: Aliasing".into(),
+                format!("f_s = {}·f₀ < 2·f₀", three(ratio)),
+            ));
+            // The samples of A·sin(2πf₀(t − t₀)) + c lie on A·sin(2πd(t − t₀)·…) with d = f₀ − m·f_s.
+            let m = (f0 / fs).round();
+            let d = f0 - m * fs;
+            let alias_line: Vec<Point> = (0..=N)
+                .map(|i| {
+                    let t = x0 + (x1 - x0) * i as f64 / N as f64;
+                    let phase = -TAU * f0 * sig.t0;
+                    [t, sig.base + sig.height * (TAU * d * t + phase).sin()]
+                })
+                .collect();
+            for q in &alias_line {
+                (lo, hi) = (lo.min(q[1]), hi.max(q[1]));
+            }
+            let mut c = Curve::new(alias_line, format!("Alias: f = {}", three(d.abs())));
+            c.rows.push((
+                "Die Abtastwerte liegen auf einem langsameren Sinus".into(),
+                format!(
+                    "f = |f₀ − {}·f_s| = {} = {}·f₀",
+                    three(m),
+                    three(d.abs()),
+                    three(d.abs() / f0)
+                ),
+            ));
+            c.dashed = true;
+            c.tone = Tone::Warning;
+            curves.push(c);
+        }
+    }
+    curves.push(signal);
+    let mut time_spec = Spec::signal();
+    time_spec.x = source.x;
+    time_spec.x_pi = source.x_pi;
+    time_spec.y = fine_axis(lo, hi.max(lo + 1e-9));
+    time_spec.x_name = time;
+    time_spec.y_name = format!("{name}({var})");
+
+    // The sequence x[k].
+    let seq: Vec<Point> = samples.iter().map(|&(k, v)| [k as f64, v]).collect();
+    let mut seq_spec = Spec::discrete();
+    let (first, last) = (k0.min(0) as f64, k1.max(0) as f64);
+    seq_spec.x = Axis {
+        min: first - 1.0,
+        max: last + 1.0,
+        step: if last - first > 16.0 {
+            ((last - first) / 8.0).ceil()
+        } else {
+            1.0
+        },
+    };
+    seq_spec.y = fine_axis(
+        seq.iter().map(|q| q[1]).fold(0.0_f64, f64::min),
+        seq.iter().map(|q| q[1]).fold(0.0_f64, f64::max).max(1e-9),
+    );
+    seq_spec.x_name = "k".into();
+    seq_spec.y_name = format!("{name}[k]");
+    Some(vec![
+        TransformResult {
+            spec: time_spec,
+            content: TransformedContent::Curves(curves),
+        },
+        TransformResult {
+            spec: seq_spec,
+            content: TransformedContent::Discrete {
+                stems: seq,
+                label: format!("{name}[k] = {name}(k·T_s), T_s = {}", three(ts)),
+            },
+        },
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::signal::tests::chart;
+
+    fn sine(period: f64) -> Shape {
+        let axes = Axes::of(&chart()).unwrap();
+        Signal {
+            form: Form::Sine,
+            t0: 0.0,
+            width: period,
+            height: 1.0,
+            base: 0.0,
+            period: Some(period),
+            from: None,
+            to: None,
+        }
+        .shape(&axes, "s".into(), "BALLPOINT", 0, 2.0)
+    }
+
+    #[test]
+    fn a_sine_sampled_well_keeps_its_shape_and_below_twice_its_frequency_aliases() {
+        let axes = Axes::of(&chart()).unwrap();
+        let s = sine(2.0);
+        let fine = sample(&s, "x₁", &axes, false).unwrap();
+        let TransformedContent::Curves(c) = &fine[0].content else {
+            panic!()
+        };
+        assert!(c[0]
+            .rows
+            .iter()
+            .any(|(w, f)| w == "Abtasttheorem erfüllt" && f == "f_s = 10·f₀ > 2·f₀"));
+        assert!(
+            c[0].rows
+                .iter()
+                .any(|(_, f)| f == "T_s = 0,2, f_s = 1/T_s = 5"),
+            "{:?}",
+            c[0].rows
+        );
+        assert_eq!(c.len(), 2, "no alias");
+        let TransformedContent::Discrete { stems, .. } = &fine[1].content else {
+            panic!()
+        };
+        // x[5] = sin(2π·0,5·1) = 0, x[2] = sin(2π·0,5·0,4) = sin(0,4π).
+        let at = |k: f64| stems.iter().find(|p| p[0] == k).unwrap()[1];
+        assert!(
+            at(5.0).abs() < 1e-9 && (at(2.0) - (0.4 * std::f64::consts::PI).sin()).abs() < 1e-9
+        );
+        let alias = sample(&s, "x₁", &axes, true).unwrap();
+        let TransformedContent::Curves(c) = &alias[0].content else {
+            panic!()
+        };
+        assert!(c[0]
+            .rows
+            .iter()
+            .any(|(w, _)| w == "Abtasttheorem verletzt: Aliasing"));
+        let a = c.iter().find(|c| c.label.starts_with("Alias")).unwrap();
+        assert_eq!(a.label, "Alias: f = 0,125");
+        assert!(a.dashed && a.tone == Tone::Warning);
+        // Every sample lies on the alias.
+        let TransformedContent::Discrete { stems, .. } = &alias[1].content else {
+            panic!()
+        };
+        let ts = 1.0 / (0.5 * ALIAS);
+        for p in stems {
+            let t = p[0] * ts;
+            let on = (TAU * -0.125 * t).sin();
+            assert!((p[1] - on).abs() < 1e-9, "k = {}", p[0]);
+        }
+    }
+
+    #[test]
+    fn a_pulse_is_sampled_four_times_per_step_and_an_impulse_not_at_all() {
+        let axes = Axes::of(&chart()).unwrap();
+        let pulse = Signal::new(Form::Rect, 0.0, 1.0).shape(&axes, "p".into(), "BALLPOINT", 0, 2.0);
+        assert_eq!(rate(&pulse, &axes, false), Some(4.0));
+        assert!(!can_alias(&pulse) && rate(&pulse, &axes, true).is_none());
+        let impulse =
+            Signal::new(Form::Dirac, 0.0, 1.0).shape(&axes, "d".into(), "BALLPOINT", 0, 2.0);
+        assert!(!can_sample(&impulse));
+        assert!(sample(&impulse, "x₁", &axes, false).is_none());
+    }
+}

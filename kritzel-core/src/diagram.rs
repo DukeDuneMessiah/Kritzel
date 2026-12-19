@@ -1293,7 +1293,9 @@ fn margins(spec: &Spec, size: f64) -> (f64, f64, f64, f64) {
 /// Room for a new chart (`w` × `h`), as close as possible to `want` (top left corner), that covers no existing
 /// writing, drawing or image. The chart has a white background and takes everything in its
 /// frame along as content when tidying and changing; therefore it must not land on top of writing
-/// (bug list 2026-11-11). If there is no room anywhere, it stays at `want`.
+/// (bug list 2026-11-11). A `want` that sticks out of the page counts as taken (2026-12-19: a correlation chart
+/// beside a wide source landed half off an A4 page although there was room below). If there is no room anywhere,
+/// it stays at `want`.
 pub fn free_spot(
     want: (f64, f64),
     (w, h): (f64, f64),
@@ -1306,7 +1308,11 @@ pub fn free_spot(
             .iter()
             .any(|o| o.l < x + w && o.r > x && o.t < y + h && o.b > y)
     };
-    if !busy(want.0, want.1) {
+    let on_page = want.0 >= 0.0
+        && want.1 >= 0.0
+        && want.0 + w <= page_w + 1e-6
+        && want.1 + h <= page_h + 1e-6;
+    if !busy(want.0, want.1) && (on_page || w > page_w || h > page_h) {
         return want;
     }
     let max_x = (page_w - w).max(0.0);
@@ -3143,6 +3149,10 @@ mod tests {
         let (x, y) = free_spot((100.0, 150.0), (400.0, 280.0), (595.0, 842.0), &[text]);
         assert!(x + 400.0 <= text.l || x >= text.r || y + 280.0 <= text.t || y >= text.b);
         assert!(x >= 0.0 && y >= 0.0 && x + 400.0 <= 595.0 && y + 280.0 <= 842.0);
+        // Free but off the page (right of a wide source): onto the page, still beside the writing.
+        let (x, y) = free_spot((452.0, 110.0), (380.0, 170.0), (595.0, 842.0), &[text]);
+        assert!(x + 380.0 <= 595.0 + 1e-9, "{x}");
+        assert!(x + 380.0 <= text.l || x >= text.r || y + 170.0 <= text.t || y >= text.b);
         // No room anywhere: stays at the desired place.
         let all = Bounds {
             l: 0.0,

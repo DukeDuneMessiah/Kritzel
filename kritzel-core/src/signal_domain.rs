@@ -253,6 +253,8 @@ pub enum Transform {
     SNyquist,
     /// s-plane → the closed loop T = H/(1 + H) as a new s-plane.
     SClosedLoop,
+    /// s-plane → the root locus of 1 + K·L(s) = 0 for K = 0 … ∞ (`root_locus`).
+    SRootLocus,
     /// Two signals → Bode of H = output / input (indices into the chart's signals).
     TransferBode { input: usize, output: usize },
 }
@@ -273,6 +275,7 @@ impl Transform {
             Transform::SStep => "Sprungantwort y(t)",
             Transform::SNyquist => "Ortskurve (Nyquist)",
             Transform::SClosedLoop => "Geschlossener Regelkreis",
+            Transform::SRootLocus => "Wurzelortskurve",
             Transform::TransferBode { .. } => "Bode-Diagramm H = Y/X",
         }
     }
@@ -302,6 +305,7 @@ pub fn transforms(spec: &Spec, signals: usize, single: bool) -> Vec<Transform> {
                     Transform::SImpulse,
                     Transform::SStep,
                     Transform::SClosedLoop,
+                    Transform::SRootLocus,
                 ]);
             }
         }

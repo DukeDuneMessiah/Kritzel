@@ -552,6 +552,59 @@ once; the formula rows are formatted only while a formula box shows. `app_write_
 runs each, alternately (Linux, RTX 5060 Ti, Vulkan, release without LTO): writing p50 0.212–0.215 ms before and
 0.214–0.215 ms after, lift-off p50 0.253–0.256 ms before and 0.253–0.260 ms after.
 
+## 3.16 The open wishes of signals & systems and control (2026-12-19, fifth round)
+
+The derived wishes of sections 3.9 and 3.10 that build on what is there, each a new entry of "Umwandeln ▾", each a
+linked chart beside the source (it follows when the source changes, one undo step with the change):
+
+- **Margins drawn into the Bode pair** (`control::s_bode_margins`): the Bode plot of an s-plane reads its `L(s)` as
+  an open loop (as the Nyquist plot does). On the magnitude a dashed line at the crossover frequency `f_D`
+  (|L| = 0 dB) and the gain margin `AR` as a dashed arrow from |L| up to 0 dB where the phase is −180°; on the phase
+  the −180° line on the drawn branch and the phase margin `φR` as a dashed arrow from it to the phase at `f_D`. The
+  axes grow to show 0 dB and −180°. The formula box gives both with f and ω, the −3 dB point and whether the closed
+  loop is stable; a negative margin is drawn red. Without a crossover and a −180° phase (a plain low pass) it is the
+  plain pair. A formula typed into a Bode chart stays plain.
+- **Root locus** (`root_locus::root_locus`, "Wurzelortskurve"): the roots of `D(s) + K·N(s) = 0` for K from 0 over
+  ten decades, each branch one line (roots followed to their nearest), with an arrow towards a rising K, cut where
+  it leaves the view. Dashed asymptotes from `σ_a` at `(2k+1)·180°/(n − m)`, the closed-loop poles for K = 1 (the L
+  as typed) as red squares. Formula box: asymptotes, breakaway points (real roots of `N'D − ND' = 0` with K > 0),
+  the stability limit `K_krit` with `s = ±jω` (bisection on K; a pole on the axis at K = 0, an integrator, is no
+  crossing) and whether K = 1 is stable with its poles (`−1 (2×)` for a double one). The result is an s-plane with
+  L's poles, zeros and formula, so Bode, Nyquist and step response of L are one tap away. None for an improper L.
+- **Convolution and correlation** (`convolution::combine`, section "Faltung und Korrelation" of the menu): for each
+  pair of the first three signals `x₁ * x₂` and the cross-correlation `φ₁₂(τ) = ∫ x₁(t)·x₂(t + τ) dt`, for one or two
+  signals the autocorrelation `φ₁₁`, for a single signal also `x₁ * x₁` (a pulse becomes a triangle). Only what is
+  drawn counts (a range limits the signal). Numerically on a grid of 500 steps over the result's range, each signal
+  sampled as the mean over its cells (64 points), so areas and plateaus come out right; impulses exactly
+  (`δ(t − a) * x = x(t − a)`, two impulses give one arrow `4·δ(t − 2)`); sequences give sequences
+  (`Σ x₁[i]·x₂[k − i]`); two periodic signals of one period are correlated over one period (power,
+  `φ₁₁(0) = P`). The result's range covers where it can be non-zero (the lengths add up) and the chart's range.
+  Formula box: the integral, the range (`t = 1 … 4`), the area (product of the areas), the maximum (`y = 1 bei
+  t = 1 … 2` on a plateau), the energy `φ₁₁(0) = E` (integrated exactly, not read off the grid) and the shift of
+  best match (`τ = 2: x₂(t) ≈ x₁(t − 2)`). An integral that does not exist (a sine with a step, two steps
+  correlated) is not offered (`convolution::exists`, no sampling, cheap for the menu).
+- **Fourier series** (`fourier_series::series`): for a periodic signal the partial sums `S₁` (dashed) and `S₉` over
+  the signal (grey), and below the line spectrum `Aₙ` over n. Coefficients from 16384 samples of one period
+  (cos and sin by rotation), shown as fractions of π where they are (`2/(3π)`, `−8/π²`, simplest fraction first)
+  and as a general term when they follow a textbook pattern (`bₙ = 2/(nπ)` for odd n, `(−1)^(n+1)·…`); the series
+  written out to its third term; Gibbs' overshoot named for waves with jumps.
+- **Sampling and aliasing** (`sampling::sample`): `x[k] = x(k·T_s)` as stems on the signal and as a sequence chart.
+  The rate follows the signal, so a linked result stays meaningful: a sine ten times per period (theorem holds) or,
+  as "Abtasten: Aliasing", 1,25 times; then the samples lie on the dashed red alias `A·sin(2π(f₀ − m·f_s)t + φ)`,
+  `f = |f₀ − f_s|` in the formula box. Other periodic signals eight times per period, anything else four times per
+  axis step; more than 400 samples on the chart are refused.
+
+Edge case found on the way: a result chart beside a wide source on an A4 page landed half off the page although
+there was room below (`diagram::free_spot` returned a free `want` without checking the page). It now counts as
+taken, so the result goes to the nearest free place on the page (this also moved the step response of example
+page 6 onto the page). When there is no room anywhere it still lands at the wanted place, on top of other content.
+
+Speed: all of it is computed on the tap and when a linked source changes (at most every 100 ms while a handle is
+dragged): a convolution of two signals over a chart about 1 ms (two cell-mean samplings and a product of at most a
+few thousand cells), the Fourier coefficients 160 000 multiply-adds, the root locus some hundred root solves of the
+characteristic polynomial. Nothing runs per frame or while writing; the menu only calls the cheap `exists`,
+`has_series`, `can_sample` checks while it is open.
+
 ## 4. Architecture
 
 - `kritzel_core::signal` (new): the signal model in axis units (kind, t₀, width, height, offset, period, range),
@@ -605,6 +658,10 @@ runs each, alternately (Linux, RTX 5060 Ti, Vulkan, release without LTO): writin
 - No new keys in the fourth round: the −3 dB rows of a Bode magnitude are `"rows"` of its curve, the line phasors of
   a three-phase diagram are dashed computed curves, the table pairs of the formula box are computed when shown, and a
   name written at an inserted chart's tip uses `"hxn"`/`"hyn"`. Units live in the axis names (`"t/ms"`, `"f/kHz"`).
+- Fifth round: new link modes `"convolve"` and `"correlate"` (`pair` = the two signals, the same id twice for the
+  autocorrelation), `"fourier"`, `"sample"` and `"sample-alias"` (`ids` = the signal) and `"s-locus"`. The margin
+  markers of a Bode pair and the branches and asymptotes of a root locus are computed curves with `"rows"`, dashed
+  ones with `d`. Older versions show the last result and do not follow.
 - A filled area is a bucket fill shape (`"k": "POLY"`, `"region": true`, outline in `p`, fill `f`) with
   `"area": {"chart", "a", "b", "up", "lo", "A"}`: its chart, range, upper and lower curve (signal ids, empty for the t
   axis) and the integral. Older versions show the filled polygon.
@@ -622,9 +679,11 @@ runs each, alternately (Linux, RTX 5060 Ti, Vulkan, release without LTO): writin
 ## 7. Not yet
 
 - Typing a transfer function `H(s) = 1/(1 + s)` straight into a Bode chart (complex evaluation of the formula).
-- Sampling x(t) into x[k] with a chosen Ts (aliasing demos), and the inverse with a chosen reconstruction.
+- Sampling with a freely chosen Ts (today the rate follows the signal, section 3.16), and the inverse with a chosen
+  reconstruction.
 - Bode of a pair of signals in two different charts (today both lie in one chart).
-- Sum and cross-correlation of signals, convolution with a mirrored operand (the earlier signal diagram had them).
-- Root locus, phasor arithmetic and impedances, phase and gain margin marked in a Bode pair (section 3.9; the −3 dB
-  points are there, section 3.15).
+- The sum of signals, a graphical convolution that slides the mirrored operand (the result is there, section 3.16).
+- Phasor arithmetic and impedances, a choice of the order of the Fourier partial sum, PID blocks.
+- When a fixed page has no room for a result chart, it lands on other content (section 3.16); growing the page or a
+  smaller result would be better.
 

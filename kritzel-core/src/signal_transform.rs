@@ -713,7 +713,7 @@ pub(crate) fn decades(lo: f64, hi: f64) -> (f64, f64) {
     (a, b)
 }
 
-fn db_axis(values: &[f64]) -> Axis {
+pub(crate) fn db_axis(values: &[f64]) -> Axis {
     let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if !lo.is_finite() || !hi.is_finite() {
@@ -728,7 +728,7 @@ fn db_axis(values: &[f64]) -> Axis {
     Axis { min, max, step }
 }
 
-fn deg_axis(values: &[f64]) -> Axis {
+pub(crate) fn deg_axis(values: &[f64]) -> Axis {
     let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if !lo.is_finite() || !hi.is_finite() {
