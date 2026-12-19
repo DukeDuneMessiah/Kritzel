@@ -155,6 +155,17 @@ pub(super) fn paint_kind(p: &egui::Painter, r: Rect, kind: Kind, ink: Color32) {
             cross(at(r, 0.32, 0.22), 3.0);
             p.circle_stroke(at(r, 0.18, 0.5), 3.2, line);
         }
+        Kind::Phasor => {
+            arrow(p, at(r, 0.05, 0.62), at(r, 0.95, 0.62), axis);
+            arrow(p, at(r, 0.4, 1.0), at(r, 0.4, 0.0), axis);
+            arrow(p, at(r, 0.4, 0.62), at(r, 0.85, 0.2), line);
+            arrow(
+                p,
+                at(r, 0.4, 0.62),
+                at(r, 0.78, 0.86),
+                Stroke::new(1.8, ink.gamma_multiply(0.6)),
+            );
+        }
         Kind::BodeMagnitude | Kind::BodePhase => {
             let frame = Rect::from_min_max(at(r, 0.08, 0.95), at(r, 0.95, 0.05));
             p.rect_stroke(frame, 1.0, axis, egui::StrokeKind::Middle);

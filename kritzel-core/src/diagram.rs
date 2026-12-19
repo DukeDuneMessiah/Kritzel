@@ -61,6 +61,9 @@ pub struct Spec {
     pub hide_x_nums: bool,
     /// Hide numeric labels on the y axis (key `hy`); ticks remain.
     pub hide_y_nums: bool,
+    /// The axis names are not drawn (`hxn`, `hyn`): the user wrote their own at the arrow tips (2026-12-19).
+    pub hide_x_name: bool,
+    pub hide_y_name: bool,
     /// Format x-axis ticks as symbolic multiples of π (key `xp`), e.g. `-π`, `-π/2`, `0`, `π/2`, `π`.
     pub x_pi: bool,
     /// Draw the unit circle `|z| = 1` around the origin (key `uc`), for LTI z-plane pole-zero plots.
@@ -84,6 +87,12 @@ pub struct Spec {
     /// Rows of the formula box shown only while the chart is being worked on (key `fph`): signal ids, or
     /// `<id>#area` for a signal's integral. The others stay visible like a legend.
     pub formulas_hidden: Vec<String>,
+    /// A phasor plane (key `ph`, 2026-12-19): a complex plane that holds phasors, not poles and zeros, so it keeps
+    /// its own bar and names even when its arrows are erased. Older versions show a complex plane.
+    pub phasor: bool,
+    /// Made by a transform from another chart and following it (key `ln`, `chart_link`); `None` for a chart of its
+    /// own or a frozen result.
+    pub link: Option<crate::chart_link::Link>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,6 +128,8 @@ impl Default for Spec {
             y_name: String::new(),
             hide_x_nums: false,
             hide_y_nums: false,
+            hide_x_name: false,
+            hide_y_name: false,
             x_pi: false,
             unit_circle: false,
             poles: Vec::new(),
@@ -128,13 +139,17 @@ impl Default for Spec {
             formulas: false,
             formulas_at: None,
             formulas_hidden: Vec::new(),
+            phasor: false,
+            link: None,
         }
     }
 }
 
 impl Spec {
-    /// Preset "Gaußsche Zahlenebene" (complex plane): x (Re) and y axis (Im) from −5 to 5, step 1, coarse grid. The
-    /// axes cross at the origin, equal ranges give equal scales (`equal_scale_height`), hence square.
+    /// Preset "Gaußsche Zahlenebene" (complex plane): x (Re) and y axis (Im) from −5 to 5, step 1. The axes cross at
+    /// the origin, equal ranges give equal scales (`equal_scale_height`), hence square. Like every other chart it is
+    /// transparent without a grid (user test 2026-12-18: the white box with a grid looked like a pasted picture on
+    /// dark or colored paper); both are switches in "Ansicht".
     pub fn gauss_plane() -> Spec {
         let axis = Axis {
             min: -5.0,
@@ -145,7 +160,19 @@ impl Spec {
             x: axis,
             y: axis,
             y_imag: true,
+            grid: 0,
+            transparent: true,
             ..Spec::default()
+        }
+    }
+
+    /// Preset "Zeigerdiagramm": a complex plane for phasors (`phasor`), Re and Im named.
+    pub fn phasor_plane() -> Spec {
+        Spec {
+            phasor: true,
+            x_name: "Re".into(),
+            y_name: "Im".into(),
+            ..Spec::gauss_plane()
         }
     }
 
@@ -203,6 +230,7 @@ impl Spec {
             },
             x_log: true,
             bode: 1,
+            transparent: true,
             ..Spec::default()
         }
     }
@@ -463,6 +491,8 @@ impl Spec {
             tf: text("tf"),
             hide_x_nums: flag("hx"),
             hide_y_nums: flag("hy"),
+            hide_x_name: flag("hxn"),
+            hide_y_name: flag("hyn"),
             x_pi: flag("xp"),
             unit_circle: flag("uc"),
             formulas: flag("fp"),
@@ -482,6 +512,8 @@ impl Spec {
             }),
             poles: read_pairs(s.get("poles")),
             zeros: read_pairs(s.get("zeros")),
+            phasor: flag("ph"),
+            link: crate::chart_link::Link::read(s),
             x_marks: s
                 .get("xm")
                 .and_then(Value::as_array)
@@ -527,9 +559,12 @@ impl Spec {
             ("tr", self.transparent),
             ("hx", self.hide_x_nums),
             ("hy", self.hide_y_nums),
+            ("hxn", self.hide_x_name),
+            ("hyn", self.hide_y_name),
             ("xp", self.x_pi),
             ("uc", self.unit_circle),
             ("fp", self.formulas),
+            ("ph", self.phasor),
         ] {
             if on {
                 s.insert(key.into(), true.into());
@@ -541,6 +576,14 @@ impl Spec {
             s.insert("bd".into(), self.bode.into());
         } else {
             s.remove("bd");
+        }
+        match &self.link {
+            Some(link) => {
+                s.insert(crate::chart_link::KEY.into(), link.to_value());
+            }
+            None => {
+                s.remove(crate::chart_link::KEY);
+            }
         }
         match self.sketch {
             Some((seed, rough)) => {
@@ -1290,6 +1333,97 @@ pub fn free_spot(
     best.map_or(want, |(_, p)| p)
 }
 
+/// Where something made from the chart `source` goes (a result chart, a formula box): right of it, else below,
+/// else left, else above (user test 2026-12-18: a spectrum landed above the visible part of the page, half off
+/// screen, and a formula box on top of the phasor plane). A place counts when it covers nothing in `others` and
+/// lies inside the page (`page`, `None` on an endless canvas); places inside `visible` (the part of the page in the
+/// window) come first, shifted along the source's side so they fit the window. Without room beside the source the
+/// nearest free place in the window is taken, then the nearest on the page, and at last the place to the right.
+pub fn place_beside(
+    source: crate::geom::Bounds,
+    (w, h): (f64, f64),
+    visible: Option<crate::geom::Bounds>,
+    page: Option<(f64, f64)>,
+    others: &[crate::geom::Bounds],
+) -> (f64, f64) {
+    const GAP: f64 = 32.0;
+    const MARGIN: f64 = 8.0;
+    let free = |x: f64, y: f64| {
+        !others
+            .iter()
+            .any(|o| o.l < x + w && o.r > x && o.t < y + h && o.b > y)
+    };
+    let on_page = |x: f64, y: f64| {
+        page.is_none_or(|(pw, ph)| x >= 0.0 && y >= 0.0 && x + w <= pw + 1e-6 && y + h <= ph + 1e-6)
+    };
+    let in_view = |x: f64, y: f64| {
+        visible.is_none_or(|v| x >= v.l && y >= v.t && x + w <= v.r + 1e-6 && y + h <= v.b + 1e-6)
+    };
+    // Slide along the side into the window when it is roomy enough.
+    let slide = |lo: f64, size: f64, vlo: f64, vhi: f64| {
+        if vhi - vlo >= size + 2.0 * MARGIN {
+            lo.clamp(vlo + MARGIN, vhi - size - MARGIN)
+        } else {
+            lo
+        }
+    };
+    let candidates = |v: Option<crate::geom::Bounds>| {
+        let (sy, sx) = match v {
+            Some(v) => (slide(source.t, h, v.t, v.b), slide(source.l, w, v.l, v.r)),
+            None => (source.t, source.l),
+        };
+        [
+            (source.r + GAP, sy),
+            (sx, source.b + GAP),
+            (source.l - GAP - w, sy),
+            (sx, source.t - GAP - h),
+        ]
+    };
+    let right = (source.r + GAP, source.t);
+    if let Some(p) = visible.and_then(|v| {
+        candidates(Some(v))
+            .into_iter()
+            .find(|&(x, y)| free(x, y) && on_page(x, y) && in_view(x, y))
+    }) {
+        return p;
+    }
+    // The nearest free place in the window, then on the page, measured from the place to the right.
+    let nearest = |l: f64, t: f64, r: f64, b: f64| {
+        const STEP: f64 = 24.0;
+        let mut best: Option<(f64, (f64, f64))> = None;
+        let (nx, ny) = (((r - w - l) / STEP).floor(), ((b - h - t) / STEP).floor());
+        if nx < 0.0 || ny < 0.0 || nx * ny > 40_000.0 {
+            return None;
+        }
+        for i in 0..=ny as i64 {
+            for j in 0..=nx as i64 {
+                let (x, y) = (l + j as f64 * STEP, t + i as f64 * STEP);
+                let d = (x - right.0).hypot(y - right.1);
+                if best.is_some_and(|(bd, _)| bd <= d) || !free(x, y) || !on_page(x, y) {
+                    continue;
+                }
+                best = Some((d, (x, y)));
+            }
+        }
+        best.map(|(_, p)| p)
+    };
+    if let Some(p) =
+        visible.and_then(|v| nearest(v.l + MARGIN, v.t + MARGIN, v.r - MARGIN, v.b - MARGIN))
+    {
+        return p;
+    }
+    if let Some(p) = candidates(None)
+        .into_iter()
+        .find(|&(x, y)| free(x, y) && on_page(x, y))
+    {
+        return p;
+    }
+    if let Some((pw, ph)) = page {
+        return free_spot(right, (w, h), (pw, ph), others);
+    }
+    right
+}
+
 /// Height of the chart (at width `w`) at which x and y have the same number of points per unit (1 : 1).
 /// Only for x/y charts with equally long, non-logarithmic x and y ranges, otherwise `None`.
 pub fn equal_scale_height(spec: &Spec, w: f64) -> Option<f64> {
@@ -1725,7 +1859,7 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         o.line(y_axis_x, py + ph, y_axis_x, py - ext, axis_w, None);
         o.arrow(y_axis_x, py - ext, 0.0, -1.0, size * 0.55, axis_w);
         // Axis names in handwriting: the x name above the end of its arrow, the y name beside the tip of its arrow.
-        if !sp.x_name.is_empty() {
+        if !sp.x_name.is_empty() && !sp.hide_x_name {
             let w = g.width(&sp.x_name, size);
             g.emit(
                 o,
@@ -1736,7 +1870,7 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 lw,
             );
         }
-        if !sp.y_name.is_empty() {
+        if !sp.y_name.is_empty() && !sp.hide_y_name {
             g.emit(
                 o,
                 &sp.y_name,
@@ -2923,6 +3057,57 @@ fn make_xyz(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
 
 #[cfg(test)]
 mod tests {
+    fn bounds(l: f64, t: f64, r: f64, b: f64) -> crate::geom::Bounds {
+        crate::geom::Bounds { l, t, r, b }
+    }
+
+    #[test]
+    fn a_result_goes_right_of_its_source_inside_the_window() {
+        let source = bounds(100.0, 300.0, 400.0, 500.0);
+        let view = bounds(0.0, 250.0, 1000.0, 900.0);
+        let (x, y) = place_beside(
+            source,
+            (300.0, 200.0),
+            Some(view),
+            Some((1200.0, 2000.0)),
+            &[source],
+        );
+        assert_eq!((x, y), (432.0, 300.0));
+    }
+
+    #[test]
+    fn a_result_never_lands_above_the_window_or_on_another_chart() {
+        // The source sits at the top of the window: the result slides down into view instead of up.
+        let source = bounds(100.0, 260.0, 400.0, 460.0);
+        let view = bounds(0.0, 250.0, 1000.0, 900.0);
+        let (_, y) = place_beside(source, (300.0, 400.0), Some(view), None, &[source]);
+        assert!(y >= 250.0, "{y}");
+        // Right of it is taken by another chart: below then.
+        let other = bounds(430.0, 250.0, 800.0, 700.0);
+        let (x, y) = place_beside(source, (300.0, 200.0), Some(view), None, &[source, other]);
+        assert_eq!((x, y), (100.0, 492.0));
+        let r = bounds(x, y, x + 300.0, y + 200.0);
+        assert!(r.b <= view.b && r.t >= view.t);
+    }
+
+    #[test]
+    fn without_room_in_the_window_the_result_still_finds_a_free_place() {
+        let source = bounds(0.0, 0.0, 300.0, 200.0);
+        let view = bounds(0.0, 0.0, 320.0, 220.0);
+        let (x, y) = place_beside(
+            source,
+            (300.0, 200.0),
+            Some(view),
+            Some((600.0, 800.0)),
+            &[source],
+        );
+        let r = bounds(x, y, x + 300.0, y + 200.0);
+        assert!(
+            r.l >= r.r.min(0.0)
+                && !(r.l < source.r && r.r > source.l && r.t < source.b && r.b > source.t)
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -844,6 +844,22 @@ impl Editor {
         self.predict_origin = None;
         self.predict_time_ms = None;
         self.shape_hold.cancel();
+        // A pen tap on a number of the selected coordinate system makes it a field (no pop-up).
+        if self.live.is_some()
+            && self.held_shapes.is_empty()
+            && !self.hl()
+            && cx.rect.contains(s.pos)
+            && self
+                .tip_gestures
+                .is_short_tap(cx.tip_time, s.pos.x as f64, s.pos.y as f64)
+            && self.open_tick_edit(x as f64, y as f64)
+        {
+            self.tip_gestures.cancel();
+            self.live = None;
+            self.ruler_edge = None;
+            self.cancel_shape_hold();
+            return false;
+        }
         // A pen tap on a signal (or on the axes of a coordinate system) selects it instead of leaving a dot, so its
         // handles show (user wish 2026-12-14).
         if self.live.is_some()

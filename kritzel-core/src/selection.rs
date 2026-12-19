@@ -903,8 +903,22 @@ pub fn transform_targets(
                 targets.insert(id.to_owned());
             }
         }
+        targets.extend(tip_riders(diagram, elements));
     }
     targets
+}
+
+/// Axis names written by hand at the arrow tips of a coordinate system (`chart_grips::tip_riders`): they belong to
+/// the chart when it is moved, copied or deleted, even where they stick out of its frame.
+pub fn tip_riders(diagram: &crate::model::Diagram, elements: &[Element]) -> Vec<String> {
+    crate::signal::Axes::of(diagram)
+        .map(|axes| {
+            crate::chart_grips::tip_riders(&axes, elements)
+                .into_iter()
+                .filter_map(|(_, i)| elements[i].id().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn apply(

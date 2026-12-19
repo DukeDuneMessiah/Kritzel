@@ -17,6 +17,10 @@ type Point = [f64; 2];
 const MIN_SIZE: f64 = 30.0;
 /// Snapping of recognized values: at least this many screen points apart.
 const SNAP_PX: f64 = 12.0;
+/// Curves lower than this (screen points) are handwriting: a row of small arches is a word.
+const MIN_HEIGHT: f64 = 18.0;
+/// How close (screen points) the end of a helper line comes to a curve or an axis.
+const HELPER_REACH: f64 = 10.0;
 
 /// What a stroke (x, y, pressure triples in page points) drawn into `axes` is, at this zoom. `None`: it stays ink.
 pub fn recognize(points: &[f64], axes: &Axes, zoom: f64) -> Option<Signal> {
@@ -58,12 +62,148 @@ pub fn recognize(points: &[f64], axes: &Axes, zoom: f64) -> Option<Signal> {
         axes,
         pts: &pts,
     };
-    let signal = dirac(&ctx)
-        .or_else(|| sine(&ctx, true))
-        .or_else(|| pieces(&ctx))
-        .or_else(|| straight_line(&ctx))
-        .or_else(|| sine(&ctx, false))?;
+    let signal = match dirac(&ctx) {
+        Some(impulse) => impulse,
+        None => {
+            // Handwriting in a chart (a word, a label with loops) is no signal: it runs back against its own
+            // direction (user test 2026-12-19, "always what the user means").
+            if runs_back(&pts, w) {
+                return None;
+            }
+            let signal = sine(&ctx, true)
+                .or_else(|| pieces(&ctx))
+                .or_else(|| straight_line(&ctx))
+                .or_else(|| sine(&ctx, false))?;
+            // A row of small arches ("mmm", "uuu") is a word, not a wave: a curve needs a height of its own,
+            // otherwise snapping would invent one.
+            if h < MIN_HEIGHT && !matches!(signal.form, Form::Line | Form::Ramp) {
+                return None;
+            }
+            signal
+        }
+    };
     Some(signal.sane().fit_range(axes))
+}
+
+/// Whether a stroke (scaled units, value upward) goes back against its main direction by more than a quarter of its
+/// width: the loops of handwriting. Steep parts (edges of pulses, the falling edge of a sawtooth) do not count.
+fn runs_back(pts: &[Point], w: f64) -> bool {
+    let (first, last) = (pts[0], pts[pts.len() - 1]);
+    let dir = if last[0] >= first[0] { 1.0 } else { -1.0 };
+    let back: f64 = pts
+        .windows(2)
+        .map(|s| {
+            let (dx, dy) = (s[1][0] - s[0][0], s[1][1] - s[0][1]);
+            if dx.abs() > 0.5 * dy.abs() {
+                (-dir * dx).max(0.0)
+            } else {
+                0.0
+            }
+        })
+        .sum();
+    back > 0.25 * w.max(MIN_SIZE)
+}
+
+/// A straight helper line drawn to read a value off a curve rather than a signal (user test 2026-12-19, "always
+/// what the user means"): a vertical line from the time axis that ends on a curve and has no arrow head, a segment
+/// that runs from an axis or a curve to a curve (the dashed lines of textbooks to t₁ or to the amplitude, a tangent
+/// to the time axis), or any straight line drawn with a dashed pen. Such lines stay ink. `points`: the stroke (x, y,
+/// pressure triples, page points) that `recognize` read as `found`; `curves`: the chart's signal shapes.
+pub fn helper_line(
+    points: &[f64],
+    found: &Signal,
+    axes: &Axes,
+    curves: &[&crate::model::Shape],
+    dashed: bool,
+    zoom: f64,
+) -> bool {
+    if !matches!(found.form, Form::Dirac | Form::Line) {
+        return false;
+    }
+    if dashed {
+        return true;
+    }
+    let page: Vec<Point> = points
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|q| [q[0], q[1]])
+        .filter(|p| p[0].is_finite() && p[1].is_finite())
+        .collect();
+    let (Some(&a), Some(&b)) = (page.first(), page.last()) else {
+        return false;
+    };
+    let zoom = zoom.clamp(0.05, 50.0);
+    let reach = HELPER_REACH / zoom;
+    let on_curve = |p: Point| {
+        curves
+            .iter()
+            .any(|s| crate::signal::distance(s, p) <= reach)
+    };
+    match found.form {
+        Form::Dirac => {
+            // The end away from the time axis.
+            let tip = page
+                .iter()
+                .copied()
+                .max_by(|p, q| axes.axis(*p)[1].abs().total_cmp(&axes.axis(*q)[1].abs()))
+                .unwrap_or(b);
+            !has_head(&page, axes, zoom) && on_curve(tip)
+        }
+        _ => {
+            // A line across the whole axis is a line.
+            if found.from.is_none() && found.to.is_none() {
+                return false;
+            }
+            let [sx, sy] = axes.scale();
+            let [zx, zy] = axes.origin();
+            let on_axis = |p: Point| {
+                let [t, v] = axes.axis(p);
+                ((t - zx) * sx).abs() <= reach || ((v - zy) * sy).abs() <= reach
+            };
+            (on_curve(a) && (on_curve(b) || on_axis(b))) || (on_curve(b) && on_axis(a))
+        }
+    }
+}
+
+/// Whether a vertical stroke has an arrow head: points near its far end lie well beside its shaft.
+fn has_head(page: &[Point], axes: &Axes, zoom: f64) -> bool {
+    let [sx, sy] = axes.scale();
+    let pts: Vec<Point> = page
+        .iter()
+        .map(|p| {
+            let a = axes.axis(*p);
+            [a[0] * sx * zoom, a[1] * sy * zoom]
+        })
+        .collect();
+    let (lo, hi) = bounds(&pts);
+    // The far end is the one farther from the time axis.
+    head_at_far_end(&pts, hi[1].abs() >= lo[1].abs())
+}
+
+/// Whether an upright stroke (screen points, value upward) ends in an arrowhead at its far end (the top when `up`):
+/// points there stand clearly beside the shaft.
+fn head_at_far_end(pts: &[Point], up: bool) -> bool {
+    let (lo, hi) = bounds(pts);
+    let h = hi[1] - lo[1];
+    if h <= 0.0 {
+        return false;
+    }
+    let from_base = |p: &Point| if up { p[1] - lo[1] } else { hi[1] - p[1] };
+    let mut shaft: Vec<f64> = pts
+        .iter()
+        .filter(|p| from_base(p) <= 0.65 * h)
+        .map(|p| p[0])
+        .collect();
+    if shaft.is_empty() {
+        return false;
+    }
+    shaft.sort_by(f64::total_cmp);
+    let middle = shaft[shaft.len() / 2];
+    let beside = (0.08 * h).max(6.0);
+    pts.iter()
+        .filter(|p| from_base(p) > 0.65 * h)
+        .any(|p| (p[0] - middle).abs() > beside)
 }
 
 struct Ctx<'a> {
@@ -142,6 +282,11 @@ fn dirac(c: &Ctx) -> Option<Signal> {
     } else {
         return None;
     };
+    // Below the axis is where the numbers stand: a "1" written there starts a little below the axis and has no
+    // arrowhead; an impulse downward starts on the axis or ends in a head (user test 2026-12-19).
+    if !up && zero - hi[1] > 3.0 && !head_at_far_end(c.pts, false) {
+        return None;
+    }
     // The shaft: the part near the axis, away from a head.
     let shaft: Vec<f64> = c
         .pts
@@ -1179,5 +1324,130 @@ mod tests {
         assert!(recognize(&circle, &a, 1.0).is_none());
         // A vertical line that does not start at the axis (a marker line).
         assert!(recognize(&stroke(&a, &[[4.0, 0.6], [4.0, 1.9]], 0.2), &a, 1.0).is_none());
+    }
+
+    /// User test 2026-12-19: a "1" written as a number under the time axis became a negative impulse. An impulse
+    /// downward starts on the axis or ends in an arrowhead.
+    #[test]
+    fn a_one_written_under_the_axis_is_no_impulse() {
+        let a = axes();
+        let zero = a.page([2.0, 0.0]);
+        let page = |pts: &[[f64; 2]]| -> Vec<f64> {
+            pts.iter()
+                .flat_map(|p| [zero[0] + p[0], zero[1] + p[1], 0.5])
+                .collect()
+        };
+        // Flag and shaft, 34 points tall, its top 7 points below the axis.
+        let one = page(&[
+            [-5.0, 12.0],
+            [0.0, 7.0],
+            [0.0, 20.0],
+            [0.0, 30.0],
+            [0.0, 41.0],
+        ]);
+        assert!(recognize(&one, &a, 1.0).is_none());
+        // From the axis down: an impulse, with or without head; with a head also when started a little below.
+        let shaft = page(&[[0.0, 0.0], [0.0, 20.0], [0.0, 40.0]]);
+        assert_eq!(
+            recognize(&shaft, &a, 1.0).map(|s| s.form),
+            Some(Form::Dirac)
+        );
+        let headed = page(&[
+            [0.0, 7.0],
+            [0.0, 41.0],
+            [-6.0, 32.0],
+            [0.0, 41.0],
+            [6.0, 32.0],
+        ]);
+        let impulse = recognize(&headed, &a, 1.0).expect("an impulse with a head");
+        assert!(impulse.form == Form::Dirac && impulse.height < 0.0);
+    }
+
+    /// User test 2026-12-19: a word written into a chart became a triangle signal.
+    #[test]
+    fn words_written_into_a_chart_stay_ink() {
+        let a = axes();
+        let o = a.page([1.0, 0.6]);
+        // "mmm": a row of arches 9 points high, moving steadily to the right.
+        let arches: Vec<f64> = (0..=200)
+            .flat_map(|i| {
+                let u = f64::from(i) / 200.0;
+                let x = o[0] + 110.0 * u;
+                [
+                    x,
+                    o[1] - 9.0 * (u * 7.0 * std::f64::consts::TAU).sin().abs(),
+                    0.5,
+                ]
+            })
+            .collect();
+        assert!(recognize(&arches, &a, 1.0).is_none());
+        // "eee": loops that run back, 22 points high.
+        let loops: Vec<f64> = (0..=240)
+            .flat_map(|i| {
+                let u = f64::from(i) / 240.0;
+                let turn = u * 4.0 * std::f64::consts::TAU;
+                [
+                    o[0] + 140.0 * u + 12.0 * turn.cos(),
+                    o[1] - 11.0 * turn.sin(),
+                    0.5,
+                ]
+            })
+            .collect();
+        assert!(recognize(&loops, &a, 1.0).is_none());
+        // A real sine of the same width is still one.
+        let sine = curve(&a, |t| (std::f64::consts::PI * t).sin(), 0.0, 4.0);
+        assert_eq!(recognize(&sine, &a, 1.0).map(|s| s.form), Some(Form::Sine));
+    }
+
+    /// User test 2026-12-19: the dashed lines of textbooks, from the axis to a curve, became an impulse or a line.
+    #[test]
+    fn helper_lines_to_a_curve_stay_ink() {
+        let a = axes();
+        let sine = Signal {
+            form: Form::Sine,
+            t0: 0.0,
+            width: 4.0,
+            height: 1.0,
+            base: 0.0,
+            period: Some(4.0),
+            from: None,
+            to: None,
+        }
+        .shape(&a, "s".into(), "BALLPOINT", -16777216, 2.0);
+        let curves = [&sine];
+        let helper = |ink: &[f64], dashed: bool| {
+            let found = recognize(ink, &a, 1.0).expect("recognized");
+            helper_line(ink, &found, &a, &curves, dashed, 1.0)
+        };
+        // From the axis up to the peak of the sine at t = 1, no head: a helper line.
+        let up = stroke(&a, &[[1.0, 0.0], [1.0, 1.0]], 0.2);
+        assert!(helper(&up, false));
+        // With an arrow head it is an impulse.
+        let headed = stroke(
+            &a,
+            &[
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.88, 0.82],
+                [1.0, 1.0],
+                [1.12, 0.82],
+            ],
+            0.2,
+        );
+        assert!(!helper(&headed, false));
+        // An impulse beside the curve stays an impulse.
+        let beside = stroke(&a, &[[3.0, 0.0], [3.0, 1.5]], 0.2);
+        assert!(!helper(&beside, false));
+        // From the value axis to the peak: a helper line; a constant across the chart is a line.
+        let level = stroke(&a, &[[0.0, 1.0], [1.0, 1.0]], 0.2);
+        assert!(helper(&level, false));
+        let across = stroke(&a, &[[-1.0, 1.5], [6.0, 1.5]], 0.2);
+        assert!(!helper(&across, false));
+        // A tangent from the curve down to the time axis.
+        let tangent = stroke(&a, &[[0.0, 0.0], [0.6, 0.94]], 0.0);
+        let found = recognize(&tangent, &a, 1.0);
+        assert!(found.is_none_or(|f| helper_line(&tangent, &f, &a, &curves, false, 1.0)));
+        // Anything straight with a dashed pen.
+        assert!(helper(&beside, true));
     }
 }

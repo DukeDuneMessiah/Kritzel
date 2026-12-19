@@ -369,6 +369,143 @@ spectrum and phasor plane stop being "different"):
 8. **Nothing changes behind the user's back.** An area keeps the curves it was drawn between when more curves are
    drawn; grips stay recognizable (outlined icons) on every paper.
 
+## 3.12 The next round, built (2026-12-19)
+
+What became of the eight principles of section 3.11:
+
+1. **Live link.** `kritzel_core::chart_link`: a chart made by "Umwandeln" stores `ln` = {source chart, transform,
+   source signal ids (empty = all), the pair for H(jω) and Bode, which part of a multi-chart result, and a
+   fingerprint}. The fingerprint (FNV-1a) covers only what the result depends on: the source's axes, scales,
+   poles, zeros, transfer function, axis names and its signals' models, formulas and samples, not positions,
+   colours or grid. `Editor::follow_links` runs once per change generation of the page (shapes generation), not
+   per frame and never while a stroke is drawn, at most every 100 ms while a grip is dragged, and touches only charts
+   whose source fingerprint changed: it recomputes the transform, keeps the derived chart's look and place
+   (`follow_spec`: grid, colours, background, formula box, hand-drawn; axes only grow when the result no longer
+   fits), keeps each curve's id, colour and line style by its formula name (`restyle`), refits its filled areas and
+   writes no undo step of its own, so one undo takes back the source change and the follow together. The chart bar
+   shows "↔ x(t) ▾" with "Quelle zeigen" and "Verbindung lösen"; a selected derived chart frames its source and draws
+   a dashed line to it. A deleted source leaves the result as it is ("↔ Quelle fehlt").
+2. **One look.** The complex plane, s- and z-plane, phasor plane and both Bode charts are transparent without a
+   grid by default (`Spec::gauss_plane`, `control::plane`, `Spec::bode_magnitude`). "Ansicht ▾" holds the same
+   switches for every kind: grid, numbers, white background, hand-drawn, digit height.
+3. **Phasor plane.** `Kind::Phasor` (stored as `ph`), with its own chip, hint, picture and bar; it keeps its role when
+   empty. Curves of a computed chart are named by their formula: "Zeiger X₁", "Summenzeiger", "Phasenverschiebung".
+   Arrows, phasor planes, the complex plane and Bode charts offer no "Fläche".
+4. **No pop-ups.** "Achsen" no longer opens a dialog for a chart: "Ansicht ▾" has per axis name, from, to and step as
+   small fields that apply when left (Enter, Tab or a tap elsewhere), the symbolic marks, π scale, log x axis, j axis
+   and digit height; every change is one undo step, a value that does not fit says why in a toast. A tick number
+   tapped on the chart becomes an inline field (section 3.13).
+5. **Segment rows** size their cells to the widest label (measured, 12 pt semibold plus padding, at least 44 pt) and
+   put the caption above when the row would not fit; with "Nur Achsen" the number switches show off and say why.
+6. **Placement.** `diagram::place_beside` puts a result right of its source, else below, left or above, inside the
+   visible area and the page, never over another chart (falling back to the nearest free spot). The formula box
+   starts beside its chart without covering another one, its tab avoids the selection bar, and selection bar menus
+   scroll when the screen is too short.
+7. **Ink is enough.** `chart_proposal::propose_recent` looks at the newest six elements: two strokes that meet like
+   axes (a cross, a T or an L, an arrowhead drawn in the same stroke is fine) become a coordinate system, and the
+   plain ink waves drawn just before or after them between the axes become its signals, all in one offer and one
+   undo step. A wave drawn alone gets the offer as before. Arrowheads, ticks, names and numbers drawn as strokes of
+   their own keep the offer (section 3.13).
+8. **Stable areas.** A filled area is refitted only against the curves it was drawn between (`up`, `lo` and their
+   lists), so a new curve through it no longer changes its outline or integral. Chart grips are drawn on the paper:
+   filled with the paper colour, outline and icon in the accent darkened or lightened until it stands out (3:1).
+
+## 3.13 Every scenario, gone through (2026-12-19, second round)
+
+The user asked for the coordinate system to always do what was meant. Every way of drawing into, next to and onto a
+chart was played through as a test with synthetic strokes; what went wrong is fixed below, each with a test in
+`signal_recognition`, `chart_proposal`, `signal_domain` or `editor_signal`.
+
+**Writing into a chart stays writing.**
+
+- Words and digits written into a chart stay ink. A wavy signal (sine, triangle, pulses) needs to be at least 18 pt
+  tall (`signal_recognition::MIN_HEIGHT`; lines and ramps may be flat), and ink that runs back along t by more than a
+  quarter of its width (cursive loops, letters) is no signal (`runs_back`). Before, a cursive word became a triangle.
+- Helper lines stay ink (`signal_recognition::helper_line`): a dashed stroke, an upright line without arrowhead from the
+  axis to a curve (before, an impulse), and a level line from the y axis to a point of a curve (before, a constant).
+  "On" a curve or an axis means within 10 screen points.
+- Numbers written by hand at drawn ticks stay: the wave offer no longer switches the chart's own numbers back on.
+
+**Drawing past the axis.** A curve drawn past an arrow tip grows that axis (`chart_grips::grown_to_fit`): the end
+moves by whole steps to take the curve, the frame grows with it so a unit keeps its length on the page, the signals
+already drawn keep their place, and one undo step takes back both the growth and the curve. At most twice the old
+range and 40 steps; not for rotated charts or a straight line (a line from outside, an arrow pointing at the chart,
+stays ink). At least 60 % of the curve must lie inside the chart.
+
+**Names at the arrow tips go with the tips.** Ink or text written at the x or y arrow tip (small, centred within about
+24 pt of it: `chart_grips::tip_riders`) moves when that axis end is dragged, and is moved, copied and deleted with the
+chart (`selection::tip_riders`, also in the clipboard). A chart made from hand-drawn axes with names written at the
+tips hides its own names (`hxn`/`hyn`); "Ansicht ▾ › Achsennamen" shows them again.
+
+**Axes drawn by hand.** `chart_proposal::propose_recent` now looks at the newest twelve elements:
+
+- An L in one stroke is an axis cross (split at its corner, both legs straight and about upright to each other; a
+  check mark is not one).
+- Arrowheads, ticks, names and numbers drawn as strokes of their own (or typed as text) at the axes keep the offer.
+  Ticks set the unit: a chart whose whole numbers sit on the drawn ticks (the nearest tick or the smallest gap, every
+  tick on a whole multiple). Names at the tips and uneven ticks stay as the user's ink (`Proposal::keep`) and the
+  chart hides its own names; numbers written under the ticks (or left of them) stay too and the chart hides its own
+  numbers. Waves drawn before or after the axes become its signals. Anything else nearby (a note far off) ends the
+  offer, so text next to a cross is never swallowed.
+- Small strokes (arrowheads, ticks, letters under 60 screen points) only look for such axes
+  (`chart_proposal::axes_recent`), never for a wave; ink too short to hold an axis is skipped without collecting its
+  points, so handwriting pays nothing measurable on lift.
+
+**Inserting.** "Koordinatensystem" puts the new chart at the spot the user looks at, clamped into the page, and
+beside the writing when that spot is taken (`diagram::place_beside`), no longer on top of it.
+
+**Tick numbers become fields.** A tap (pen, finger or mouse) on a number of the selected coordinate system makes it a
+small field on the spot (`chart_grips::tick_at`: below the x axis or left of the y axis, the nearest tick). Typing
+another number relabels that axis (`signal_domain::relabel_axis`): the tapped tick reads the new number and range, step
+and symbolic marks are multiplied by the same factor, as if other numbers were written at the same ticks. Nothing
+moves on the page: the drawn signals keep their place and their numbers follow (`signal::relabel`: t₀, width, period,
+range, phase pin, shading span, samples). A typed formula keeps its formula and is drawn anew on the new axes. Enter,
+Tab or a tap elsewhere applies, Escape cancels, one undo step. Refused with a reason in a toast: zero, a change of sign
+(drag the axis instead), a linked chart (unlink first); log axes and hidden numbers offer no field. A π axis stays one
+while its step is still a simple part of π.
+
+**Checked and fine as it was:** the eraser and the scribble gesture never delete a chart (only its strokes, shapes and
+text); a finger dragged over a chart that is not selected pans the page.
+
+**Still open:** all three points left here were built the same day, see section 3.14.
+
+Speed: recognition still runs only on lift. Measured on Linux (RTX 5060 Ti, Vulkan, windowless, release without LTO),
+`app_write_bench` alternately against the state before this round, three runs each: writing p50 0.213–0.221 ms before
+and 0.213–0.214 ms after, lift-off p50 0.250–0.266 ms before and 0.252–0.258 ms after; `write_bench` writing p50 0.173 /
+0.182 ms before and 0.174 / 0.184 ms after. The tick field costs nothing while it is closed.
+
+## 3.14 The three open points, and more cases (2026-12-19, third round)
+
+- **Erasing part of a signal changes the signal.** After an eraser stroke (in its undo step), each signal the pixel
+  eraser cut keeps what is left as its model (`signal::settle_cut`, `Editor::settle_erased_signals`): erasing an end
+  shortens its range, erasing a stretch in the middle makes two signals with their own ranges (the first keeps the id,
+  so the formula box and filled areas keep pointing at it), erased impulses of a comb split it into combs with their
+  own ranges (a single impulse erased is gone), erased stems of a sequence are taken out of it. The outer ends keep
+  following the axis when they did before. Only the cut of an upright edge or an arrowhead, where nothing of t is
+  lost, stays a drawn cut, and so does the cut of a curve that does not run along t (a phasor, a Nyquist curve).
+  Spectrum, formula box and later drags now see what is drawn.
+- **A "1" under the axis stays a number.** An impulse downward must start on the time axis (within 3 pt) or end in
+  an arrowhead; a stroke that starts a little below the axis without a head is what the numbers there look like.
+- **Drag a phasor, the sine follows.** Every phasor arrow in a phasor plane made by "Umwandeln" stores its source
+  signal (`of`). Its tip has a handle (faint while the plane is in focus, full when the plane or the phasor is
+  selected, a grab cursor for the mouse). Dragging it sets the phasor: amplitude on the steps of the plane, angle on
+  whole degrees and caught at multiples of 15°, shown as `X₁ = 1,5∠45°` beside the tip. The source signal takes it
+  (`phasor::steer`: height scaled, start shifted by the nearest amount, also for the fundamental of a square or
+  triangle wave), the plane follows its source like after any other change, H(jω), Δφ and the formula box included,
+  and one undo step takes back both. A phasor arrow cannot be shifted sideways any more (it meant nothing).
+- **The number field** stays on its number while the chart is moved or an undo changes it, and closes when the
+  number is no longer on the axis. In a complex plane both axes are relabeled by the same factor, so angles and
+  circles stay true; the k axis of a sequence is not relabeled (it counts samples). With the mouse, a number of the
+  selected chart shows a text cursor.
+
+Speed: nothing of this runs while writing. The eraser settles signals once per eraser stroke, only those with a cut;
+the phasor handles look only at the cached charts. `app_write_bench` against the state before the second round, five
+runs each, alternately: writing p50 0.213–0.215 ms before and 0.211–0.214 ms after, lift-off p50 0.250–0.253 ms before
+and 0.253–0.257 ms after (one run of 0.271 ms after, with writing slow in the same run too).
+
+Still open: hiding the chart's own axis name when a name is written at the tip of a chart that was inserted (today
+only charts made from hand-drawn axes do it; "Ansicht ▾ › Achsennamen" hides it by hand).
+
 ## 4. Architecture
 
 - `kritzel_core::signal` (new): the signal model in axis units (kind, t₀, width, height, offset, period, range),
@@ -411,6 +548,14 @@ spectrum and phasor plane stop being "different"):
   `"rows": [["Phasenreserve", "φR = 67,6° (ω = 0,766)"], ["", "= 0,5 − j0,5"]]`: further formula box rows, a German
   word the app translates (may be empty) and a formula. Dashed curves use the shape's line style `d`. Older versions
   draw the curve without head and rows.
+- Chart `s` (2026-12-19): `"ph": true` marks a phasor plane; `"ln": {"src", "m", "ids", "pair", "part", "fp"}`
+  links a computed chart to its source chart (`m` names the transform, e.g. `"spectrum"`, `"phasors"`,
+  `"bode2"`; `ids` the source signals, absent = all; `pair` input and output for H(jω) and Bode; `part` which chart
+  of a two-chart result; `fp` the source fingerprint as 16 hex digits). Older versions ignore both and show the last
+  result. `"hxn"`/`"hyn"` hide the chart's x/y axis name because the user wrote their own at the arrow tip; older
+  versions draw the chart's name next to it.
+- A phasor arrow (`f: "sampled"`, 2026-12-19) may carry `"of"`: the id of the source signal it is the phasor of, so
+  dragging its tip steers that signal. Older versions ignore it.
 - A filled area is a bucket fill shape (`"k": "POLY"`, `"region": true`, outline in `p`, fill `f`) with
   `"area": {"chart", "a", "b", "up", "lo", "A"}`: its chart, range, upper and lower curve (signal ids, empty for the t
   axis) and the integral. Older versions show the filled polygon.

@@ -657,6 +657,8 @@ impl Editor {
             && delta != Vec2::ZERO
         {
             self.apply_selection_delta(delta);
+        } else if self.open_tick_edit(x as f64, y as f64) {
+            // A tapped number of the selected coordinate system became a field there.
         } else if let Some(id) = draft.id.clone().filter(|_| !draft.locked) {
             if draft.previous == [id.clone()]
                 && let Some((mid, info)) = self.media_clip_at(x as f64, y as f64)

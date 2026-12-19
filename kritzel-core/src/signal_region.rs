@@ -659,6 +659,16 @@ pub fn chart_curves_and_bounds<'a>(
     axes: &Axes,
     ignore_id: Option<&str>,
 ) -> (Vec<Curve<'a>>, Vec<Bound>) {
+    curves_and_bounds(elements, axes, ignore_id, &|_| true)
+}
+
+/// [`chart_curves_and_bounds`] with only the curves whose id `keep` takes (the t axis and the bounds always).
+fn curves_and_bounds<'a>(
+    elements: &'a [Element],
+    axes: &Axes,
+    ignore_id: Option<&str>,
+    keep: &dyn Fn(&str) -> bool,
+) -> (Vec<Curve<'a>>, Vec<Bound>) {
     let (x0, x1) = axes.x_range();
     let (y0, y1) = axes.y_range();
     let step = axes.step_x();
@@ -693,7 +703,7 @@ pub fn chart_curves_and_bounds<'a>(
                                 } else {
                                     bounds.push(Bound { t, lo, hi });
                                 }
-                            } else if g.form != Form::Discrete {
+                            } else if g.form != Form::Discrete && keep(&s.id) {
                                 curves.push(Curve {
                                     id: Some(s.id.clone()),
                                     f: Box::new(move |t| signal_transform::curve_value(s, t)),
@@ -766,7 +776,11 @@ pub fn chart_curves_and_bounds<'a>(
                 lo,
                 hi,
             });
-        } else if is_line_shape && ax.len() == 2 && (ax[1][0] - ax[0][0]).abs() > 1e-6 {
+        } else if is_line_shape
+            && ax.len() == 2
+            && (ax[1][0] - ax[0][0]).abs() > 1e-6
+            && e.id().is_none_or(keep)
+        {
             let (p0, p1) = if ax[0][0] <= ax[1][0] {
                 (ax[0], ax[1])
             } else {
@@ -854,7 +868,6 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
         })
         .cloned()
         .collect();
-    let (curves, bounds) = chart_curves_and_bounds(&snapshot, &axes, None);
     let (x0, x1) = axes.x_range();
     let mut changed = false;
     for e in elements.iter_mut() {
@@ -880,6 +893,17 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
             let sy = arr.get(1)?.as_f64()?;
             (sx.is_finite() && sy.is_finite()).then_some([sx, sy])
         });
+        // Only the curves the area was drawn between (and the t axis): a curve drawn into the chart later does not
+        // cut it (user test 2026-12-18: a third curve turned ∫(x₁ − x₂) into ∫(x₁ − max(x₂, x₃))).
+        let mut own: Vec<String> = [up.clone(), lo.clone()].into_iter().flatten().collect();
+        for key in ["ups", "los"] {
+            if let Some(list) = info.get(key).and_then(Value::as_array) {
+                own.extend(list.iter().filter_map(|v| v.as_str().map(str::to_owned)));
+            }
+        }
+        own.retain(|id| !id.is_empty());
+        let (curves, bounds) =
+            curves_and_bounds(&snapshot, &axes, None, &|id| own.iter().any(|o| o == id));
         if let Some(next) = refit(
             a,
             b,

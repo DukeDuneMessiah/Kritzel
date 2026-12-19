@@ -3487,3 +3487,40 @@ Das Signal als Zeiger A·e^(jφ) in der komplexen Ebene (daneben)	The signal as 
 Übertragungsfunktion bei dieser Frequenz: Betrag, Phase, polar und kartesisch (daneben)	Transfer function at this frequency: magnitude, phase, polar and Cartesian (beside it)
 Übertragungsfunktion Ausgang/Eingang als Bode-Diagramm (daneben)	Transfer function output/input as a Bode plot (beside it)
 Vorschlag für dieses Diagramm (daneben)	Suggestion for this chart (beside it)
+x-Achse	x axis
+y-Achse	y axis
+von	from
+Spektrum frei	Free spectrum
+Zeiger	Phasors
+Sinus als Zeiger A·e^(jφ)	Sine as a phasor A·e^(jφ)
+Die Zeiger folgen ihren Sinussignalen: ändere die Sinus, die Zeiger ziehen mit	The phasors follow their sine signals: change the sines and the phasors move along
+Zeiger entstehen aus Sinussignalen: im Zeitdiagramm „Zeigerdiagramm“ wählen	Phasors come from sine signals: choose “Phasor diagram” in the time chart
+Gitter, Zahlen, Aussehen und Achsen	Grid, numbers, look and axes
+„Nur Achsen“ zeigt keine Zahlen	“Axes only” shows no numbers
+Achsen: Name, von, bis, Schritt	Axes: name, from, to, step
+x in Vielfachen von π	x in multiples of π
+x logarithmisch	x logarithmic
+y als j-Achse (komplex)	y as j axis (complex)
+Quelle fehlt	Source missing
+Folgt dem Diagramm, aus dem es entstand	Follows the chart it was made from
+Ändert sich mit seiner Quelle	Changes with its source
+Die Quelle ist nicht mehr auf dieser Seite	The source is no longer on this page
+Quelle zeigen	Show source
+wählt das Diagramm, aus dem es entstand	selects the chart it was made from
+behält das Ergebnis, folgt nicht mehr	keeps the result, no longer follows
+Das ist keine Zahl	That is not a number
+Eine logarithmische Achse braucht Zahlen über 0	A logarithmic axis needs numbers above 0
+„von“ muss kleiner als „bis“ sein	“from” must be less than “to”
+So viele Schritte passen nicht auf die Achse	That many steps do not fit on the axis
+Der Schritt muss grösser als 0 sein	The step must be greater than 0
+Marken: -fc, 0, fc, fs/2	Marks: -fc, 0, fc, fs/2
+Phasenverschiebung	Phase shift
+Summenzeiger	Sum phasor
+Verbindung lösen	Unlink
+Achsennamen	Axis names
+Zahl	Number
+Diese Zahl anders beschriften: die ganze Achse folgt	Relabel this number: the whole axis follows
+Bitte eine Zahl eingeben, z. B. 10 oder 2π	Please enter a number, e.g. 10 or 2π
+Folgt seiner Quelle – erst „Verbindung lösen“, dann neu beschriften	Follows its source – choose “Unlink” first, then relabel
+Die Null bleibt an ihrem Platz – andere Zahl antippen	Zero stays where it is – tap another number
+Das Vorzeichen bleibt – für die Richtung die Achse ziehen	The sign stays – drag the axis to change direction

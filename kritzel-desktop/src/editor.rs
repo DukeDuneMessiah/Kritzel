@@ -6163,6 +6163,7 @@ impl Editor {
         self.show_keep_ink(ui, rect, th);
         self.show_angle_confirmation(ui, th, &cx);
         self.show_chart_offer(ui, th, &cx);
+        self.show_tick_edit(ui, th, &cx);
         self.formula_panels_ui(ui, th, &cx);
         self.show_area_offer(ui, th, &cx);
         self.show_line_offer(ui, th, &cx);
@@ -6215,6 +6216,7 @@ impl Editor {
         let to_screen = move |x, y| view.to_screen(x, y);
         self.paint_ruler(&painter, view.zoom, &to_screen);
         self.paint_selection(&painter, th, rect, view);
+        self.follow_links(ui.ctx());
         self.update_signal_focus(ui, view);
         self.paint_signal_ui(&painter, th, view);
         self.paint_comment_drag(&painter, view);
@@ -6430,6 +6432,7 @@ impl Editor {
             self.snapshot();
             *self.elements_mut() = session.into_page().elements;
             self.invalidate_shapes();
+            self.settle_erased_signals();
         }
         let covers = std::mem::take(&mut self.erased_covers);
         if !covers.is_empty() {

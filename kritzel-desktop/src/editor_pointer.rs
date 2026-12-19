@@ -1752,22 +1752,56 @@ pub(super) fn menu_segments(
     } else {
         34.0
     };
-    let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let fade = if blocked.is_some() { 0.4 } else { 1.0 };
+    // Cells as wide as the widest word plus room on both sides (user test 2026-12-18: with a fixed 54 pt "Nur
+    // Achsen" touched the edge while "Keins" floated); when the row is too narrow for the caption beside them, the
+    // caption goes above and the cells share the whole width.
+    let words: Vec<String> = options
+        .iter()
+        .map(|o| crate::i18n::tx(o).to_owned())
+        .collect();
+    let widest = words
+        .iter()
+        .map(|w| {
+            ui.painter()
+                .layout_no_wrap(w.clone(), font(12.0, W::Semi), th.ink)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    let caption = crate::i18n::tx(label).to_owned();
+    let caption_w = ui
+        .painter()
+        .layout_no_wrap(caption.clone(), font(13.0, W::Medium), th.ink)
+        .size()
+        .x;
+    let n = options.len().max(1) as f32;
+    let cell_w = segment_width(widest);
+    let beside = caption_w + 22.0 + cell_w * n + 6.0 <= width;
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(width, if beside { height } else { height + 22.0 }),
+        Sense::hover(),
+    );
     ui.painter().text(
-        pos2(r.left() + 10.0, r.center().y),
+        if beside {
+            pos2(r.left() + 10.0, r.center().y)
+        } else {
+            pos2(r.left() + 10.0, r.top() + 11.0)
+        },
         Align2::LEFT_CENTER,
-        crate::i18n::tx(label),
+        caption,
         font(13.0, W::Medium),
         th.ink.gamma_multiply(fade),
     );
-    let n = options.len().max(1) as f32;
-    let seg_w = 54.0;
-    let left = r.right() - 6.0 - seg_w * n;
+    let (left, seg_w, top) = if beside {
+        (r.right() - 6.0 - cell_w * n, cell_w, r.top() + 4.0)
+    } else {
+        (r.left() + 6.0, (r.width() - 12.0) / n, r.top() + 26.0)
+    };
     let mut clicked = None;
-    for (i, option) in options.iter().enumerate() {
+    for (i, option) in words.iter().enumerate() {
         let cell = Rect::from_min_size(
-            pos2(left + seg_w * i as f32, r.top() + 4.0),
+            pos2(left + seg_w * i as f32, top),
             vec2(seg_w, height - 8.0),
         );
         let hit = ui.interact(
@@ -1790,7 +1824,7 @@ pub(super) fn menu_segments(
         ui.painter().text(
             cell.center(),
             Align2::CENTER_CENTER,
-            crate::i18n::tx(option),
+            option,
             font(12.0, if on { W::Semi } else { W::Medium }),
             if on {
                 Color32::WHITE.gamma_multiply(fade)
@@ -1806,6 +1840,12 @@ pub(super) fn menu_segments(
         resp.on_hover_text(crate::i18n::tx(why));
     }
     clicked
+}
+
+/// Width of one segment cell whose widest word is `widest` points wide: 11 points of room on each side, at
+/// least 44.
+pub(super) fn segment_width(widest: f32) -> f32 {
+    (widest + 22.0).max(44.0)
 }
 
 /// Row of one choice in a group (mode, option): a check mark in the icon column when chosen, the label in the

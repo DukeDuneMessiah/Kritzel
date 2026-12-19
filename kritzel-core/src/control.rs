@@ -39,7 +39,6 @@ fn plane(x0: f64, x1: f64, y0: f64, y1: f64) -> Spec {
     Spec {
         x: fit(x0, x1),
         y: fit(y0, y1),
-        grid: 1,
         x_name: "Re".into(),
         y_name: "Im".into(),
         ..Spec::gauss_plane()
@@ -178,6 +177,7 @@ pub fn phasor_diagram(
         }
         c.arrow = ArrowAt::End;
         c.source = Some(*i);
+        c.phasor_of = Some(*i);
         phasor_curves.push(c);
     }
     let mut extra = Vec::new();
@@ -220,6 +220,7 @@ pub fn phasor_diagram(
     curves.extend(extra);
     let r = reach.max(1e-9) * 1.1;
     let mut spec = plane(-r, r, -r, r);
+    spec.phasor = true;
     spec.x.min = -spec.x.max.max(-spec.x.min);
     spec.x.max = -spec.x.min;
     spec.y = spec.x;

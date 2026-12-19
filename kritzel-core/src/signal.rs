@@ -1850,6 +1850,316 @@ pub fn distance(shape: &Shape, [x, y]: Point) -> f64 {
     best
 }
 
+/// What the pixel eraser took from a signal, made part of its model (user principle 2026-12-19, "always what the user
+/// means"): erasing an end shortens the signal's range, erasing a stretch in the middle splits it into two signals,
+/// erased impulses of a comb or stems of a sequence are gone. Before, the cut was only drawn: the range stayed, the
+/// spectrum and the formula box still saw the whole signal, and a drag redrew it whole.
+///
+/// Returns the signals that replace `shape` (the first keeps its id, the others get `new_id()`), an empty list when
+/// nothing is left, or `None` when the cut stays as it is drawn: nothing of the time range was lost (only an
+/// upright edge or an arrow head), or the curve does not run along t (a phasor, a Nyquist curve).
+pub fn settle_cut(
+    shape: &Shape,
+    axes: &Axes,
+    mut new_id: impl FnMut() -> String,
+) -> Option<Vec<Shape>> {
+    let sig = Signal::of(shape)?;
+    let cuts = crate::geom::cuts_of(shape);
+    if cuts.is_empty() {
+        return None;
+    }
+    let paths = crate::geom::base_paths(shape);
+    let visible = visible_by_path(&paths, &cuts);
+    let length = |path: &[Point]| -> f64 {
+        path.windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum()
+    };
+    let t = |p: &Point| axes.axis(*p)[0];
+    let piece = |from: Option<f64>, to: Option<f64>, id: String| {
+        let mut out = shape.clone();
+        out.id = id;
+        out.extra.remove(crate::geom::CUT_KEY);
+        Signal { from, to, ..sig }.sane().apply(&mut out, axes);
+        out
+    };
+    // How much of a path is still there (0..1).
+    let kept = |i: usize| -> f64 {
+        let whole = length(&paths[i]);
+        if whole < 1e-9 {
+            return if visible[i].is_empty() { 0.0 } else { 1.0 };
+        }
+        visible[i].iter().map(|v| length(v)).sum::<f64>() / whole
+    };
+    match sig.form {
+        Form::Discrete => {
+            // Stem i is path 2i (its head ring 2i+1); the stems drawn are those inside the x range, in order.
+            let (left, right) = axes.x_range();
+            let stems = discrete_stems(shape);
+            let drawn: Vec<usize> = (0..stems.len())
+                .filter(|&k| (left..=right).contains(&(stems[k][0] + sig.t0)))
+                .collect();
+            let gone: Vec<usize> = drawn
+                .iter()
+                .enumerate()
+                .filter(|(m, _)| {
+                    let stem = 2 * m;
+                    stem < paths.len() && {
+                        let ring = (stem + 1).min(paths.len() - 1);
+                        let solid = length(&paths[stem]) > 1e-6;
+                        (if solid { kept(stem) } else { kept(ring) }) < 0.5
+                    }
+                })
+                .map(|(_, &k)| k)
+                .collect();
+            if gone.is_empty() {
+                return None;
+            }
+            let left_over: Vec<Point> = (0..stems.len())
+                .filter(|k| !gone.contains(k))
+                .map(|k| stems[k])
+                .collect();
+            if left_over.is_empty() {
+                return Some(Vec::new());
+            }
+            let mut out = shape.clone();
+            out.extra.remove(crate::geom::CUT_KEY);
+            out.extra.insert(
+                "stems".into(),
+                Value::Array(left_over.iter().map(|p| json!([p[0], p[1]])).collect()),
+            );
+            sig.apply(&mut out, axes);
+            Some(vec![out])
+        }
+        Form::Dirac => {
+            // Impulse i is path 2i (its head 2i+1); one counts as erased when most of its shaft is gone.
+            let shafts: Vec<(f64, bool)> = (0..paths.len())
+                .step_by(2)
+                .filter_map(|i| Some((t(paths[i].first()?), kept(i) >= 0.5)))
+                .collect();
+            if shafts.iter().all(|s| s.1) {
+                return None;
+            }
+            let Some(period) = sig.period.filter(|_| shafts.len() > 1) else {
+                return Some(Vec::new());
+            };
+            let mut out = Vec::new();
+            let mut run: Option<(usize, usize)> = None;
+            for (i, &(_, keep)) in shafts.iter().enumerate() {
+                match (keep, run) {
+                    (true, None) => run = Some((i, i)),
+                    (true, Some((a, _))) => run = Some((a, i)),
+                    (false, Some(r)) => {
+                        out.push(r);
+                        run = None;
+                    }
+                    (false, None) => {}
+                }
+            }
+            out.extend(run);
+            let last = shafts.len() - 1;
+            Some(
+                out.into_iter()
+                    .enumerate()
+                    .map(|(k, (a, b))| {
+                        let from = if a == 0 {
+                            sig.from
+                        } else {
+                            Some(shafts[a].0 - period / 2.0)
+                        };
+                        let to = if b == last {
+                            sig.to
+                        } else {
+                            Some(shafts[b].0 + period / 2.0)
+                        };
+                        let id = if k == 0 { shape.id.clone() } else { new_id() };
+                        piece(from, to, id)
+                    })
+                    .collect(),
+            )
+        }
+        _ => {
+            // A curve that does not run along t (phasor, Nyquist) keeps the cut as drawn.
+            if arrow_at(shape) != ArrowAt::None
+                || (sig.form == Form::Sampled
+                    && sampled_points(shape).windows(2).any(|w| w[1][0] < w[0][0]))
+            {
+                return None;
+            }
+            let branches = if self::paths(shape).is_some() {
+                shape_branches(shape).len().min(paths.len())
+            } else {
+                paths.len()
+            };
+            let eps = 1.5 / axes.scale()[0].max(1e-9);
+            // The stretches of t that were erased: per branch, what its visible parts no longer cover.
+            let mut lost: Vec<(f64, f64)> = Vec::new();
+            for i in 0..branches {
+                let span = |ps: &[Point]| {
+                    ps.iter()
+                        .map(t)
+                        .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+                };
+                let (lo, hi) = span(&paths[i]);
+                let mut seen: Vec<(f64, f64)> = visible[i].iter().map(|v| span(v)).collect();
+                seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut at = lo;
+                for (a, b) in seen {
+                    if a > at + eps {
+                        lost.push((at, a));
+                    }
+                    at = at.max(b);
+                }
+                if hi > at + eps {
+                    lost.push((at, hi));
+                }
+            }
+            if lost.is_empty() {
+                return None;
+            }
+            lost.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (lo, hi) = sig.range(axes);
+            let (x0, x1) = axes.x_range();
+            let (lo, hi) = (lo.max(x0), hi.min(x1));
+            let mut parts = Vec::new();
+            let mut at = lo;
+            for (a, b) in lost {
+                if a > at + eps {
+                    parts.push((at, a.min(hi)));
+                }
+                at = at.max(b);
+            }
+            if hi > at + eps {
+                parts.push((at, hi));
+            }
+            let id = |k: usize, new_id: &mut dyn FnMut() -> String| {
+                if k == 0 {
+                    shape.id.clone()
+                } else {
+                    new_id()
+                }
+            };
+            Some(
+                parts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, (a, b))| {
+                        let from = if (a - lo).abs() <= eps {
+                            sig.from
+                        } else {
+                            Some(a)
+                        };
+                        let to = if (b - hi).abs() <= eps {
+                            sig.to
+                        } else {
+                            Some(b)
+                        };
+                        piece(from, to, id(k, &mut new_id))
+                    })
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// The parts of each path the cuts (fractions of the length of all paths together) leave.
+fn visible_by_path(paths: &[Vec<Point>], cuts: &[(f64, f64)]) -> Vec<Vec<Vec<Point>>> {
+    let lengths: Vec<f64> = paths
+        .iter()
+        .map(|p| {
+            p.windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum()
+        })
+        .collect();
+    let total: f64 = lengths.iter().sum();
+    let mut start = 0.0;
+    paths
+        .iter()
+        .zip(&lengths)
+        .map(|(path, &len)| {
+            let local: Vec<(f64, f64)> = if total > 0.0 && len > 0.0 {
+                cuts.iter()
+                    .map(|&(a, b)| {
+                        (
+                            ((a * total - start) / len).clamp(0.0, 1.0),
+                            ((b * total - start) / len).clamp(0.0, 1.0),
+                        )
+                    })
+                    .filter(|(a, b)| b > a)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            start += len;
+            if local.is_empty() {
+                vec![path.clone()]
+            } else {
+                crate::geom::cut_paths(std::slice::from_ref(path), &local)
+                    .into_iter()
+                    .filter(|p| p.len() > 1)
+                    .collect()
+            }
+        })
+        .collect()
+}
+
+/// A signal shape on relabeled axes (`signal_domain::relabel_axis`): its numbers are multiplied by `fx` along t and
+/// `fy` upward, so what is drawn stays where it is on `axes` (the relabeled ones). A typed formula keeps its formula
+/// and is drawn anew. Returns `false` for a shape that is no signal.
+pub fn relabel(shape: &mut Shape, axes: &Axes, fx: f64, fy: f64) -> bool {
+    let Some(sig) = Signal::of(shape) else {
+        return false;
+    };
+    let scale = |shape: &mut Shape, key: &str, f: f64| {
+        if let Some(v) = shape.extra.get(key).and_then(Value::as_f64) {
+            shape.extra.insert(key.into(), json!(v * f));
+        }
+    };
+    scale(shape, "phaseAnchor", fx);
+    scale(shape, "shadeFrom", fx);
+    scale(shape, "shadeTo", fx);
+    let pairs = |shape: &mut Shape, key: &str| {
+        let pts: Vec<Value> = read_point_pairs(shape.extra.get(key))
+            .into_iter()
+            .map(|p| json!([p[0] * fx, p[1] * fy]))
+            .collect();
+        if !pts.is_empty() {
+            shape.extra.insert(key.into(), Value::Array(pts));
+        }
+    };
+    match sig.form {
+        Form::Equation => {}
+        Form::Discrete => pairs(shape, "stems"),
+        Form::Sampled => pairs(shape, "pts"),
+        _ => {}
+    }
+    let next = match sig.form {
+        Form::Equation | Form::Discrete | Form::Sampled => sig,
+        _ => Signal {
+            t0: sig.t0 * fx,
+            width: sig.width * fx,
+            period: sig.period.map(|p| p * fx),
+            from: sig.from.map(|v| v * fx),
+            to: sig.to.map(|v| v * fx),
+            height: sig.height * fy,
+            base: sig.base * fy,
+            ..sig
+        },
+    };
+    next.apply(shape, axes);
+    true
+}
+
+/// The source signal a phasor arrow stands for (its id), so dragging the arrow's tip steers that signal.
+pub fn phasor_of(shape: &Shape) -> Option<&str> {
+    shape.extra.get("of")?.as_str()
+}
+
+pub fn set_phasor_of(shape: &mut Shape, id: &str) {
+    shape.extra.insert("of".into(), id.into());
+}
+
 /// A pinned phase reference in axis units. Stored on the shape so it survives copying and undo.
 pub fn pin(shape: &Shape) -> Option<f64> {
     shape
@@ -2880,6 +3190,117 @@ pub(crate) mod tests {
             2,
             "impulse with its head"
         );
+    }
+
+    /// Erases with the pixel eraser along page points `path` (radius 5) and settles the cut signals.
+    fn erase_signal(shape: Shape, path: &[Point]) -> (Option<Vec<Shape>>, Axes) {
+        let chart = chart();
+        let axes = Axes::of(&chart).unwrap();
+        let page = crate::model::Page {
+            elements: vec![Element::Diagram(chart), Element::Shape(shape)],
+            extra: Default::default(),
+        };
+        let mut eraser = crate::eraser::EraserSession::new(
+            page,
+            crate::eraser::EraserMode::Pixel,
+            5.0,
+            "e".into(),
+        )
+        .unwrap();
+        for p in path {
+            eraser.sample(p[0], p[1]).unwrap();
+        }
+        let page = eraser.into_page();
+        let Some(Element::Shape(cut)) = page.elements.last() else {
+            return (Some(Vec::new()), axes);
+        };
+        assert!(
+            !crate::geom::cuts_of(cut).is_empty(),
+            "the eraser touched it"
+        );
+        let mut n = 0;
+        let settled = settle_cut(cut, &axes, || {
+            n += 1;
+            format!("new{n}")
+        });
+        (settled, axes)
+    }
+
+    /// User finding 2026-12-19: a signal partly erased only looked cut; its range stayed. Erasing the end now shortens
+    /// it, erasing the middle splits it in two, erased impulses of a comb and stems of a sequence are gone, and a
+    /// touched upright edge alone stays a drawn cut.
+    #[test]
+    fn erasing_part_of_a_signal_shortens_or_splits_it() {
+        let axes = Axes::of(&chart()).unwrap();
+        let sine = Signal {
+            period: Some(2.0),
+            ..Signal::new(Form::Sine, 0.0, 1.0)
+        };
+        let shape = sine.shape(&axes, "s".into(), "BALLPOINT", 0, 2.0);
+        let (x0, x1) = axes.x_range();
+        // Down through t = 2 (the middle): two signals, the gap about the eraser's width.
+        let across = |t: f64| {
+            let top = axes.page([t, 1.3]);
+            let bottom = axes.page([t, -1.3]);
+            (0..=20)
+                .map(|i| {
+                    let u = f64::from(i) / 20.0;
+                    [top[0], top[1] + u * (bottom[1] - top[1])]
+                })
+                .collect::<Vec<_>>()
+        };
+        let (settled, axes) = erase_signal(shape.clone(), &across(2.0));
+        let parts = settled.expect("split");
+        assert_eq!(parts.len(), 2);
+        let (a, b) = (
+            Signal::of(&parts[0]).unwrap(),
+            Signal::of(&parts[1]).unwrap(),
+        );
+        assert_eq!((parts[0].id.as_str(), parts[1].id.as_str()), ("s", "new1"));
+        assert_eq!(
+            (a.from, b.to),
+            (None, None),
+            "the outer ends still follow the axis"
+        );
+        let gap = 5.0 / axes.scale()[0];
+        assert!((a.to.unwrap() - 2.0).abs() < 2.0 * gap && a.to.unwrap() < 2.0);
+        assert!((b.from.unwrap() - 2.0).abs() < 2.0 * gap && b.from.unwrap() > 2.0);
+        assert!(parts
+            .iter()
+            .all(|p| !p.extra.contains_key(crate::geom::CUT_KEY)));
+        // Across the right end: shortened, one signal.
+        let (settled, _) = erase_signal(shape.clone(), &across(x1 - 0.05));
+        let parts = settled.expect("shortened");
+        assert_eq!(parts.len(), 1);
+        let s = Signal::of(&parts[0]).unwrap();
+        assert!(s.from.is_none() && s.to.unwrap() < x1 && s.to.unwrap() > x1 - 0.5);
+        // A pulse train: erasing the second impulse leaves two combs, each with its own range.
+        let comb = Signal {
+            period: Some(1.0),
+            ..Signal::new(Form::Dirac, 0.0, 1.0)
+        };
+        let shape = comb.shape(&axes, "c".into(), "BALLPOINT", 0, 2.0);
+        let (settled, _) = erase_signal(shape, &across(1.0));
+        let parts = settled.expect("comb split");
+        assert_eq!(parts.len(), 2);
+        let (a, b) = (
+            Signal::of(&parts[0]).unwrap(),
+            Signal::of(&parts[1]).unwrap(),
+        );
+        assert_eq!(
+            (a.from, a.to, b.from, b.to),
+            (None, Some(0.5), Some(1.5), None)
+        );
+        assert!(x0 < 0.0);
+        // A single impulse erased is gone.
+        let one = Signal::new(Form::Dirac, 3.0, 1.0).shape(&axes, "i".into(), "BALLPOINT", 0, 2.0);
+        let (settled, _) = erase_signal(one, &across(3.0));
+        assert_eq!(settled.map(|v| v.len()), Some(0));
+        // Only the upright edge of a pulse, in its middle: nothing of t is lost, the cut stays as drawn.
+        let pulse = Signal::new(Form::Rect, 1.0, 1.0).shape(&axes, "r".into(), "BALLPOINT", 0, 2.0);
+        let edge = axes.page([1.0, 0.5]);
+        let (settled, _) = erase_signal(pulse, &[edge, [edge[0], edge[1] + 1.0]]);
+        assert!(settled.is_none());
     }
 
     pub(crate) fn chart() -> Diagram {

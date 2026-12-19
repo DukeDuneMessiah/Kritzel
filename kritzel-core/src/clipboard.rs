@@ -30,6 +30,7 @@ impl Clipboard {
                     }
                 }
             }
+            targets.extend(crate::selection::tip_riders(diagram, &page.elements));
         }
         let mut result = Self {
             elements: page

@@ -256,14 +256,29 @@ pub(super) fn icon_text_button(
 
 /// Small menu below the button; closes only on a click outside.
 pub(super) fn menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
+    // egui flips a menu up when it fits above and not below; one that fits neither way scrolls inside the larger
+    // room instead of running off the screen (user test 2026-12-18: the chart kind menu near the bottom edge).
+    let screen = resp.ctx.content_rect();
+    let room = ((screen.bottom() - resp.rect.bottom()).max(resp.rect.top() - screen.top()) - 24.0)
+        .max(160.0);
     egui::Popup::from_toggle_button_response(resp)
         .app_menu()
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .gap(6.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
-            add(ui);
+            crate::wheel_scroll::vertical(
+                ui,
+                "sel_bar_menu",
+                egui::ScrollArea::vertical().max_height(room),
+                add,
+            );
         });
+}
+
+/// Whether the menu of this bar button is open.
+pub(super) fn menu_open(resp: &Response) -> bool {
+    egui::Popup::is_id_open(&resp.ctx, egui::Popup::default_response_id(resp))
 }
 
 pub(super) fn separator(ui: &mut Ui, lk: Look) {
@@ -605,16 +620,13 @@ impl Editor {
                             ui.horizontal_wrapped(|ui| {
                                 ui.set_max_width(max_w.min(620.0));
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                // The whole chart shows "Achsen" with its name among its own buttons.
-                                let whole_chart = self.selected_signal().is_none();
+                                // Axes are set in the chart's "Ansicht" menu, not in a dialog (2026-12-19).
                                 let groups: Vec<Vec<_>> = layout
                                     .specific
                                     .iter()
                                     .map(|g| {
                                         g.iter()
-                                            .filter(|e| {
-                                                !(whole_chart && e.item == Item::DiagramAxes)
-                                            })
+                                            .filter(|e| e.item != Item::DiagramAxes)
                                             .copied()
                                             .collect()
                                     })

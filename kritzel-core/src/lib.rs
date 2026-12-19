@@ -14,6 +14,7 @@ pub mod blocks;
 pub mod changes;
 pub mod chart;
 pub mod chart_grips;
+pub mod chart_link;
 pub mod chart_proposal;
 pub mod clip;
 pub mod clip_text;

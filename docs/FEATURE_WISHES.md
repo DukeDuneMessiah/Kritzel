@@ -1152,3 +1152,28 @@ Third round, same evening (screen recording of a user test, findings with timest
 - **Stable areas:** a hatched area keeps the curves it was drawn between when a new curve is drawn into the chart.
 - **Grips on light paper** as outlined icons, not grey blobs; English entries for "x-Achse", "y-Achse", "von",
   "Spektrum frei".
+
+**Done 2026-12-19** (details in `docs/COORDINATE_SYSTEMS.md`, section 3.12): live links with "↔ x(t) ▾" (show the
+source, unlink), recomputed once per change and in the same undo step as the source change; transparent planes and
+Bode charts; one "Ansicht ▾" with grid, numbers, white background, hand-drawn, axes fields, scales and digit height
+instead of the "Achsen" dialog; the phasor plane as its own kind with named phasors and no "Fläche"; measured segment
+rows; results, formula boxes and tabs placed beside the source inside the view; plain ink waves and an ink axis
+cross (also T or L shaped, with drawn arrowheads) become one chart with its signals; filled areas keep their curves;
+grips drawn on the paper with an accent that stands out; English entries for the new and the four listed texts.
+Still open: a tapped tick number as an inline field, arrowheads drawn as separate strokes, the two-way link (drag a
+phasor, the sine follows).
+
+**Done 2026-12-19, second round** (every scenario played through, `docs/COORDINATE_SYSTEMS.md`, section 3.13): words,
+digits and helper lines written into a chart stay ink; a curve drawn past the arrow grows the axis; names written at
+the arrow tips go with the tips (drag, move, copy, delete) and replace the chart's own names; hand-drawn axes as an L
+in one stroke, with separate arrowheads, ticks (they set the unit), names and numbers become one chart that keeps the
+user's labels; a new coordinate system goes beside the writing, not on it; a tapped tick number becomes a field and
+relabels its axis without moving the drawing. Still open: partly erased signals keep their full range, a "1" just
+below the axis can become an impulse, the two-way phasor link.
+
+**Done 2026-12-19, third round** (`docs/COORDINATE_SYSTEMS.md`, section 3.14): erasing part of a signal shortens it
+or splits it into two signals (combs and sequences lose the erased impulses and stems), so spectrum and formula box
+see what is drawn; a "1" written under the time axis stays a number; dragging a phasor's tip steers its sine
+(amplitude and phase, one undo step); the number field follows its chart, relabels both axes of a complex plane and
+leaves the k of a sequence alone. Still open: hiding the chart's own axis name when a name is written at the tip of
+an inserted chart.

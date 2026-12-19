@@ -8,6 +8,7 @@ use kritzel_core::diagram::{self, Spec};
 use kritzel_core::model::{Diagram, Shape as DocShape};
 use kritzel_core::signal::{self, Axes, Form, Role, Shade, Signal};
 use kritzel_core::signal_domain::{self, Kind, Transform};
+use kritzel_core::signal_recognition;
 use kritzel_core::signal_transform::{self, TransformResult, TransformedContent};
 
 /// Reach of a handle, in screen points: pen and mouse are precise, a finger gets more (48 dp targets on the tablet).
@@ -59,6 +60,41 @@ pub(super) struct SignalState {
     row_hover: Option<String>,
     pub(super) area_offer: Option<AreaOffer>,
     pub(super) line_offer: Option<LineOffer>,
+    /// The axis field of the "Ansicht" menu being typed in: chart, field, text so far.
+    axis_edit: Option<(String, AxisField, String)>,
+    /// Page and change generation whose linked charts were last checked against their sources (`follow_links`).
+    links_seen: Option<(String, u64)>,
+    /// When a linked chart was last computed again (ms), to space the work out while a handle is dragged.
+    links_at: u64,
+    /// A tapped number of the selected chart being typed over.
+    tick_edit: Option<TickEdit>,
+}
+
+/// A tick number of the selected chart being typed over (`chart_grips::tick_at`, user principle 2026-12-18: "no
+/// pop-ups", a tapped number becomes a field on the chart).
+struct TickEdit {
+    chart: String,
+    /// On the x axis (else y).
+    x: bool,
+    /// The number the tick showed.
+    value: f64,
+    text: String,
+    /// The field has had the keyboard focus, so losing it means "done".
+    focused: bool,
+}
+
+/// A field of the axes rows in the "Ansicht" menu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AxisField {
+    XName,
+    XMin,
+    XMax,
+    XStep,
+    YName,
+    YMin,
+    YMax,
+    YStep,
+    Marks,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -185,6 +221,24 @@ enum Drag {
     Signal(Box<SignalDrag>),
     Axis(Box<AxisDrag>),
     PoleZero(Box<PoleZeroDrag>),
+    Phasor(Box<PhasorDrag>),
+}
+
+/// The tip of a phasor arrow being dragged: the source signal follows (user wish 2026-12-18, "drag a phasor, the
+/// sine follows"), the phasor plane is computed again from it like after any change of its source.
+struct PhasorDrag {
+    /// The phasor plane.
+    plane: String,
+    /// The source signal the phasor stands for.
+    of: String,
+    source_original: DocShape,
+    phasor_original: Option<DocShape>,
+    /// Its name in the formula box (`X₁`).
+    name: String,
+    grab: [f64; 2],
+    /// The phasor now, complex (plane units).
+    current: [f64; 2],
+    stepped: bool,
 }
 
 struct PoleZeroDrag {
@@ -226,6 +280,70 @@ enum TransformMode {
     SPlaneClosedLoop,
 }
 
+impl TransformMode {
+    /// The key of the transform in a chart's link (`chart_link::Link::mode`).
+    fn key(&self) -> &'static str {
+        match self {
+            TransformMode::ZPlaneToImpulse => "z-impulse",
+            TransformMode::ZPlaneToFreq => "z-freq",
+            TransformMode::ZPlaneToBode => "z-bode",
+            TransformMode::ZPlaneToPhase => "z-phase",
+            TransformMode::SPlaneToBode => "s-bode",
+            TransformMode::SPlaneToImpulse => "s-impulse",
+            TransformMode::TimeToSpectrum => "spectrum",
+            TransformMode::SpectrumToTime => "inverse",
+            TransformMode::TransferBode { .. } => "bode2",
+            TransformMode::Phasors { .. } => "phasors",
+            TransformMode::SPlaneStep => "s-step",
+            TransformMode::SPlaneNyquist => "s-nyquist",
+            TransformMode::SPlaneClosedLoop => "s-closed",
+        }
+    }
+
+    /// The transform a chart's link names.
+    fn from_link(link: &kritzel_core::chart_link::Link) -> Option<TransformMode> {
+        Some(match link.mode.as_str() {
+            "z-impulse" => TransformMode::ZPlaneToImpulse,
+            "z-freq" => TransformMode::ZPlaneToFreq,
+            "z-bode" => TransformMode::ZPlaneToBode,
+            "z-phase" => TransformMode::ZPlaneToPhase,
+            "s-bode" => TransformMode::SPlaneToBode,
+            "s-impulse" => TransformMode::SPlaneToImpulse,
+            "spectrum" => TransformMode::TimeToSpectrum,
+            "inverse" => TransformMode::SpectrumToTime,
+            "bode2" => {
+                let (input, output) = link.pair.clone()?;
+                TransformMode::TransferBode { input, output }
+            }
+            "phasors" => TransformMode::Phasors {
+                ids: link.ids.clone(),
+                pair: link.pair.clone(),
+            },
+            "s-step" => TransformMode::SPlaneStep,
+            "s-nyquist" => TransformMode::SPlaneNyquist,
+            "s-closed" => TransformMode::SPlaneClosedLoop,
+            _ => return None,
+        })
+    }
+}
+
+/// What a transform gives for a chart.
+struct Computed {
+    results: Vec<TransformResult>,
+    /// Color of the result curves.
+    color: i64,
+    /// Colors of the source signals the result curves refer to (`Curve::source`).
+    source_colors: Vec<i64>,
+    /// Ids of those source signals (a phasor arrow keeps the one it stands for, `Curve::phasor_of`).
+    source_ids: Vec<String>,
+    approximate: bool,
+    /// The source chart.
+    source: Diagram,
+    /// Its look, taken over by new result charts.
+    sketch: Option<(u32, f64)>,
+    chart_color: i64,
+}
+
 struct SignalDrag {
     id: String,
     role: Role,
@@ -259,6 +377,8 @@ struct AxisDrag {
     chart: Diagram,
     signals: Vec<DocShape>,
     areas: Vec<DocShape>,
+    /// Handwriting at the arrow tips (axis names written by hand) as it was: it moves with its tip.
+    riders: Vec<(AxisEnd, Element)>,
     stepped: bool,
 }
 
@@ -564,10 +684,30 @@ impl Editor {
             return true;
         }
 
-        let Some(found) = kritzel_core::signal_recognition::recognize(&stroke.p, &axes, zoom)
-        else {
-            return false;
+        // Drawn past an axis end: the axis grows as if its arrow tip had been dragged (user test 2026-12-19).
+        let (found, grown) = match signal_recognition::recognize(&stroke.p, &axes, zoom) {
+            Some(found) => (found, None),
+            None => match self.grown_for(&axes, stroke, zoom) {
+                Some((found, old, grown, bigger)) => (found, Some((old, grown, bigger))),
+                None => return false,
+            },
         };
+        let axes = match &grown {
+            Some((_, _, bigger)) => bigger.clone(),
+            None => axes,
+        };
+        // A straight helper line to a curve (to t₁, to the amplitude, a tangent) or a dashed line stays ink.
+        let curves: Vec<&DocShape> = signals_snapshot.iter().collect();
+        if signal_recognition::helper_line(
+            &stroke.p,
+            &found,
+            &axes,
+            &curves,
+            crate::ink::dash_kind(stroke.d) != 0,
+            zoom,
+        ) {
+            return false;
+        }
         let axes = &axes;
         self.next_id += 1;
         let id = format!("sg{}-{}", now_ms(), self.next_id);
@@ -646,12 +786,16 @@ impl Editor {
             None
         };
         self.append_element(element.clone());
-        if replaced.is_empty() {
+        if replaced.is_empty() && grown.is_none() {
             self.undo.push(
                 kritzel_core::history::ElementEdit::SwapLast(Box::new(element.clone())).into(),
             );
         } else {
             self.snapshot();
+        }
+        if let Some((old, chart, _)) = &grown {
+            let riders = self.chart_tip_riders(old);
+            self.reshape_chart(old, chart, &signals_snapshot, &riders);
         }
         let els = self.elements_mut();
         if let Some(last) = els.last_mut() {
@@ -699,6 +843,40 @@ impl Editor {
         self.selection_scene = None;
         self.invalidate_shapes();
         true
+    }
+
+    /// A stroke drawn past the end of an axis of `axes` (or above its top): the chart grown to fit it
+    /// (`chart_grips::grown_to_fit`) and the signal read on the grown axes, with the chart as it was. Only when most
+    /// of the stroke lies in the chart already and it is not a straight line (an arrow drawn into the chart from
+    /// outside is a note).
+    fn grown_for(
+        &self,
+        axes: &Axes,
+        stroke: &kritzel_core::model::Stroke,
+        zoom: f64,
+    ) -> Option<(Signal, Diagram, Diagram, Axes)> {
+        let pts: Vec<[f64; 2]> = stroke
+            .p
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| [q[0], q[1]])
+            .collect();
+        let inside = pts
+            .iter()
+            .filter(|p| axes.contains(**p, 14.0 / zoom))
+            .count();
+        if inside * 10 < pts.len() * 6 {
+            return None;
+        }
+        let old = self.elements().iter().find_map(|e| match e {
+            Element::Diagram(d) if d.id == axes.id() && !e.locked() => Some(d.clone()),
+            _ => None,
+        })?;
+        let grown = chart_grips::grown_to_fit(&old, &pts)?;
+        let bigger = Axes::of(&grown)?;
+        let found = signal_recognition::recognize(&stroke.p, &bigger, zoom)?;
+        (found.form != Form::Line).then_some((found, old, grown, bigger))
     }
 
     /// A highlighter stroke painted under a curve (2026-12-17): the area over that range becomes shaded and its
@@ -1192,6 +1370,260 @@ impl Editor {
         })
     }
 
+    /// After an eraser stroke (in its undo step): a signal the eraser cut keeps what is left as its model, a shorter
+    /// range or two signals (`signal::settle_cut`), so the spectrum, the formula box and a later drag see what is drawn.
+    /// Looks only at signals with a cut, once per eraser stroke.
+    pub(super) fn settle_erased_signals(&mut self) {
+        let cut: Vec<String> = self
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                Element::Shape(s)
+                    if s.k == signal::KIND && s.extra.contains_key(kritzel_core::geom::CUT_KEY) =>
+                {
+                    Some(s.id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        if cut.is_empty() {
+            return;
+        }
+        let homes: Vec<(String, Axes)> = cut
+            .iter()
+            .filter_map(|id| {
+                let chart = self
+                    .chart_cache()
+                    .iter()
+                    .find(|c| c.signals.iter().any(|s| &s.id == id))?;
+                Some((id.clone(), chart.axes.clone()))
+            })
+            .collect();
+        let mut changed = false;
+        for (id, axes) in homes {
+            let Some(index) = self
+                .elements()
+                .iter()
+                .position(|e| matches!(e, Element::Shape(s) if s.id == id))
+            else {
+                continue;
+            };
+            let Element::Shape(shape) = &self.elements()[index] else {
+                continue;
+            };
+            let shape = shape.clone();
+            let mut n = self.next_id;
+            let stamp = now_ms();
+            let Some(parts) = signal::settle_cut(&shape, &axes, || {
+                n += 1;
+                format!("sg{stamp}-{n}")
+            }) else {
+                continue;
+            };
+            self.next_id = n;
+            self.elements_mut()
+                .splice(index..=index, parts.into_iter().map(Element::Shape));
+            changed = true;
+        }
+        if changed {
+            self.selection_scene = None;
+            self.invalidate_shapes();
+        }
+    }
+
+    /// A tap on a number of the selected coordinate system: the number becomes a field there (no pop-up). Typing
+    /// another number relabels that axis, the drawing stays (`signal_domain::relabel_axis`).
+    pub(super) fn open_tick_edit(&mut self, x: f64, y: f64) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let Some((chart, axes)) = self.selected_coordinate_system() else {
+            return false;
+        };
+        let px = 1.0 / f64::from(self.zoom.max(0.05));
+        let Some((on_x, value)) = chart_grips::tick_at(&axes, [x, y], px) else {
+            return false;
+        };
+        let spec = &axes.geo().spec;
+        // The k of a sequence counts samples: it stays whole.
+        if on_x && Kind::of(spec) == Kind::Sequence {
+            return false;
+        }
+        let text = if on_x && spec.x_pi {
+            diagram::format_pi(value, spec.x.step)
+        } else {
+            signal::format_value(value)
+        };
+        self.signal.tick_edit = Some(TickEdit {
+            chart: chart.id,
+            x: on_x,
+            value,
+            text,
+            focused: false,
+        });
+        true
+    }
+
+    /// Where the number of tick `value` stands (page point): under the x axis or left of the y axis.
+    fn tick_label_point(axes: &Axes, x: bool, value: f64) -> [f64; 2] {
+        let [zx, zy] = axes.origin();
+        let size = diagram::eff_size(axes.geo());
+        if x {
+            let p = axes.page([value, zy]);
+            [p[0], p[1] + size * 0.95]
+        } else {
+            let p = axes.page([zx, value]);
+            [p[0] - size * 1.6, p[1]]
+        }
+    }
+
+    /// The field of a tapped tick number, on the chart where the number stands.
+    pub(super) fn show_tick_edit(&mut self, ui: &Ui, th: &Theme, cx: &CanvasFrame) {
+        let Some((chart, on_x, value)) = self
+            .signal
+            .tick_edit
+            .as_ref()
+            .map(|e| (e.chart.clone(), e.x, e.value))
+        else {
+            return;
+        };
+        // The field stays on its number when the chart moves or is undone, and closes when the number is gone.
+        let axes = self
+            .chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == chart)
+            .map(|c| c.axes.clone())
+            .filter(|a| {
+                let (lo, hi) = if on_x { a.x_range() } else { a.y_range() };
+                (lo - 1e-9..=hi + 1e-9).contains(&value)
+            });
+        let still_there = self.sel.as_slice() == [chart.clone()];
+        let (Some(axes), true) = (axes, still_there && !self.read_only && cx.allow_start) else {
+            self.signal.tick_edit = None;
+            return;
+        };
+        let at = Self::tick_label_point(&axes, on_x, value);
+        let Some(edit) = self.signal.tick_edit.as_mut() else {
+            return;
+        };
+        let point = cx.view.to_screen(at[0] as f32, at[1] as f32);
+        let mut text = edit.text.clone();
+        let mut done = None;
+        let area = egui::Area::new(ui.scope_id().with("tick_edit"))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .pivot(Align2::CENTER_CENTER)
+            .fixed_pos(point)
+            .constrain_to(cx.rect.shrink(6.))
+            .show(ui.ctx(), |ui| {
+                super::pointer::menu_frame(ui, th)
+                    .show(ui, |ui| {
+                        let r = crate::widgets::text_field(ui, th, &mut text, "Zahl", 76.0);
+                        if !edit.focused {
+                            r.request_focus();
+                        }
+                        let (enter, escape) = ui.input(|i| {
+                            (
+                                i.key_pressed(egui::Key::Enter),
+                                i.key_pressed(egui::Key::Escape),
+                            )
+                        });
+                        if escape {
+                            done = Some(false);
+                        } else if enter || (edit.focused && !r.has_focus()) {
+                            done = Some(true);
+                        }
+                        if r.has_focus() {
+                            edit.focused = true;
+                        }
+                    })
+                    .response
+                    .on_hover_text(crate::i18n::tx(
+                        "Diese Zahl anders beschriften: die ganze Achse folgt",
+                    ))
+            });
+        self.float_rects.push(area.response.rect);
+        edit.text = text;
+        match done {
+            Some(true) => {
+                if let Some(edit) = self.signal.tick_edit.take() {
+                    self.apply_tick_edit(&edit);
+                }
+            }
+            Some(false) => self.signal.tick_edit = None,
+            None => {}
+        }
+    }
+
+    /// Relabels the axis of a typed tick number: the tick reads the typed number, the other numbers of that axis
+    /// follow, signals keep their place (one undo step). A chart that follows its source keeps its axes.
+    fn apply_tick_edit(&mut self, edit: &TickEdit) {
+        let Some(chart) = self.elements().iter().find_map(|e| match e {
+            Element::Diagram(d) if d.id == edit.chart && !e.locked() => Some(d.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let spec = Spec::from_map(&chart.s);
+        let Some(new) = number_value(&edit.text) else {
+            if !edit.text.trim().is_empty() {
+                self.pending_toast = Some("Bitte eine Zahl eingeben, z. B. 10 oder 2π".into());
+            }
+            return;
+        };
+        if (new - edit.value).abs() < 1e-12 {
+            return;
+        }
+        if spec.link.is_some() {
+            self.pending_toast =
+                Some("Folgt seiner Quelle – erst „Verbindung lösen“, dann neu beschriften".into());
+            return;
+        }
+        let (mut next, factor) = match signal_domain::relabel_axis(&spec, edit.x, edit.value, new) {
+            Ok(done) => done,
+            Err(why) => {
+                self.pending_toast = Some(why.into());
+                return;
+            }
+        };
+        // A complex plane keeps one scale on both axes (angles and circles stay true): both are relabeled.
+        let plane = spec.y_imag && !spec.x_log && !spec.y_log;
+        if plane && let Ok((both, _)) = signal_domain::relabel_axis(&next, !edit.x, 1.0, factor) {
+            next = both;
+        }
+        let mut relabeled = chart.clone();
+        next.write_into(&mut relabeled.s);
+        let Some(axes) = Axes::of(&relabeled) else {
+            return;
+        };
+        let (fx, fy) = if plane {
+            (factor, factor)
+        } else if edit.x {
+            (factor, 1.0)
+        } else {
+            (1.0, factor)
+        };
+        let signals: Vec<String> = self
+            .chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == chart.id)
+            .map(|c| c.signals.iter().map(|s| s.id.clone()).collect())
+            .unwrap_or_default();
+        self.snapshot();
+        for e in self.elements_mut().iter_mut() {
+            match e {
+                Element::Diagram(d) if d.id == chart.id => *d = relabeled.clone(),
+                Element::Shape(s) if signals.contains(&s.id) => {
+                    signal::relabel(s, &axes, fx, fy);
+                }
+                _ => {}
+            }
+        }
+        self.refit_chart_areas(&chart.id);
+        self.selection_scene = None;
+        self.invalidate_shapes();
+    }
+
     /// Where the axis end handles of a chart sit (page points).
     fn axis_ends(axes: &Axes) -> Vec<(AxisEnd, [f64; 2])> {
         chart_grips::axis_ends(axes).to_vec()
@@ -1302,6 +1734,17 @@ impl Editor {
         {
             return self.start_chart_grip(chart, &axes, grip, src, [x, y]);
         }
+        // The tip of a phasor (its plane or the phasor selected): the source signal follows the drag.
+        let plane = self
+            .selected_signal()
+            .map(|(_, _, a)| a.id().to_owned())
+            .or_else(|| self.selected_coordinate_system().map(|(c, _)| c.id));
+        if let Some(plane) = plane
+            && let Some(of) = self.phasor_tip_at(&plane, x, y, reach)
+        {
+            self.start_phasor_grab(plane, of, [x, y]);
+            return true;
+        }
         if let Some((shape, sig, axes)) = self.selected_signal()
             && let Some((role, at)) = signal::hit_near(
                 &shape,
@@ -1313,6 +1756,8 @@ impl Editor {
             )
             && (role != Role::Shift
                 || (sig.form != Form::Equation
+                    // A phasor is steered by its tip; shifting the arrow sideways means nothing in its plane.
+                    && signal::phasor_of(&shape).is_none()
                     && self.chart_target([x, y], 10.).as_ref() == Some(&shape.id)))
         {
             // At low zoom the last value and the arrow tip may be closer than one pen target.
@@ -1347,6 +1792,10 @@ impl Editor {
         if let Some(chart_id) = &focus {
             // Smaller reach than for a selected object, so strokes that start near a handle still draw.
             let grip_reach = reach * 0.75;
+            if let Some(of) = self.phasor_tip_at(chart_id, x, y, grip_reach) {
+                self.start_phasor_grab(chart_id.clone(), of, [x, y]);
+                return true;
+            }
             let axes = self.cached_chart(chart_id).map(|c| c.axes.clone());
             if let Some(axes) = axes {
                 if let Some((is_pole, index)) = Self::pole_zero_at(&axes, x, y, reach)
@@ -1404,6 +1853,94 @@ impl Editor {
             self.signal.drawing_in = focus;
         }
         false
+    }
+
+    /// The phasor arrows of chart `plane` that can steer their source signal: (source signal id, tip on the page).
+    fn steerable_tips(&self, plane: &str) -> Vec<(String, [f64; 2])> {
+        let Some(chart) = self.cached_chart(plane) else {
+            return Vec::new();
+        };
+        if self.read_only {
+            return Vec::new();
+        }
+        chart
+            .signals
+            .iter()
+            .filter_map(|s| {
+                let of = signal::phasor_of(s)?;
+                let sig = Signal::of(s)?;
+                let tip = *signal::sampled_points(s).last()?;
+                // Only the cached charts are looked at (painted every frame): never the whole page.
+                let steerable = self.signal.charts.as_ref().is_some_and(|(_, _, charts)| {
+                    charts.iter().flat_map(|c| c.signals.iter()).any(|src| {
+                        src.id == of
+                            && Signal::of(src).is_some_and(|g| {
+                                g.period.is_some()
+                                    && !matches!(
+                                        g.form,
+                                        Form::Equation | Form::Discrete | Form::Sampled
+                                    )
+                            })
+                    })
+                });
+                steerable.then(|| {
+                    (
+                        of.to_owned(),
+                        chart.axes.page([tip[0] + sig.t0, tip[1] + sig.base]),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn phasor_tip_at(&self, plane: &str, x: f64, y: f64, reach: f64) -> Option<String> {
+        self.steerable_tips(plane)
+            .into_iter()
+            .map(|(of, p)| (of, (p[0] - x).hypot(p[1] - y)))
+            .filter(|(_, d)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(of, _)| of)
+    }
+
+    fn start_phasor_grab(&mut self, plane: String, of: String, press: [f64; 2]) {
+        let Some(Element::Shape(source)) = self
+            .elements()
+            .iter()
+            .find(|e| e.id() == Some(of.as_str()) && !e.locked())
+            .cloned()
+        else {
+            return;
+        };
+        let Some(chart) = self.cached_chart(&plane) else {
+            return;
+        };
+        let axes = chart.axes.clone();
+        let phasor = chart
+            .signals
+            .iter()
+            .find(|s| signal::phasor_of(s) == Some(of.as_str()))
+            .cloned();
+        let current = phasor
+            .as_ref()
+            .and_then(|s| signal::sampled_points(s).last().copied())
+            .unwrap_or_else(|| axes.axis(press));
+        let name = phasor
+            .as_ref()
+            .and_then(|s| signal::equation(s))
+            .and_then(|l| l.split(" = ").next())
+            .map(|n| n.trim_start_matches("≈ ").to_owned())
+            .unwrap_or_else(|| "X".into());
+        self.signal.focus = Some(plane.clone());
+        self.signal.drag = Some(Drag::Phasor(Box::new(PhasorDrag {
+            plane,
+            of,
+            source_original: source,
+            phasor_original: phasor,
+            name,
+            grab: press,
+            current,
+            stepped: false,
+        })));
     }
 
     fn pole_zero_at(axes: &Axes, x: f64, y: f64, reach: f64) -> Option<(bool, usize)> {
@@ -1504,6 +2041,7 @@ impl Editor {
             .find(|c| c.axes.id() == chart.id)
             .map(|c| (c.signals.clone(), c.areas.clone()))
             .unwrap_or_default();
+        let riders = self.chart_tip_riders(&chart);
         self.signal.focus = Some(chart.id.clone());
         self.signal.drag = Some(Drag::Axis(Box::new(AxisDrag {
             id: chart.id.clone(),
@@ -1513,8 +2051,76 @@ impl Editor {
             chart,
             signals,
             areas,
+            riders,
             stepped: false,
         })));
+    }
+
+    /// Handwriting at the arrow tips of `chart` (`chart_grips::tip_riders`), as it is now.
+    fn chart_tip_riders(&self, chart: &Diagram) -> Vec<(AxisEnd, Element)> {
+        let Some(axes) = Axes::of(chart) else {
+            return Vec::new();
+        };
+        let elements = self.elements();
+        chart_grips::tip_riders(&axes, elements)
+            .into_iter()
+            .map(|(end, i)| (end, elements[i].clone()))
+            .collect()
+    }
+
+    /// Puts `chart` (the same chart with other ranges or another frame) in place of the old one: its signals (as they
+    /// were in `signals`) are drawn again on the new axes, the handwriting at its arrow tips (`riders`, as it was)
+    /// moves with the tips, and its filled areas refit. No undo step of its own.
+    fn reshape_chart(
+        &mut self,
+        old: &Diagram,
+        chart: &Diagram,
+        signals: &[DocShape],
+        riders: &[(AxisEnd, Element)],
+    ) {
+        let (Some(before), Some(axes)) = (Axes::of(old), Axes::of(chart)) else {
+            return;
+        };
+        let tips = |a: &Axes| Self::axis_ends(a);
+        let (from, to) = (tips(&before), tips(&axes));
+        let shift = |end: AxisEnd| {
+            let a = from.iter().find(|(e, _)| *e == end).map(|(_, p)| *p)?;
+            let b = to.iter().find(|(e, _)| *e == end).map(|(_, p)| *p)?;
+            Some((b[0] - a[0], b[1] - a[1]))
+        };
+        let moved: Vec<Element> = riders
+            .iter()
+            .filter_map(|(end, e)| {
+                let (dx, dy) = shift(*end)?;
+                let id = e.id()?.to_owned();
+                let command = kritzel_core::selection::Command::Transform {
+                    transform: kritzel_core::selection::Transform {
+                        dx,
+                        dy,
+                        ..Default::default()
+                    },
+                };
+                kritzel_core::selection::apply(std::slice::from_ref(e), &[id], &command)
+                    .ok()?
+                    .pop()
+            })
+            .collect();
+        for e in self.elements_mut().iter_mut() {
+            match e {
+                Element::Diagram(c) if c.id == chart.id => *c = chart.clone(),
+                Element::Shape(s) if s.k == signal::KIND => {
+                    if let Some(sig) = signals.iter().find(|o| o.id == s.id).and_then(Signal::of) {
+                        sig.apply(s, &axes);
+                    }
+                }
+                _ => {
+                    if let Some(m) = moved.iter().find(|m| m.id().is_some() && m.id() == e.id()) {
+                        *e = m.clone();
+                    }
+                }
+            }
+        }
+        self.refit_chart_areas(&chart.id);
     }
 
     /// The pointer moved while a handle is held: change the signal or the axes live.
@@ -1538,6 +2144,7 @@ impl Editor {
             Drag::Signal(d) => (d.axes.page(d.grab), d.stepped),
             Drag::Axis(d) => (d.grab, d.stepped),
             Drag::PoleZero(d) => (d.grab, d.stepped),
+            Drag::Phasor(d) => (d.grab, d.stepped),
         };
         let threshold = if self.signal.source == Some(Source::Touch) {
             9.
@@ -1606,24 +2213,7 @@ impl Editor {
                         self.snapshot();
                         d.stepped = true;
                     }
-                    let axes = Axes::of(&chart);
-                    let originals = &d.signals;
-                    for e in self.elements_mut().iter_mut() {
-                        match e {
-                            Element::Diagram(c) if c.id == d.id => *c = chart.clone(),
-                            Element::Shape(s) if s.k == signal::KIND => {
-                                if let (Some(axes), Some(old)) =
-                                    (&axes, originals.iter().find(|o| o.id == s.id))
-                                    && let Some(sig) = Signal::of(old)
-                                {
-                                    sig.apply(s, axes);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    let chart_id = d.id.clone();
-                    self.refit_chart_areas(&chart_id);
+                    self.reshape_chart(&d.chart, &chart, &d.signals, &d.riders);
                     self.selection_scene = None;
                     self.invalidate_shapes();
                 }
@@ -1685,9 +2275,78 @@ impl Editor {
                 }
                 Drag::PoleZero(d)
             }
+            Drag::Phasor(mut d) => {
+                self.steer_phasor(&mut d, x, y);
+                Drag::Phasor(d)
+            }
         };
         self.signal.drag = Some(drag);
         true
+    }
+
+    /// The phasor tip at page point (x, y): amplitude on the steps of the plane, angle on whole degrees and caught
+    /// at multiples of 15°. The source signal takes that phasor (`phasor::steer`, from its state before the drag, so
+    /// nothing drifts), the arrow moves at once, the formula box follows with the next refresh of the plane.
+    fn steer_phasor(&mut self, d: &mut PhasorDrag, x: f64, y: f64) {
+        let Some(axes) = self.cached_chart(&d.plane).map(|c| c.axes.clone()) else {
+            return;
+        };
+        let raw = axes.axis([x, y]);
+        let unit = axes.unit(f64::from(self.zoom), DRAG_SNAP_PX)[0].max(1e-9);
+        let amp = ((raw[0].hypot(raw[1]) / unit).round() * unit).max(unit);
+        let deg = raw[1].atan2(raw[0]).to_degrees();
+        let caught = (deg / 15.0).round() * 15.0;
+        let deg = if (deg - caught).abs() < 4.0 {
+            caught
+        } else {
+            deg.round()
+        };
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let r = |v: f64| (v * 1e9).round() / 1e9;
+        let next = [r(amp * cos), r(amp * sin)];
+        if next == d.current {
+            return;
+        }
+        let Some(sig) = Signal::of(&d.source_original).and_then(|s| {
+            kritzel_core::phasor::steer(&s, kritzel_core::transfer::Cx(next[0], next[1]))
+        }) else {
+            return;
+        };
+        let Some(source_axes) = self
+            .chart_cache()
+            .iter()
+            .find(|c| c.signals.iter().any(|s| s.id == d.of))
+            .map(|c| c.axes.clone())
+        else {
+            return;
+        };
+        if !d.stepped {
+            self.snapshot();
+            d.stepped = true;
+        }
+        d.current = next;
+        let plane_signals: Vec<String> = self
+            .cached_chart(&d.plane)
+            .map(|c| c.signals.iter().map(|s| s.id.clone()).collect())
+            .unwrap_or_default();
+        for e in self.elements_mut().iter_mut() {
+            let Element::Shape(shape) = e else { continue };
+            if shape.id == d.of {
+                sig.apply(shape, &source_axes);
+            } else if plane_signals.contains(&shape.id)
+                && signal::phasor_of(shape) == Some(d.of.as_str())
+                && let Some(arrow) = Signal::of(shape)
+            {
+                shape.extra.insert(
+                    "pts".into(),
+                    serde_json::json!([[0.0, 0.0], [next[0] - arrow.t0, next[1] - arrow.base]]),
+                );
+                arrow.apply(shape, &axes);
+            }
+        }
+        self.refit_chart_areas(source_axes.id());
+        self.selection_scene = None;
+        self.invalidate_shapes();
     }
 
     /// The chart after dragging an axis end to page point (x, y): the range changes by steps (half steps at the arrow
@@ -1779,9 +2438,16 @@ impl Editor {
                 std::iter::once(Element::Diagram(d.chart))
                     .chain(d.signals.into_iter().map(Element::Shape))
                     .chain(d.areas.into_iter().map(Element::Shape))
+                    .chain(d.riders.into_iter().map(|(_, e)| e))
                     .collect(),
             ),
             Some(Drag::PoleZero(d)) => (d.stepped, vec![Element::Diagram(d.chart)]),
+            Some(Drag::Phasor(d)) => (
+                d.stepped,
+                std::iter::once(Element::Shape(d.source_original))
+                    .chain(d.phasor_original.map(Element::Shape))
+                    .collect(),
+            ),
             None => return,
         };
         if !stepped {
@@ -1813,12 +2479,21 @@ impl Editor {
                     _ => C::ResizeVertical,
                 });
             }
-            Some(Drag::PoleZero(_)) => return Some(C::Grabbing),
+            Some(Drag::PoleZero(_) | Drag::Phasor(_)) => return Some(C::Grabbing),
             None => None,
         };
         let role = match role {
             Some(role) => role,
             None => {
+                // A phasor tip that steers its sine.
+                let plane = self
+                    .selected_signal()
+                    .map(|(_, _, a)| a.id().to_owned())
+                    .or_else(|| self.selected_coordinate_system().map(|(c, _)| c.id))
+                    .or_else(|| self.signal.focus.clone());
+                if plane.is_some_and(|p| self.phasor_tip_at(&p, x, y, reach).is_some()) {
+                    return Some(C::Grab);
+                }
                 if let Some((shape, _, axes)) = self.selected_signal() {
                     signal::hit_near(
                         &shape,
@@ -1839,6 +2514,14 @@ impl Editor {
                             self.cached_chart(id).map(|c| c.axes.clone())
                         })?;
                     let px = 1.0 / f64::from(zoom.max(0.05));
+                    // A number of the selected chart can be typed over: the text cursor says so.
+                    if self.selected_coordinate_system().is_some()
+                        && !self.read_only
+                        && chart_grips::tick_at(&axes, [x, y], px).is_some()
+                        && chart_grips::grip_at(&axes, [x, y], px, REACH_PEN).is_none()
+                    {
+                        return Some(C::Text);
+                    }
                     let grip = chart_grips::grip_at(&axes, [x, y], px, REACH_PEN)?;
                     return Some(match grip {
                         ChartGrip::Move => C::Grab,
@@ -1867,6 +2550,7 @@ impl Editor {
             Some(Drag::Signal(d)) => Some(d.axes.id().to_owned()),
             Some(Drag::Axis(d)) => Some(d.id.clone()),
             Some(Drag::PoleZero(d)) => Some(d.chart_id.clone()),
+            Some(Drag::Phasor(d)) => Some(d.plane.clone()),
             None => self
                 .signal
                 .drawing_in
@@ -1931,6 +2615,30 @@ impl Editor {
             pill(painter, th, cur + vec2(0.0, -28.0), &text);
             return;
         }
+        // A phasor tip being dragged: the arrow, its handle and its value in polar form.
+        if let Some(Drag::Phasor(d)) = dragging {
+            if let Some(chart) = self.cached_chart(&d.plane) {
+                let origin = to_screen(chart.axes.page([0.0, 0.0]));
+                let cur = to_screen(chart.axes.page(d.current));
+                painter.extend(Shape::dashed_line(
+                    &[origin, cur],
+                    Stroke::new(1.2, th.acc.gamma_multiply(0.7)),
+                    4.0,
+                    3.0,
+                ));
+                handle(cur, true, false, false);
+                let r = d.current[0].hypot(d.current[1]);
+                let deg = d.current[1].atan2(d.current[0]).to_degrees();
+                let text = format!(
+                    "{} = {}∠{}°",
+                    d.name,
+                    signal::format_value(r),
+                    signal::format_value((deg * 10.0).round() / 10.0)
+                );
+                pill(painter, th, cur + vec2(0.0, -28.0), &text);
+            }
+            return;
+        }
         // An axis end being dragged: that chart's axis handles and its range.
         if let Some(Drag::Axis(d)) = dragging {
             let Some(Element::Diagram(chart)) = self
@@ -1944,6 +2652,7 @@ impl Editor {
                 return;
             };
             paint_chart_grips(
+                self.grip_paper(),
                 painter,
                 th,
                 &to_screen,
@@ -2118,6 +2827,7 @@ impl Editor {
             // The chart's own handles stay in sight (faint): moving or resizing it does not need going back first.
             if dragging.is_none() {
                 paint_chart_grips(
+                    self.grip_paper(),
                     painter,
                     th,
                     &to_screen,
@@ -2127,6 +2837,15 @@ impl Editor {
                 );
             }
             paint_grips(&sig, &axes, active, false, self.contact(&shape.id));
+            if let Some(of) = signal::phasor_of(&shape) {
+                for (_, tip) in self
+                    .steerable_tips(axes.id())
+                    .into_iter()
+                    .filter(|(o, _)| o == of)
+                {
+                    handle(to_screen(tip), false, false, false);
+                }
+            }
             if let Some(Drag::Signal(d)) = dragging
                 && d.id == shape.id
             {
@@ -2144,6 +2863,7 @@ impl Editor {
             );
             painter.rect_filled(area, 4.0, th.acc.gamma_multiply(0.06));
             paint_chart_grips(
+                self.grip_paper(),
                 painter,
                 th,
                 &to_screen,
@@ -2156,6 +2876,34 @@ impl Editor {
                 },
             );
             let sp = &axes.geo().spec;
+            // A chart that follows another one: its source framed, a dashed line between them.
+            if let Some(source) = sp.link.as_ref().and_then(|l| self.cached_chart(&l.src)) {
+                let g = source.axes.geo();
+                let frame =
+                    Rect::from_two_pos(to_screen([g.x, g.y]), to_screen([g.x + g.w, g.y + g.h]))
+                        .expand(4.0);
+                let stroke = Stroke::new(1.2, th.acc.gamma_multiply(0.55));
+                let corners = [
+                    frame.left_top(),
+                    frame.right_top(),
+                    frame.right_bottom(),
+                    frame.left_bottom(),
+                    frame.left_top(),
+                ];
+                painter.extend(Shape::dashed_line(&corners, stroke, 5.0, 4.0));
+                let own = axes.geo();
+                let own_frame = Rect::from_two_pos(
+                    to_screen([own.x, own.y]),
+                    to_screen([own.x + own.w, own.y + own.h]),
+                );
+                let (a, b) = (frame.center(), own_frame.center());
+                let from = frame.intersects_ray_from_center(b - a);
+                let to = own_frame.intersects_ray_from_center(a - b);
+                painter.extend(Shape::dashed_line(&[from, to], stroke, 5.0, 4.0));
+            }
+            for (_, tip) in self.steerable_tips(axes.id()) {
+                handle(to_screen(tip), false, false, false);
+            }
             if sp.unit_circle {
                 for &p in &sp.poles {
                     painter.circle_stroke(
@@ -2187,6 +2935,7 @@ impl Editor {
             return;
         };
         paint_chart_grips(
+            self.grip_paper(),
             painter,
             th,
             &to_screen,
@@ -2194,6 +2943,9 @@ impl Editor {
             1.0 / f64::from(view.zoom.max(0.05)),
             GripLook::Faint,
         );
+        for (_, tip) in self.steerable_tips(chart.axes.id()) {
+            handle(to_screen(tip), false, false, true);
+        }
         if let Some(shape) = self
             .signal
             .near
@@ -2318,6 +3070,7 @@ impl Editor {
         let (pw, ph) = (page.w, page.h);
         let w = 380.0;
         let h = diagram::natural_height(&spec, w);
+        let limits = (!self.is_endless_page()).then_some((pw, ph));
         let (x, y) = at.unwrap_or_else(|| {
             let (cx, cy) = self.canvas_rect.map_or((pw / 2.0, ph / 3.0), |rect| {
                 let (x, y) = self.view(rect).to_page(rect.center());
@@ -2325,12 +3078,34 @@ impl Editor {
             });
             (cx - w / 2.0, cy - h / 2.0)
         });
+        let (x, y) = match limits {
+            Some((pw, ph)) => (
+                x.clamp(0.0, (pw - w).max(0.0)),
+                y.clamp(0.0, (ph - h).max(0.0)),
+            ),
+            None => (x, y),
+        };
         let others: Vec<geom::Bounds> = self
             .elements()
             .iter()
             .filter_map(geom::element_bounds)
             .collect();
-        let (x, y) = diagram::free_spot((x.max(0.0), y.max(0.0)), (w, h), (pw, ph), &others);
+        // Where it was asked for, else beside that place where the user looks, never on writing (user test
+        // 2026-12-19: a chart inserted on a full page landed out of sight).
+        let busy = others
+            .iter()
+            .any(|o| o.l < x + w && o.r > x && o.t < y + h && o.b > y);
+        let (x, y) = if busy {
+            let want = geom::Bounds {
+                l: x,
+                t: y,
+                r: x + w,
+                b: y + h,
+            };
+            diagram::place_beside(want, (w, h), self.visible_page_area(), limits, &others)
+        } else {
+            (x, y)
+        };
         let mut s = serde_json::Map::new();
         spec.write_into(&mut s);
         self.next_id += 1;
@@ -2920,6 +3695,12 @@ impl Editor {
             Kind::Complex => {
                 "× zeichnen = Pol, ○ = Nullstelle, ziehen verschiebt – oder H(s) eintippen"
             }
+            Kind::Phasor if spec.link.is_some() => {
+                "Die Zeiger folgen ihren Sinussignalen: ändere die Sinus, die Zeiger ziehen mit"
+            }
+            Kind::Phasor => {
+                "Zeiger entstehen aus Sinussignalen: im Zeitdiagramm „Zeigerdiagramm“ wählen"
+            }
             Kind::BodeMagnitude | Kind::BodePhase => {
                 "H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)"
             }
@@ -3115,7 +3896,11 @@ impl Editor {
 
         // Area shading / hatching toggle with live integral value when active.
         if !matches!(sig.form, Form::Dirac | Form::Discrete)
-            && !matches!(kind, Kind::BodeMagnitude | Kind::BodePhase)
+            && !matches!(
+                kind,
+                Kind::BodeMagnitude | Kind::BodePhase | Kind::Phasor | Kind::Complex
+            )
+            && !signal::has_arrow(&shape)
         {
             let cur_shade = signal::shade(&shape);
             let shade_label = if cur_shade == Shade::None {
@@ -3181,7 +3966,14 @@ impl Editor {
             Grid(i64),
             ToggleHideX,
             ToggleHideY,
+            ToggleNames,
             ToggleSketch,
+            ToggleWhite,
+            ToggleXPi,
+            ToggleXLog,
+            ToggleYImag,
+            LabelSize(f64),
+            Field(AxisField, String),
             Add(Form),
             Equation,
             AddConjPolePair,
@@ -3214,6 +4006,10 @@ impl Editor {
             "Formelbox neben dem Diagramm zeigen oder ausblenden",
         ) {
             self.set_formula_panel(&chart.id, !spec.formulas);
+        }
+        // Made from another chart: it follows that one; show it or freeze this result.
+        if let Some(link) = &spec.link {
+            self.link_button(ui, lk, th, &chart.id, link);
         }
         // A typed transfer function: H(s) in the s-plane and Bode charts, H(z) in the z-plane.
         if let Some(var) = kind.transfer_var() {
@@ -3353,7 +4149,9 @@ impl Editor {
             self.transform_chart(&chart.id, mode, None);
         }
 
-        // View: the grid as one row of segments, numbers and look as switches.
+        // View and axes in one menu that applies at once (user test 2026-12-18: "a pop-up means the UX went wrong";
+        // the modal "Achsen & Darstellung" dialog is gone): grid, numbers, background, look, then the axes with
+        // their names, ranges, steps and scales. Each change is one undo step instead of Cancel/Apply.
         let resp = sel_bar::icon_text_button(
             ui,
             &mut self.text_icons,
@@ -3361,11 +4159,13 @@ impl Editor {
             "Ansicht ▾",
             false,
             lk,
-            "Gitter, Zahlen und Aussehen",
+            "Gitter, Zahlen, Aussehen und Achsen",
         );
         let icons = &mut self.text_icons;
+        let editing = &mut self.signal.axis_edit;
+        let chart_id = chart.id.clone();
         sel_bar::menu(&resp, |ui| {
-            ui.set_min_width(280.0);
+            ui.set_min_width(320.0);
             let grid_now = match spec.grid {
                 1 => 1,
                 2 => 2,
@@ -3383,29 +4183,53 @@ impl Editor {
                 pick = Some(Pick::Grid(i as i64));
             }
             super::pointer::menu_separator(ui, th);
-            if super::pointer::menu_toggle(
-                ui,
-                icons,
-                th,
-                "mi_ShowChart",
-                "Zahlen an der x-Achse",
-                !spec.hide_x_nums,
-            )
-            .clicked()
+            // "Nur Achsen" draws no numbers: the switches say so instead of staying on.
+            let axes_only = spec.grid == 3;
+            let no_numbers = axes_only.then_some("„Nur Achsen“ zeigt keine Zahlen");
+            for (label, hidden, which) in [
+                ("Zahlen an der x-Achse", spec.hide_x_nums, Pick::ToggleHideX),
+                ("Zahlen an der y-Achse", spec.hide_y_nums, Pick::ToggleHideY),
+            ] {
+                if super::pointer::menu_toggle_ex(
+                    ui,
+                    icons,
+                    th,
+                    "mi_ShowChart",
+                    label,
+                    !hidden && !axes_only,
+                    no_numbers,
+                    0.0,
+                )
+                .clicked()
+                {
+                    pick = Some(which);
+                }
+            }
+            // Off when the names were written by hand at the arrow tips (an axis cross drawn with ink).
+            if (!spec.x_name.is_empty() || !spec.y_name.is_empty())
+                && super::pointer::menu_toggle(
+                    ui,
+                    icons,
+                    th,
+                    "mi_ShowChart",
+                    "Achsennamen",
+                    !spec.hide_x_name && !spec.hide_y_name,
+                )
+                .clicked()
             {
-                pick = Some(Pick::ToggleHideX);
+                pick = Some(Pick::ToggleNames);
             }
             if super::pointer::menu_toggle(
                 ui,
                 icons,
                 th,
-                "mi_ShowChart",
-                "Zahlen an der y-Achse",
-                !spec.hide_y_nums,
+                "mi_FormatColorFill",
+                "Weisser Hintergrund",
+                !spec.transparent,
             )
             .clicked()
             {
-                pick = Some(Pick::ToggleHideY);
+                pick = Some(Pick::ToggleWhite);
             }
             if super::pointer::menu_toggle(
                 ui,
@@ -3418,6 +4242,47 @@ impl Editor {
             .clicked()
             {
                 pick = Some(Pick::ToggleSketch);
+            }
+            super::pointer::menu_separator(ui, th);
+            super::pointer::menu_caption(ui, th, "Achsen: Name, von, bis, Schritt");
+            if let Some((field, text)) = axis_rows(ui, th, &spec, &chart_id, editing) {
+                pick = Some(Pick::Field(field, text));
+            }
+            let plain = spec.kind == 0;
+            let mut scale_toggle = |ui: &mut Ui, label: &str, on: bool, which: Pick| {
+                if super::pointer::menu_toggle(ui, icons, th, "mi_ShowChart", label, on).clicked() {
+                    pick = Some(which);
+                }
+            };
+            if plain && !spec.x_log {
+                scale_toggle(ui, "x in Vielfachen von π", spec.x_pi, Pick::ToggleXPi);
+            }
+            if !spec.x_pi {
+                scale_toggle(ui, "x logarithmisch", spec.x_log, Pick::ToggleXLog);
+            }
+            // No "y logarithmisch" here: signals, areas and grips need a linear y axis (`Axes::from_geo`).
+            if plain && !spec.unit_circle && kind != Kind::Phasor {
+                scale_toggle(
+                    ui,
+                    "y als j-Achse (komplex)",
+                    spec.y_imag,
+                    Pick::ToggleYImag,
+                );
+            }
+            let sizes = [8.0, 10.0, 12.0, 14.0];
+            let chosen = sizes
+                .iter()
+                .position(|v| (spec.label_size - v).abs() < 0.5)
+                .unwrap_or(1);
+            if let Some(i) = super::pointer::menu_segments(
+                ui,
+                th,
+                "Ziffernhöhe",
+                &["8", "10", "12", "14"],
+                chosen,
+                None,
+            ) {
+                pick = Some(Pick::LabelSize(sizes[i]));
             }
             if matches!(kind, Kind::ZPlane | Kind::Complex) {
                 super::pointer::menu_separator(ui, th);
@@ -3452,20 +4317,13 @@ impl Editor {
                 }
             }
         });
-        // Exact numbers for the axes (range, steps, names): the axes card, now with its name beside the icon.
-        if sel_bar::icon_text_button(
-            ui,
-            &mut self.text_icons,
-            "mi_Tune",
-            "Achsen",
-            false,
-            lk,
-            "Achsen und Bereich genau eingeben",
-        )
-        .clicked()
-            && let Some(dg) = self.active_diagram()
+        // A field still being typed in when the menu closed (a click beside it) is taken as it stands.
+        if !sel_bar::menu_open(&resp)
+            && let Some((id, field, text)) = self.signal.axis_edit.take()
         {
-            self.diagram_action("Achsen", &dg);
+            if id == chart.id && text.trim() != axis_field_text(&spec, field).trim() {
+                pick = pick.or(Some(Pick::Field(field, text)));
+            }
         }
 
         match pick {
@@ -3491,6 +4349,37 @@ impl Editor {
             Some(Pick::ToggleHideY) => {
                 self.change_coordinate_system(|s, _| s.hide_y_nums = !s.hide_y_nums)
             }
+            Some(Pick::ToggleNames) => self.change_coordinate_system(|s, _| {
+                let show = s.hide_x_name || s.hide_y_name;
+                s.hide_x_name = !show;
+                s.hide_y_name = !show;
+            }),
+            Some(Pick::ToggleWhite) => {
+                self.change_coordinate_system(|s, _| s.transparent = !s.transparent)
+            }
+            Some(Pick::ToggleXPi) => self.change_coordinate_system(|s, _| {
+                s.x_pi = !s.x_pi;
+                if s.x_pi {
+                    s.x = diagram::Axis {
+                        min: (s.x.min / std::f64::consts::FRAC_PI_2).floor()
+                            * std::f64::consts::FRAC_PI_2,
+                        max: (s.x.max / std::f64::consts::FRAC_PI_2).ceil()
+                            * std::f64::consts::FRAC_PI_2,
+                        step: std::f64::consts::FRAC_PI_2,
+                    };
+                    s.x_log = false;
+                    s.hide_x_nums = false;
+                }
+            }),
+            Some(Pick::ToggleXLog) => self.change_coordinate_system(|s, _| {
+                s.x_log = !s.x_log;
+                if s.x_log {
+                    s.x_pi = false;
+                }
+            }),
+            Some(Pick::ToggleYImag) => self.change_coordinate_system(|s, _| s.y_imag = !s.y_imag),
+            Some(Pick::LabelSize(v)) => self.change_coordinate_system(|s, _| s.label_size = v),
+            Some(Pick::Field(field, text)) => self.apply_axis_field(field, &text),
             Some(Pick::ToggleSketch) => {
                 let hand = spec.sketch.is_some();
                 let rough = self
@@ -3584,6 +4473,23 @@ impl Editor {
         } else {
             190.0
         };
+        // Frames of every chart of the page, so a formula box opens where it covers none of them.
+        let all_frames: Vec<(String, geom::Bounds)> = self
+            .chart_cache()
+            .iter()
+            .map(|c| {
+                let g = c.axes.geo();
+                (
+                    c.axes.id().to_owned(),
+                    geom::Bounds {
+                        l: g.x,
+                        t: g.y,
+                        r: g.x + g.w,
+                        b: g.y + g.h,
+                    },
+                )
+            })
+            .collect();
         for c in &charts {
             let geo = c.axes.geo();
             let spec = &geo.spec;
@@ -3593,9 +4499,30 @@ impl Editor {
                 if drawing || self.read_only || !self.chart_formulas || !cx.rect.contains(corner) {
                     continue;
                 }
+                // The tab never covers the selection bar (user test 2026-12-18): beside the top corner, else
+                // beside the bottom corner, else not at all while the bar is there.
+                let tab = last
+                    .iter()
+                    .find(|(id, _)| *id == chart_id)
+                    .map_or(vec2(112.0, 30.0), |(_, r)| r.size());
+                let bottom = cx
+                    .view
+                    .to_screen((geo.x + geo.w) as f32, (geo.y + geo.h) as f32)
+                    - vec2(0.0, tab.y);
+                let Some(pos) = [corner, bottom]
+                    .into_iter()
+                    .map(|p| p + vec2(6.0, 0.0))
+                    .find(|p| {
+                        self.sel_bar.is_none_or(|bar| {
+                            !bar.expand(4.0).intersects(Rect::from_min_size(*p, tab))
+                        })
+                    })
+                else {
+                    continue;
+                };
                 let area = egui::Area::new(egui::Id::unique(("formula_tab", &chart_id)))
-                    .order(egui::Order::Foreground)
-                    .fixed_pos(corner + vec2(6.0, 0.0))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(pos)
                     .constrain_to(cx.rect)
                     .show(&ctx, |ui| {
                         crate::widgets::chip(ui, th, false, "ƒ(x) Formeln")
@@ -3610,7 +4537,40 @@ impl Editor {
                 }
                 continue;
             }
-            let off = spec.formulas_at.unwrap_or([14.0, 0.0]);
+            // Without a place of its own the box sits beside the chart where it covers no other chart: right, else
+            // below, else left (user test 2026-12-18: it opened on top of the phasor plane beside it).
+            let off = spec.formulas_at.unwrap_or_else(|| {
+                let size = last
+                    .iter()
+                    .find(|(id, _)| *id == chart_id)
+                    .map_or((190.0, 120.0), |(_, r)| {
+                        (f64::from(r.width()) / zoom, f64::from(r.height()) / zoom)
+                    });
+                let frame = |g: &diagram::Geo| geom::Bounds {
+                    l: g.x,
+                    t: g.y,
+                    r: g.x + g.w,
+                    b: g.y + g.h,
+                };
+                let others: Vec<geom::Bounds> = all_frames
+                    .iter()
+                    .filter(|(id, _)| *id != chart_id)
+                    .map(|(_, b)| *b)
+                    .collect();
+                let own = frame(geo);
+                let (x, y) = diagram::place_beside(
+                    geom::Bounds {
+                        r: own.r - 18.0,
+                        l: own.l + 18.0,
+                        ..own
+                    },
+                    size,
+                    None,
+                    None,
+                    &others,
+                );
+                [x - own.r, y - own.t]
+            });
             let at = cx
                 .view
                 .to_screen((geo.x + geo.w + off[0]) as f32, (geo.y + off[1]) as f32);
@@ -3639,7 +4599,7 @@ impl Editor {
             let selected: Vec<String> = self.sel.clone();
             let mut hovered_row: Option<String> = None;
             let area = egui::Area::new(egui::Id::unique(("formula_box", &chart_id)))
-                .order(egui::Order::Foreground)
+                .order(egui::Order::Middle)
                 .fixed_pos(at)
                 .constrain_to(cx.rect.expand(400.0))
                 .show(&ctx, |ui| {
@@ -3739,7 +4699,7 @@ impl Editor {
                             let named = matches!(sig.form, Form::Sampled)
                                 && (formula.contains(" = ")
                                     || formula.contains(", ")
-                                    || kind == Kind::Complex);
+                                    || matches!(kind, Kind::Complex | Kind::Phasor));
                             let limit = if named { 44 } else { 30 };
                             let formula = if formula.chars().count() > limit {
                                 format!("{}…", formula.chars().take(limit - 1).collect::<String>())
@@ -4664,30 +5624,34 @@ impl Editor {
         out
     }
 
-    /// Creates companion coordinate system(s) beside `chart_id` with the transformed signal(s) (z-plane → h[k],
-    /// |H(Ω)| or Bode, time ↔ spectrum, two signals → Bode of H = Y/X) in one undo step. `only`: transform just this
-    /// signal of the chart.
-    fn transform_chart(&mut self, chart_id: &str, mode: TransformMode, only: Option<String>) {
+    /// Computes a transform of chart `chart_id` (or of its signal `only`): the result charts, their color and the
+    /// colors of the source signals the result curves refer to. `None` when the chart is gone.
+    fn compute_transform(
+        &mut self,
+        chart_id: &str,
+        mode: &TransformMode,
+        only: Option<&str>,
+    ) -> Option<Computed> {
         let Some(Element::Diagram(source_chart)) = self
             .elements()
             .iter()
             .find(|e| e.id() == Some(chart_id))
             .cloned()
         else {
-            return;
+            return None;
         };
-        let Some(source_axes) = Axes::of(&source_chart) else {
-            return;
-        };
+        let source_axes = Axes::of(&source_chart)?;
         let sp = source_axes.geo().spec.clone();
-        let signals: Vec<DocShape> = self
+        let all: Vec<DocShape> = self
             .chart_cache()
             .iter()
             .find(|c| c.axes.id() == chart_id)
             .map(|c| c.signals.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| only.as_ref().is_none_or(|id| *id == s.id))
+            .unwrap_or_default();
+        let signals: Vec<DocShape> = all
+            .iter()
+            .filter(|s| only.is_none_or(|id| id == s.id))
+            .cloned()
             .collect();
         let sig_refs: Vec<&DocShape> = signals.iter().collect();
         let by_id = |id: &str| signals.iter().find(|s| s.id == id);
@@ -4698,6 +5662,7 @@ impl Editor {
         let mut approximate = false;
         // Colors of the signals a result's curves refer to (`Curve::source`).
         let mut source_colors: Vec<i64> = Vec::new();
+        let mut source_ids: Vec<String> = Vec::new();
 
         // A typed formula keeps its gain; without one the poles and zeros describe the system.
         let ztf = (!sp.tf.is_empty())
@@ -4708,7 +5673,7 @@ impl Editor {
             .ok()
             .filter(|_| !sp.unit_circle)
             .or_else(|| kritzel_core::transfer::Transfer::from_roots('s', &sp.poles, &sp.zeros));
-        let results: Vec<TransformResult> = match &mode {
+        let results: Vec<TransformResult> = match mode {
             TransformMode::ZPlaneToImpulse => vec![signal_transform::zplane_to_impulse_response(
                 &sp.poles,
                 &sp.zeros,
@@ -4751,19 +5716,17 @@ impl Editor {
                     .collect()
             }
             TransformMode::Phasors { ids, pair } => {
-                // Names and colors follow the chart's own order (x₁, x₂, … like the formula box).
-                let all: Vec<DocShape> = self
-                    .chart_cache()
-                    .iter()
-                    .find(|c| c.axes.id() == chart_id)
-                    .map(|c| c.signals.clone())
-                    .unwrap_or_default();
+                // Names and colors follow the chart's own order (x₁, x₂, … like the formula box). No ids: every
+                // signal of the chart (a linked phasor plane takes in a sine drawn later).
                 let letter = if Kind::of(&sp) == Kind::Function {
                     "f"
                 } else {
                     "x"
                 };
-                let picked: Vec<&DocShape> = all.iter().filter(|s| ids.contains(&s.id)).collect();
+                let picked: Vec<&DocShape> = all
+                    .iter()
+                    .filter(|s| ids.is_empty() || ids.contains(&s.id))
+                    .collect();
                 let names: Vec<String> = picked
                     .iter()
                     .map(|s| {
@@ -4772,6 +5735,7 @@ impl Editor {
                     })
                     .collect();
                 source_colors = picked.iter().map(|s| s.c).collect();
+                source_ids = picked.iter().map(|s| s.id.clone()).collect();
                 let at = |id: &str| picked.iter().position(|s| s.id == id);
                 let pair = pair.as_ref().and_then(|(a, b)| Some((at(a)?, at(b)?)));
                 kritzel_core::control::phasor_diagram(&picked, &names, pair, &sp.x_name)
@@ -4807,7 +5771,112 @@ impl Editor {
                 _ => Vec::new(),
             },
         };
-        if results.is_empty() {
+        Some(Computed {
+            results,
+            color,
+            source_colors,
+            source_ids,
+            approximate,
+            source: source_chart,
+            sketch: sp.sketch,
+            chart_color: sp.color,
+        })
+    }
+
+    /// The curves of one result chart, on its axes.
+    fn result_shapes(
+        &mut self,
+        content: TransformedContent,
+        axes: &Axes,
+        c: &Computed,
+    ) -> Vec<DocShape> {
+        let mark = |label: String| {
+            if c.approximate {
+                format!("≈ {label}")
+            } else {
+                label
+            }
+        };
+        let mut out = Vec::new();
+        match content {
+            TransformedContent::Discrete { stems, label } => {
+                self.next_id += 1;
+                let mut sh = Signal::new(Form::Discrete, 0.0, 1.0).shape(
+                    axes,
+                    format!("sg{}-{}", now_ms(), self.next_id),
+                    "BALLPOINT",
+                    c.color,
+                    2.0,
+                );
+                Signal::set_discrete(&mut sh, axes, &stems, Some(&mark(label)));
+                out.push(sh);
+            }
+            TransformedContent::Sampled { pts, label } => {
+                self.next_id += 1;
+                let mut sh = Signal::new(Form::Sampled, 0.0, 1.0).shape(
+                    axes,
+                    format!("sg{}-{}", now_ms(), self.next_id),
+                    "BALLPOINT",
+                    c.color,
+                    2.0,
+                );
+                Signal::set_sampled(&mut sh, axes, &pts, Some(&mark(label)));
+                out.push(sh);
+            }
+            TransformedContent::Curves(list) => {
+                for curve in list {
+                    self.next_id += 1;
+                    let color = match curve.tone {
+                        signal_transform::Tone::Signal => curve
+                            .source
+                            .and_then(|i| c.source_colors.get(i).copied())
+                            .unwrap_or(c.color),
+                        signal_transform::Tone::Neutral => 0xFF455A64_u32 as i32 as i64,
+                        signal_transform::Tone::Warning => 0xFFC62828_u32 as i32 as i64,
+                    };
+                    let mut sh = Signal::new(Form::Sampled, 0.0, 1.0).shape(
+                        axes,
+                        format!("sg{}-{}", now_ms(), self.next_id),
+                        "BALLPOINT",
+                        color,
+                        2.0,
+                    );
+                    let label = (!curve.label.is_empty()).then(|| mark(curve.label.clone()));
+                    Signal::set_sampled(&mut sh, axes, &curve.pts, label.as_deref());
+                    signal::set_curve_extras(&mut sh, curve.arrow, &curve.rows);
+                    if let Some(id) = curve.phasor_of.and_then(|i| c.source_ids.get(i)) {
+                        signal::set_phasor_of(&mut sh, id);
+                    }
+                    if curve.dashed {
+                        sh.d = Some(1);
+                    }
+                    out.push(sh);
+                }
+            }
+            TransformedContent::Signals(list) => {
+                for sig in list {
+                    self.next_id += 1;
+                    out.push(sig.shape(
+                        axes,
+                        format!("sg{}-{}", now_ms(), self.next_id),
+                        "BALLPOINT",
+                        c.color,
+                        2.0,
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// Creates companion coordinate system(s) beside `chart_id` with the transformed signal(s) (z-plane → h[k],
+    /// |H(Ω)| or Bode, time ↔ spectrum, two signals → Bode of H = Y/X) in one undo step. `only`: transform just this
+    /// signal of the chart. The new charts stay linked to their source (`chart_link`): when it changes, they follow.
+    fn transform_chart(&mut self, chart_id: &str, mode: TransformMode, only: Option<String>) {
+        let Some(computed) = self.compute_transform(chart_id, &mode, only.as_deref()) else {
+            return;
+        };
+        if computed.results.is_empty() {
             self.pending_toast = Some(
                 if matches!(mode, TransformMode::TransferBode { .. }) {
                     "Der Eingang hat zu wenig Inhalt für H = Y/X."
@@ -4825,8 +5894,11 @@ impl Editor {
             );
             return;
         }
+        let source_chart = computed.source.clone();
+        let link = self.new_link(chart_id, &mode, only.as_deref());
 
         // Sizes of the new charts, stacked (Bode: magnitude above phase).
+        let results = &computed.results;
         let w = source_chart.w.clamp(320.0, 440.0);
         let gap = 24.0;
         let heights: Vec<f64> = results
@@ -4834,7 +5906,7 @@ impl Editor {
             .map(|r| {
                 let cap = if results.len() > 1 { 240.0 } else { 320.0 };
                 let mut spec = r.spec.clone();
-                spec.sketch = sp.sketch;
+                spec.sketch = computed.sketch;
                 diagram::natural_height(&spec, w).clamp(170.0, cap)
             })
             .collect();
@@ -4852,44 +5924,18 @@ impl Editor {
             _ => (w, heights),
         };
         let h: f64 = heights.iter().sum::<f64>() + gap * (heights.len() as f64 - 1.0);
-        let page = self.page_ref();
-        let (pw, ph) = (page.w, page.h);
-        // Prefer directly to the right of the source chart (classic side-by-side time ↔ frequency view).
-        let want = (source_chart.x + source_chart.w + 36.0, source_chart.y);
-        let others: Vec<geom::Bounds> = self
-            .elements()
-            .iter()
-            .filter_map(geom::element_bounds)
-            .collect();
-        let (x, mut y) = if want.0 + w <= pw || self.is_endless_page() {
-            let busy = others
-                .iter()
-                .any(|o| o.l < want.0 + w && o.r > want.0 && o.t < want.1 + h && o.b > want.1);
-            if !busy {
-                want
-            } else {
-                diagram::free_spot(
-                    want,
-                    (w, h),
-                    (pw.max(want.0 + w + 40.0), ph.max(want.1 + h + 40.0)),
-                    &others,
-                )
-            }
-        } else {
-            diagram::free_spot(
-                (source_chart.x, source_chart.y + source_chart.h + 32.0),
-                (w, h),
-                (pw, ph),
-                &others,
-            )
-        };
+        let (x, mut y) = self.result_spot(&source_chart, (w, h));
 
         let mut created: Vec<Element> = Vec::new();
         let mut first_chart = None;
-        for (res, ch) in results.into_iter().zip(heights) {
+        let results = computed.results.clone();
+        for (part, (res, ch)) in results.into_iter().zip(heights).enumerate() {
             let mut new_spec = res.spec;
-            new_spec.sketch = sp.sketch;
-            new_spec.color = sp.color;
+            new_spec.sketch = computed.sketch;
+            new_spec.color = computed.chart_color;
+            new_spec.link = link
+                .clone()
+                .map(|l| kritzel_core::chart_link::Link { part, ..l });
             let mut s_map = serde_json::Map::new();
             new_spec.write_into(&mut s_map);
             self.next_id += 1;
@@ -4910,79 +5956,8 @@ impl Editor {
             };
             first_chart.get_or_insert(new_chart_id);
             created.push(Element::Diagram(new_diagram));
-            let mark = |label: String| {
-                if approximate {
-                    format!("≈ {label}")
-                } else {
-                    label
-                }
-            };
-            match res.content {
-                TransformedContent::Discrete { stems, label } => {
-                    self.next_id += 1;
-                    let mut sh = Signal::new(Form::Discrete, 0.0, 1.0).shape(
-                        &new_axes,
-                        format!("sg{}-{}", now_ms(), self.next_id),
-                        "BALLPOINT",
-                        color,
-                        2.0,
-                    );
-                    Signal::set_discrete(&mut sh, &new_axes, &stems, Some(&mark(label)));
-                    created.push(Element::Shape(sh));
-                }
-                TransformedContent::Sampled { pts, label } => {
-                    self.next_id += 1;
-                    let mut sh = Signal::new(Form::Sampled, 0.0, 1.0).shape(
-                        &new_axes,
-                        format!("sg{}-{}", now_ms(), self.next_id),
-                        "BALLPOINT",
-                        color,
-                        2.0,
-                    );
-                    Signal::set_sampled(&mut sh, &new_axes, &pts, Some(&mark(label)));
-                    created.push(Element::Shape(sh));
-                }
-                TransformedContent::Curves(list) => {
-                    for curve in list {
-                        self.next_id += 1;
-                        let c = match curve.tone {
-                            signal_transform::Tone::Signal => curve
-                                .source
-                                .and_then(|i| source_colors.get(i).copied())
-                                .unwrap_or(color),
-                            signal_transform::Tone::Neutral => 0xFF455A64_u32 as i32 as i64,
-                            signal_transform::Tone::Warning => 0xFFC62828_u32 as i32 as i64,
-                        };
-                        let mut sh = Signal::new(Form::Sampled, 0.0, 1.0).shape(
-                            &new_axes,
-                            format!("sg{}-{}", now_ms(), self.next_id),
-                            "BALLPOINT",
-                            c,
-                            2.0,
-                        );
-                        let label = (!curve.label.is_empty()).then(|| mark(curve.label.clone()));
-                        Signal::set_sampled(&mut sh, &new_axes, &curve.pts, label.as_deref());
-                        signal::set_curve_extras(&mut sh, curve.arrow, &curve.rows);
-                        if curve.dashed {
-                            sh.d = Some(1);
-                        }
-                        created.push(Element::Shape(sh));
-                    }
-                }
-                TransformedContent::Signals(list) => {
-                    for sig in list {
-                        self.next_id += 1;
-                        let sh = sig.shape(
-                            &new_axes,
-                            format!("sg{}-{}", now_ms(), self.next_id),
-                            "BALLPOINT",
-                            color,
-                            2.0,
-                        );
-                        created.push(Element::Shape(sh));
-                    }
-                }
-            }
+            let shapes = self.result_shapes(res.content, &new_axes, &computed);
+            created.extend(shapes.into_iter().map(Element::Shape));
         }
         let Some(first) = first_chart else {
             return;
@@ -4990,6 +5965,328 @@ impl Editor {
         self.snapshot();
         self.elements_mut().extend(created);
         self.sel = vec![first];
+        self.selection_scene = None;
+        self.dirty = true;
+        self.invalidate_shapes();
+    }
+
+    /// The part of the page in the window (page points), if the canvas has been laid out.
+    fn visible_page_area(&self) -> Option<geom::Bounds> {
+        let rect = self.canvas_rect?;
+        let view = self.view(rect);
+        let (l, t) = view.to_page(rect.min);
+        let (r, b) = view.to_page(rect.max);
+        Some(geom::Bounds {
+            l: f64::from(l),
+            t: f64::from(t),
+            r: f64::from(r),
+            b: f64::from(b),
+        })
+    }
+
+    /// Where a result chart of `size` made from `source` goes: beside it in the window, never on another chart
+    /// (`diagram::place_beside`).
+    fn result_spot(&self, source: &Diagram, size: (f64, f64)) -> (f64, f64) {
+        let page = self.page_ref();
+        let limits = (!self.is_endless_page()).then_some((page.w, page.h));
+        let others: Vec<geom::Bounds> = self
+            .elements()
+            .iter()
+            .filter_map(geom::element_bounds)
+            .collect();
+        let bounds = geom::Bounds {
+            l: source.x,
+            t: source.y,
+            r: source.x + source.w,
+            b: source.y + source.h,
+        };
+        diagram::place_beside(bounds, size, self.visible_page_area(), limits, &others)
+    }
+
+    /// The bar button of a chart that follows another one: "↔ x(t)"; its menu selects the source or freezes the
+    /// result ("Verbindung lösen", one undo step: the chart keeps what it shows and no longer follows).
+    fn link_button(
+        &mut self,
+        ui: &mut Ui,
+        lk: sel_bar::Look,
+        th: &Theme,
+        chart_id: &str,
+        link: &kritzel_core::chart_link::Link,
+    ) {
+        let source = self
+            .cached_chart(&link.src)
+            .map(|c| c.axes.geo().spec.clone());
+        let name = source.as_ref().map(|sp| {
+            if sp.y_name.is_empty() {
+                crate::i18n::tx(Kind::of(sp).short()).to_owned()
+            } else {
+                sp.y_name.clone()
+            }
+        });
+        let label = match &name {
+            Some(n) => format!("↔ {n} ▾"),
+            None => format!("↔ {} ▾", crate::i18n::t("Quelle fehlt")),
+        };
+        let resp = sel_bar::text_button(
+            ui,
+            0.,
+            egui::RichText::new(label),
+            true,
+            lk,
+            "Folgt dem Diagramm, aus dem es entstand",
+        );
+        enum Act {
+            Show,
+            Freeze,
+        }
+        let mut act = None;
+        sel_bar::menu(&resp, |ui| {
+            ui.set_min_width(260.0);
+            super::pointer::menu_caption(
+                ui,
+                th,
+                if name.is_some() {
+                    "Ändert sich mit seiner Quelle"
+                } else {
+                    "Die Quelle ist nicht mehr auf dieser Seite"
+                },
+            );
+            if name.is_some()
+                && crate::widgets::detail_row(
+                    ui,
+                    th,
+                    "Quelle zeigen",
+                    "wählt das Diagramm, aus dem es entstand",
+                    &[],
+                    false,
+                    true,
+                )
+                .clicked()
+            {
+                act = Some(Act::Show);
+                ui.close();
+            }
+            if crate::widgets::detail_row(
+                ui,
+                th,
+                "Verbindung lösen",
+                "behält das Ergebnis, folgt nicht mehr",
+                &[],
+                false,
+                true,
+            )
+            .clicked()
+            {
+                act = Some(Act::Freeze);
+                ui.close();
+            }
+        });
+        match act {
+            Some(Act::Show) => {
+                self.sel = vec![link.src.clone()];
+                self.sel_bar = None;
+                self.selection_scene = None;
+            }
+            Some(Act::Freeze) => {
+                let id = chart_id.to_owned();
+                if self.sel.first() != Some(&id) {
+                    self.sel = vec![id];
+                }
+                self.change_coordinate_system(|s, _| s.link = None);
+            }
+            None => {}
+        }
+    }
+
+    /// Takes a typed axes field of the "Ansicht" menu (one undo step); a value that does not fit says why.
+    fn apply_axis_field(&mut self, field: AxisField, text: &str) {
+        let Some((chart, _)) = self.selected_coordinate_system() else {
+            return;
+        };
+        match with_axis_field(&Spec::from_map(&chart.s), field, text) {
+            Ok(next) => self.change_coordinate_system(|s, d| {
+                *s = next;
+                // Planes keep one scale on both axes, so circles stay circles.
+                if s.y_imag
+                    && !s.y_log
+                    && !s.x_log
+                    && let Some(h) = diagram::equal_scale_height(s, d.w)
+                {
+                    d.h = h;
+                }
+            }),
+            Err(why) => self.pending_toast = Some(why.into()),
+        }
+    }
+
+    /// The link a result of `mode` on chart `chart_id` keeps to it, with the fingerprint of the source now.
+    fn new_link(
+        &mut self,
+        chart_id: &str,
+        mode: &TransformMode,
+        only: Option<&str>,
+    ) -> Option<kritzel_core::chart_link::Link> {
+        let (mut ids, pair) = match mode {
+            TransformMode::TransferBode { input, output } => (
+                vec![input.clone(), output.clone()],
+                Some((input.clone(), output.clone())),
+            ),
+            TransformMode::Phasors { ids, pair } => (ids.clone(), pair.clone()),
+            _ => (only.map(str::to_owned).into_iter().collect(), None),
+        };
+        // Phasors of every sine of the chart: a sine drawn in later joins them.
+        if let TransformMode::Phasors { pair: None, .. } = mode {
+            let periodic: Vec<String> = self
+                .cached_chart(chart_id)
+                .map(|c| {
+                    c.signals
+                        .iter()
+                        .filter(|s| kritzel_core::phasor::Phasor::of(s).is_some())
+                        .map(|s| s.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if periodic.iter().all(|id| ids.contains(id)) {
+                ids.clear();
+            }
+        }
+        let mut link = kritzel_core::chart_link::Link {
+            src: chart_id.to_owned(),
+            mode: mode.key().to_owned(),
+            ids,
+            pair,
+            part: 0,
+            fp: 0,
+        };
+        link.fp = self.link_fingerprint(&link)?;
+        Some(link)
+    }
+
+    /// The fingerprint of what a link reads from its source chart now (`None` when the source is not on the page).
+    fn link_fingerprint(&mut self, link: &kritzel_core::chart_link::Link) -> Option<u64> {
+        let chart = self
+            .chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == link.src)?;
+        let wanted = |id: &str| {
+            link.ids.is_empty()
+                || link.ids.iter().any(|i| i == id)
+                || link.pair.as_ref().is_some_and(|(a, b)| a == id || b == id)
+        };
+        let signals: Vec<&DocShape> = chart.signals.iter().filter(|s| wanted(&s.id)).collect();
+        Some(kritzel_core::chart_link::fingerprint(
+            &chart.axes.geo().spec,
+            &signals,
+        ))
+    }
+
+    /// Once per change of the page (never per frame, never while a stroke runs): every chart made by a transform
+    /// whose source changed is computed again and its curves are replaced in place (user test 2026-12-18: "both
+    /// hang on the same function"). While a handle is dragged at most every 100 ms. No undo step of its own: the
+    /// result belongs to the change of its source, and undo brings both back.
+    pub(super) fn follow_links(&mut self, ctx: &egui::Context) {
+        let fresh = self
+            .signal
+            .links_seen
+            .as_ref()
+            .is_some_and(|(page, generation)| {
+                *generation == self.shapes_gen && *page == self.page_ref().id
+            });
+        if fresh || self.read_only || self.drawing() {
+            return;
+        }
+        let now = now_ms().max(0) as u64;
+        if self.signal.drag.is_some() && now < self.signal.links_at + 100 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(
+                self.signal.links_at + 100 - now,
+            ));
+            return;
+        }
+        let page = self.page_ref().id.clone();
+        let linked: Vec<(String, kritzel_core::chart_link::Link)> = self
+            .chart_cache()
+            .iter()
+            .filter_map(|c| Some((c.axes.id().to_owned(), c.axes.geo().spec.link.clone()?)))
+            .collect();
+        self.signal.links_seen = Some((page, self.shapes_gen));
+        for (id, link) in linked {
+            if let Some(fp) = self.link_fingerprint(&link)
+                && fp != link.fp
+            {
+                self.refresh_linked(&id, &link, fp);
+                self.signal.links_at = now;
+            }
+        }
+    }
+
+    /// Computes the linked chart `derived_id` again from its source and puts the new curves in place of the old
+    /// ones: same frame and place, its own look, colors and line styles (`chart_link::follow_spec`, `restyle`).
+    fn refresh_linked(&mut self, derived_id: &str, link: &kritzel_core::chart_link::Link, fp: u64) {
+        let Some(mode) = TransformMode::from_link(link) else {
+            return;
+        };
+        let Some(Element::Diagram(derived)) = self
+            .elements()
+            .iter()
+            .find(|e| e.id() == Some(derived_id))
+            .cloned()
+        else {
+            return;
+        };
+        let old_shapes: Vec<DocShape> = self
+            .chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == derived_id)
+            .map(|c| c.signals.clone())
+            .unwrap_or_default();
+        let only = match mode {
+            TransformMode::TimeToSpectrum | TransformMode::SpectrumToTime => {
+                link.ids.first().cloned()
+            }
+            _ => None,
+        };
+        let Some(mut computed) = self.compute_transform(&link.src, &mode, only.as_deref()) else {
+            return;
+        };
+        let old_spec = Spec::from_map(&derived.s);
+        if link.part >= computed.results.len() {
+            // Nothing to show from the source now (a signal gone, no sine left): the last result stays.
+            self.edit_chart_quietly(derived_id, |s| {
+                if let Some(l) = &mut s.link {
+                    l.fp = fp;
+                }
+            });
+            return;
+        }
+        let res = computed.results.swap_remove(link.part);
+        let mut spec = kritzel_core::chart_link::follow_spec(&old_spec, &res.spec);
+        if let Some(l) = &mut spec.link {
+            l.fp = fp;
+        }
+        let mut chart = derived.clone();
+        if (spec.x != old_spec.x || spec.y != old_spec.y)
+            && spec.y_imag
+            && let Some(h) = diagram::equal_scale_height(&spec, chart.w)
+        {
+            chart.h = h;
+        }
+        spec.write_into(&mut chart.s);
+        let Some(axes) = Axes::of(&chart) else {
+            return;
+        };
+        let mut shapes = self.result_shapes(res.content, &axes, &computed);
+        let old_refs: Vec<&DocShape> = old_shapes.iter().collect();
+        kritzel_core::chart_link::restyle(&old_refs, &mut shapes);
+        let old_ids: std::collections::HashSet<String> =
+            old_shapes.iter().map(|s| s.id.clone()).collect();
+        let elements = self.elements_mut();
+        elements.retain(|e| !matches!(e, Element::Shape(s) if old_ids.contains(&s.id)));
+        let Some(at) = elements.iter().position(|e| e.id() == Some(derived_id)) else {
+            return;
+        };
+        elements[at] = Element::Diagram(chart);
+        elements.splice(at + 1..at + 1, shapes.into_iter().map(Element::Shape));
+        self.refit_chart_areas(derived_id);
         self.selection_scene = None;
         self.dirty = true;
         self.invalidate_shapes();
@@ -5154,9 +6451,26 @@ impl Editor {
         let Some(b) = geom::element_bounds(last) else {
             return false;
         };
-        if !curve && (b.r - b.l).max(b.b - b.t) * f64::from(self.zoom) < 60. {
-            return false;
-        }
+        // A small stroke may still belong to hand-drawn axes (an arrowhead, a tick, an axis name): only the axes
+        // are looked for then, among the newest few elements, and the page's charts only when there are some.
+        // Most strokes are handwriting: this keeps their lift-off free of work that grows with the page.
+        let small = !curve && (b.r - b.l).max(b.b - b.t) * f64::from(self.zoom) < 60.;
+        let early = if small {
+            if !self.chart_suggestions {
+                return false;
+            }
+            let elements = self.elements();
+            let recent: Vec<&Element> = elements
+                [elements.len().saturating_sub(chart_proposal::RECENT)..]
+                .iter()
+                .collect();
+            let Some(proposal) = chart_proposal::axes_recent(&recent, self.zoom.into()) else {
+                return false;
+            };
+            Some(proposal)
+        } else {
+            None
+        };
         let (x, y) = b.center();
         let axes = self
             .chart_cache()
@@ -5191,30 +6505,53 @@ impl Editor {
         if !self.chart_suggestions {
             return false;
         }
-        let Some(proposal) =
-            chart_proposal::propose(last, self.elements().iter().rev().nth(1), self.zoom.into())
-        else {
-            return false;
+        let proposal = match early {
+            Some(proposal) => proposal,
+            None => {
+                let elements = self.elements();
+                let recent: Vec<&Element> = elements
+                    [elements.len().saturating_sub(chart_proposal::RECENT)..]
+                    .iter()
+                    .collect();
+                let Some(proposal) = chart_proposal::propose_recent(&recent, self.zoom.into())
+                else {
+                    return false;
+                };
+                proposal
+            }
         };
-        let count = if proposal.signal.is_some() { 1 } else { 2 };
         let ids = self
             .elements()
             .iter()
             .rev()
-            .take(count)
+            .take(proposal.count)
             .filter_map(Element::id)
             .map(str::to_owned)
             .collect();
+        // Hand-drawn axes: the offer stands above the whole drawing, not above the last stroke.
+        let at = if proposal.signal.is_some() {
+            [x, b.t]
+        } else {
+            let c = &proposal.chart;
+            [c.x + c.w / 2., c.y]
+        };
         self.signal.offer = Some(ChartOffer {
             proposal,
             page: self.page_ref().id.clone(),
             ids,
             undo: self.undo.len(),
             until: now + OFFER_MS,
-            at: [x, b.t],
+            at,
             kind: None,
         });
         true
+    }
+
+    /// The paper of the current page as shown, for the chart grips drawn on it.
+    fn grip_paper(&self) -> Color32 {
+        self.paper_shown(super::paint::paper_fill(
+            kritzel_core::page_template::paper(self.page_ref()),
+        ))
     }
 
     fn valid_chart_offer(&self, now: u64) -> bool {
@@ -5394,12 +6731,38 @@ impl Editor {
         };
         let mut selected = chart.id.clone();
         let mut result = vec![Element::Diagram(chart)];
-        if let Some(sig) = wave_sig.or(o.proposal.signal) {
-            let sig = signal_domain::scaled(sig, scale);
-            let Some(mut shape) = self
+        // The drawn wave itself, or the waves drawn between hand-drawn axes (oldest first).
+        let count = o.ids.len();
+        let newest = self.elements().len().saturating_sub(count);
+        let sources: Vec<(Element, Signal)> = match wave_sig.or(o.proposal.signal) {
+            Some(sig) => self
                 .elements()
                 .last()
-                .and_then(|s| kritzel_core::chart_proposal::as_signal(s, sig, &axes))
+                .map(|e| (e.clone(), sig))
+                .into_iter()
+                .collect(),
+            None => self.elements()[newest..]
+                .iter()
+                .filter_map(|e| {
+                    let id = e.id()?;
+                    let (_, sig) = o.proposal.inside.iter().find(|(i, _)| i == id)?;
+                    Some((e.clone(), *sig))
+                })
+                .collect(),
+        };
+        // Labels written at the axes stay as they are, above the chart.
+        let kept: Vec<Element> = self.elements()[newest..]
+            .iter()
+            .filter(|e| {
+                e.id()
+                    .is_some_and(|id| o.proposal.keep.iter().any(|k| k == id))
+            })
+            .cloned()
+            .collect();
+        let single = o.proposal.signal.is_some();
+        for (source, sig) in sources {
+            let sig = signal_domain::scaled(sig, scale);
+            let Some(mut shape) = kritzel_core::chart_proposal::as_signal(&source, sig, &axes)
             else {
                 return;
             };
@@ -5415,13 +6778,16 @@ impl Editor {
                 Signal::set_discrete(&mut seq, &axes, &stems, Some("x[k]"));
                 shape = seq;
             }
-            selected = shape.id.clone();
+            if single {
+                selected = shape.id.clone();
+            }
             result.push(Element::Shape(shape));
         }
         self.snapshot();
         let elements = self.elements_mut();
         elements.truncate(elements.len() - o.ids.len());
         elements.extend(result);
+        elements.extend(kept);
         self.sel = vec![selected];
         self.keep_ink = None;
         self.selection_scene = None;
@@ -5523,6 +6889,174 @@ impl Editor {
 }
 
 /// The message under an entry that could not be taken.
+/// The text an axes field of the "Ansicht" menu shows for `spec`: names as they are, numbers in the axis' own
+/// way (multiples of π on a π axis, the value itself, not its exponent, on a logarithmic one).
+fn axis_field_text(spec: &Spec, field: AxisField) -> String {
+    let num = |axis: diagram::Axis, v: f64, pi: bool, log: bool| {
+        if pi {
+            diagram::format_pi(v, axis.step)
+        } else if log {
+            signal::format_value(10f64.powf(v))
+        } else {
+            signal::format_value(v)
+        }
+    };
+    let (x, y) = (spec.x, spec.y);
+    match field {
+        AxisField::XName => spec.x_name.clone(),
+        AxisField::YName => spec.y_name.clone(),
+        AxisField::XMin => num(x, x.min, spec.x_pi, spec.x_log),
+        AxisField::XMax => num(x, x.max, spec.x_pi, spec.x_log),
+        AxisField::XStep => num(x, x.step, spec.x_pi, false),
+        AxisField::YMin => num(y, y.min, false, spec.y_log),
+        AxisField::YMax => num(y, y.max, false, spec.y_log),
+        AxisField::YStep => num(y, y.step, false, false),
+        AxisField::Marks => spec.format_x_marks(),
+    }
+}
+
+/// Spec after typing `text` into an axes field, or why it does not fit.
+fn with_axis_field(spec: &Spec, field: AxisField, text: &str) -> Result<Spec, &'static str> {
+    let mut s = spec.clone();
+    let text = text.trim();
+    let value = |log: bool| -> Result<f64, &'static str> {
+        let v = number_value(text).ok_or("Das ist keine Zahl")?;
+        if log {
+            if v <= 0.0 {
+                return Err("Eine logarithmische Achse braucht Zahlen über 0");
+            }
+            Ok(v.log10())
+        } else {
+            Ok(v)
+        }
+    };
+    let too_many = |a: diagram::Axis| (a.max - a.min) / a.step > 200.0;
+    match field {
+        AxisField::XName => s.x_name = text.to_owned(),
+        AxisField::YName => s.y_name = text.to_owned(),
+        AxisField::XMin | AxisField::XMax | AxisField::YMin | AxisField::YMax => {
+            let horizontal = matches!(field, AxisField::XMin | AxisField::XMax);
+            let log = if horizontal { s.x_log } else { s.y_log };
+            let v = value(log)?;
+            let axis = if horizontal { &mut s.x } else { &mut s.y };
+            if matches!(field, AxisField::XMin | AxisField::YMin) {
+                axis.min = v;
+            } else {
+                axis.max = v;
+            }
+            if axis.max <= axis.min {
+                return Err("„von“ muss kleiner als „bis“ sein");
+            }
+            if too_many(*axis) {
+                return Err("So viele Schritte passen nicht auf die Achse");
+            }
+        }
+        AxisField::XStep | AxisField::YStep => {
+            let v = value(false)?;
+            if v <= 0.0 {
+                return Err("Der Schritt muss grösser als 0 sein");
+            }
+            let axis = if field == AxisField::XStep {
+                &mut s.x
+            } else {
+                &mut s.y
+            };
+            axis.step = v;
+            if too_many(*axis) {
+                return Err("So viele Schritte passen nicht auf die Achse");
+            }
+        }
+        AxisField::Marks => {
+            let parsed = Spec::parse_x_marks(text, s.x.min, s.x.max);
+            if !parsed.is_empty() && s.x_marks.is_empty() {
+                s.hide_x_nums = true;
+            }
+            s.x_marks = parsed;
+        }
+    }
+    Ok(s)
+}
+
+/// The axes rows of the "Ansicht" menu: per axis its name, from, to and step as small fields that take effect when
+/// the field is left (Enter, Tab or a click elsewhere), and the symbolic x marks. Returns a field whose text
+/// changed.
+fn axis_rows(
+    ui: &mut Ui,
+    th: &Theme,
+    spec: &Spec,
+    chart_id: &str,
+    editing: &mut Option<(String, AxisField, String)>,
+) -> Option<(AxisField, String)> {
+    let mut out = None;
+    let mut field = |ui: &mut Ui, f: AxisField, hint: &str, w: f32| {
+        let shown = axis_field_text(spec, f);
+        let active = editing
+            .as_ref()
+            .is_some_and(|(c, g, _)| c == chart_id && *g == f);
+        let mut text = match editing {
+            Some((_, _, t)) if active => t.clone(),
+            _ => shown.clone(),
+        };
+        let r = crate::widgets::text_field(ui, th, &mut text, hint, w);
+        if r.has_focus() {
+            *editing = Some((chart_id.to_owned(), f, text));
+        } else if active {
+            *editing = None;
+            if text.trim() != shown.trim() {
+                out = Some((f, text));
+            }
+        }
+    };
+    let caption = |ui: &mut Ui, text: &str| {
+        let (r, _) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::hover());
+        ui.painter().text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            font(13.0, W::Semi),
+            th.muted,
+        );
+    };
+    for (axis, name, min, max, step, log) in [
+        (
+            "x",
+            AxisField::XName,
+            AxisField::XMin,
+            AxisField::XMax,
+            AxisField::XStep,
+            spec.x_log,
+        ),
+        (
+            "y",
+            AxisField::YName,
+            AxisField::YMin,
+            AxisField::YMax,
+            AxisField::YStep,
+            spec.y_log,
+        ),
+    ] {
+        crate::widgets::row(ui, |ui| {
+            ui.add_space(6.0);
+            caption(ui, axis);
+            field(ui, name, if axis == "x" { "t" } else { "x(t)" }, 70.0);
+            field(ui, min, "von", 62.0);
+            field(ui, max, "bis", 62.0);
+            if !log {
+                field(ui, step, "Δ", 54.0);
+            }
+        });
+    }
+    if spec.kind == 0 && !spec.x_log {
+        crate::widgets::row(ui, |ui| {
+            ui.add_space(6.0);
+            caption(ui, "x");
+            let w = ui.available_width() - 8.0;
+            field(ui, AxisField::Marks, "Marken: -fc, 0, fc, fs/2", w);
+        });
+    }
+    out
+}
+
 fn entry_error(kind: Field) -> &'static str {
     match kind {
         Field::Equation => "Formel prüfen – kein sichtbarer Graph",
@@ -5651,8 +7185,8 @@ fn signal_name(shape: &DocShape) -> String {
     };
     match sig.form {
         Form::Sampled | Form::Discrete => signal::equation(shape)
-            .filter(|l| l.chars().count() <= 12)
-            .map_or_else(|| crate::i18n::tx(sig.form.label()), str::to_owned),
+            .and_then(curve_name)
+            .unwrap_or_else(|| crate::i18n::tx(sig.form.label()).to_owned()),
         Form::Equation => crate::i18n::t("Gleichung").to_owned(),
         Form::Line if sig.height.abs() < 1e-9 => crate::i18n::t("Konstante").to_owned(),
         Form::Line if sig.from.is_some() || sig.to.is_some() => {
@@ -5660,6 +7194,33 @@ fn signal_name(shape: &DocShape) -> String {
         }
         form => crate::i18n::tx(form.label()),
     }
+}
+
+/// The short name of a computed curve from its formula (user test 2026-12-18: a phasor was called "Spektrum /
+/// Kurve"): a short formula as it is; otherwise what stands before its first " = ": a capital with an index is a
+/// phasor ("Zeiger X₁"), an angle difference a phase shift, a sum of phasors the sum.
+fn curve_name(label: &str) -> Option<String> {
+    let label = label.trim_start_matches("≈ ");
+    if label.chars().count() <= 12 {
+        return Some(label.to_owned());
+    }
+    let head = label.split(" = ").next()?.trim();
+    let phasor = |t: &str| {
+        let mut c = t.chars();
+        c.next().is_some_and(char::is_uppercase)
+            && c.clone().next().is_some()
+            && c.all(|ch| ('₀'..='₉').contains(&ch))
+    };
+    if phasor(head) {
+        return Some(format!("{} {head}", crate::i18n::t("Zeiger")));
+    }
+    if head.starts_with('∠') {
+        return Some(crate::i18n::t("Phasenverschiebung").to_owned());
+    }
+    if head.split(" + ").count() > 1 && head.split(" + ").all(phasor) {
+        return Some(crate::i18n::t("Summenzeiger").to_owned());
+    }
+    (head.chars().count() <= 14 && head != label).then(|| head.to_owned())
 }
 
 /// Remaps references from `old_id` to `new_id` inside every filled area of `chart_id` (when drawing over a curve
@@ -5847,7 +7408,11 @@ enum GripLook {
 
 /// The handles of a coordinate system (`kritzel_core::chart_grips`), each drawn as what it does: a four-way arrow to
 /// move, a diagonal arrow to change the size, a double arrow along the axis at each axis end.
+///
+/// They sit on the paper, not on the app's surface: filled with the paper's color, outline and icon in an accent
+/// that stands out from it. A dark app theme on light paper showed them as grey blobs (user test 2026-12-18).
 fn paint_chart_grips(
+    paper: Color32,
     painter: &egui::Painter,
     th: &Theme,
     to_screen: &dyn Fn([f64; 2]) -> Pos2,
@@ -5859,7 +7424,8 @@ fn paint_chart_grips(
         return;
     }
     let tablet = cfg!(target_os = "android");
-    let alpha = if look == GripLook::Faint { 0.62 } else { 1.0 };
+    let alpha = if look == GripLook::Faint { 0.8 } else { 1.0 };
+    let accent = accent_on(th.acc, paper);
     for (grip, at) in chart_grips::grips(axes, px) {
         // While an axis end is dragged only the axis handles show.
         if matches!(look, GripLook::Dragging(ChartGrip::Axis(_)))
@@ -5870,14 +7436,11 @@ fn paint_chart_grips(
         let c = to_screen(at);
         let active = look == GripLook::Dragging(grip);
         let (fill, ink) = if active {
-            (th.acc, th.onacc)
+            (accent, paper)
         } else {
-            (
-                th.surface.gamma_multiply(0.96 * alpha),
-                th.acc.gamma_multiply(alpha),
-            )
+            (paper.gamma_multiply(0.92), accent.gamma_multiply(alpha))
         };
-        let edge = Stroke::new(1.5, th.acc.gamma_multiply(alpha));
+        let edge = Stroke::new(1.6, accent.gamma_multiply(alpha));
         let arrow = |from: Pos2, to: Pos2, w: f32| {
             let d = (to - from).normalized();
             let side = vec2(-d.y, d.x);
@@ -5919,6 +7482,40 @@ fn paint_chart_grips(
             }
         }
     }
+}
+
+/// Relative luminance (0 black … 1 white) of a color, for contrast against the paper.
+fn luminance(c: Color32) -> f32 {
+    let lin = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// The accent, darkened on light paper or lightened on dark paper until it stands out (contrast 3:1).
+fn accent_on(acc: Color32, paper: Color32) -> Color32 {
+    let contrast = |c: Color32| {
+        let (a, b) = (luminance(c), luminance(paper));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    let toward = if luminance(paper) > 0.4 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    let mut c = acc.to_opaque();
+    for step in 1..=8 {
+        if contrast(c) >= 3.0 {
+            break;
+        }
+        c = acc.to_opaque().lerp_to_gamma(toward, step as f32 * 0.1);
+    }
+    c
 }
 
 fn pill(painter: &egui::Painter, th: &Theme, at: Pos2, text: &str) {
@@ -6841,6 +8438,534 @@ mod tests {
         assert_eq!(ed.elements().len(), 2);
     }
 
+    fn ink_through(id: &str, pts: &[[f64; 2]]) -> Element {
+        Element::Stroke(kritzel_core::model::Stroke {
+            id: id.into(),
+            pen: "BALLPOINT".into(),
+            c: -16777216,
+            w: 2.0,
+            p: pts.iter().flat_map(|q| [q[0], q[1], 0.5]).collect(),
+            d: None,
+            extra: Default::default(),
+        })
+    }
+
+    fn straight(a: [f64; 2], b: [f64; 2], n: usize) -> Vec<[f64; 2]> {
+        (0..=n)
+            .map(|i| {
+                let u = i as f64 / n as f64;
+                [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]
+            })
+            .collect()
+    }
+
+    /// User test 2026-12-19, "always what the user means": a word written into a chart, and the textbook lines from
+    /// the axes to a curve, stay handwriting; they do not become signals.
+    #[test]
+    fn words_and_helper_lines_in_a_chart_stay_handwriting() {
+        let (mut ed, id) = editor_with_chart();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &id);
+        let sine = hand_curve(
+            &axes,
+            |t| (std::f64::consts::PI * t / 2.0).sin(),
+            0.0,
+            6.0,
+            "sine",
+            -16777216,
+        );
+        assert!(ed.try_signal(&sine), "the sine is a signal");
+        let o = axes.page([1.0, 0.6]);
+        let word: Vec<[f64; 2]> = (0..=200)
+            .map(|i| {
+                let u = f64::from(i) / 200.0;
+                [
+                    o[0] + 110.0 * u,
+                    o[1] - 9.0 * (u * 7.0 * std::f64::consts::TAU).sin().abs(),
+                ]
+            })
+            .collect();
+        assert!(!ed.try_signal(&ink_through("word", &word)), "a word");
+        let (foot, peak, side) = (
+            axes.page([1.0, 0.0]),
+            axes.page([1.0, 1.0]),
+            axes.page([0.0, 1.0]),
+        );
+        assert!(
+            !ed.try_signal(&ink_through("v", &straight(foot, peak, 30))),
+            "to t₁"
+        );
+        assert!(
+            !ed.try_signal(&ink_through("h", &straight(side, peak, 30))),
+            "to the amplitude"
+        );
+        // An impulse drawn beside the curve is still one.
+        let (a, b) = (axes.page([5.0, 0.0]), axes.page([5.0, 1.5]));
+        assert!(
+            ed.try_signal(&ink_through("d", &straight(a, b, 30))),
+            "an impulse"
+        );
+    }
+
+    /// User test 2026-12-19: a curve drawn on past the arrow tip stayed ink. Now the axis grows as if its tip had been
+    /// dragged, in one undo step that gives the ink back.
+    #[test]
+    fn a_curve_drawn_past_the_arrow_grows_the_axis() {
+        let (mut ed, id) = editor_with_chart();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &id);
+        let long = hand_curve(
+            &axes,
+            |t| 0.5 * (std::f64::consts::PI * t).sin(),
+            0.0,
+            8.0,
+            "long",
+            -65536,
+        );
+        assert!(ed.try_signal(&long));
+        let after = chart_axes(&ed, &id);
+        assert_eq!(after.x_range(), (-1.0, 8.0));
+        assert!(
+            (after.scale()[0] - axes.scale()[0]).abs() < 1e-6,
+            "a unit keeps its length"
+        );
+        assert_eq!(
+            after.page([0.0, 0.0]),
+            axes.page([0.0, 0.0]),
+            "the axes stay in place"
+        );
+        let Some(Element::Shape(sine)) = ed.elements().last() else {
+            panic!("a signal")
+        };
+        assert_eq!(Signal::of(sine).map(|s| s.form), Some(Form::Sine));
+        ed.do_undo();
+        assert_eq!(chart_axes(&ed, &id).x_range(), (-1.0, 6.0));
+        assert!(
+            matches!(ed.elements().last(), Some(Element::Stroke(_))),
+            "the ink is back"
+        );
+        // An arrow drawn into the chart from outside is a note: no growing, no signal.
+        ed.do_undo();
+        let tip = axes.page([3.0, 1.0]);
+        let arrow = ink_through("note", &straight([tip[0] + 260.0, tip[1] - 30.0], tip, 40));
+        assert!(!ed.try_signal(&arrow));
+        assert_eq!(chart_axes(&ed, &id).x_range(), (-1.0, 6.0));
+    }
+
+    /// User test 2026-12-19: an axis name written by hand at the arrow tip stayed behind when the axis was made
+    /// longer, and was left out when the chart was moved.
+    #[test]
+    fn axis_names_written_at_the_tips_go_with_the_tips() {
+        let (mut ed, id) = editor_with_chart();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &id);
+        let (_, tip) = Editor::axis_ends(&axes)
+            .into_iter()
+            .find(|(e, _)| *e == AxisEnd::XMax)
+            .unwrap();
+        // "t" just past the frame, right of the arrow tip.
+        let t = [tip[0] + 18.0, tip[1] - 10.0];
+        ed.append_element(ink_through(
+            "name",
+            &[
+                t,
+                [t[0] + 8.0, t[1]],
+                [t[0] + 4.0, t[1] - 6.0],
+                [t[0] + 4.0, t[1] + 9.0],
+            ],
+        ));
+        let bounds = |ed: &Editor| {
+            let e = ed
+                .elements()
+                .iter()
+                .find(|e| e.id() == Some("name"))
+                .unwrap();
+            geom::element_bounds(e).unwrap()
+        };
+        let before = bounds(&ed);
+        assert!(ed.begin_signal_drag(Source::Stift, tip[0] as f32, tip[1] as f32));
+        let [sx, _] = axes.scale();
+        let to = [tip[0] + 2.0 * sx, tip[1]];
+        ed.move_signal_drag(Source::Stift, to[0] as f32, to[1] as f32);
+        ed.finish_signal_drag(Source::Stift, to[0] as f32, to[1] as f32);
+        assert_eq!(chart_axes(&ed, &id).x_range(), (-1.0, 8.0));
+        let after = bounds(&ed);
+        assert!(
+            (after.l - before.l - 2.0 * sx).abs() < 0.5,
+            "{} → {}",
+            before.l,
+            after.l
+        );
+        assert!((after.t - before.t).abs() < 0.5);
+        // Moving and deleting the chart takes it along.
+        ed.sel = vec![id.clone()];
+        assert!(ed.sel_targets().contains("name"));
+        ed.do_undo();
+        assert!((bounds(&ed).l - before.l).abs() < 0.5, "undo puts it back");
+    }
+
+    /// User test 2026-12-19: hand-drawn axes with arrowheads, ticks and names as strokes of their own, then a wave:
+    /// the offer stays through every stroke; accepting it takes the heads and ticks in, keeps the names as written
+    /// (the chart leaves out its own) and makes the wave a signal, in one undo step.
+    #[test]
+    fn hand_drawn_axes_with_heads_ticks_and_names_become_one_chart() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.zoom = 1.0;
+        let tick = |id: &str, x: f64| ink_through(id, &[[x, 294.0], [x + 0.5, 300.0], [x, 306.0]]);
+        let sine: Vec<[f64; 2]> = (0..=150)
+            .map(|i| {
+                let u = f64::from(i) / 150.0;
+                [
+                    160.0 + 250.0 * u,
+                    300.0 - 45.0 * (u * 2.0 * std::f64::consts::TAU).sin(),
+                ]
+            })
+            .collect();
+        let drawn = [
+            ink_through("h", &straight([120.0, 300.0], [430.0, 300.0], 60)),
+            ink_through("hx", &[[418.0, 292.0], [430.0, 300.0], [418.0, 308.0]]),
+            ink_through("v", &straight([150.0, 420.0], [150.0, 180.0], 60)),
+            ink_through("hy", &[[142.0, 192.0], [150.0, 180.0], [158.0, 192.0]]),
+            tick("t1", 200.0),
+            tick("t2", 250.0),
+            ink_through(
+                "t",
+                &[
+                    [436.0, 312.0],
+                    [444.0, 312.0],
+                    [440.0, 306.0],
+                    [440.0, 322.0],
+                ],
+            ),
+            ink_through("wave", &sine),
+        ];
+        for (i, stroke) in drawn.iter().enumerate() {
+            ed.append_element(stroke.clone());
+            let offered = ed.after_sketch(100 + 300 * i as u64);
+            // Nothing for the first axis and its head alone; from the second axis on the offer stays.
+            assert_eq!(offered, i >= 2, "stroke {i}");
+        }
+        ed.accept_chart_offer(2500, Kind::Function, None);
+        let [
+            Element::Diagram(chart),
+            Element::Shape(wave),
+            Element::Stroke(name),
+        ] = ed.elements()
+        else {
+            panic!("chart, signal, name: {} elements", ed.elements().len());
+        };
+        assert_eq!((wave.id.as_str(), name.id.as_str()), ("wave", "t"));
+        let spec = Spec::from_map(&chart.s);
+        assert!(
+            spec.hide_x_name && !spec.hide_y_name,
+            "the written t names the x axis"
+        );
+        assert!(
+            (Axes::of(chart).unwrap().scale()[0] - 50.0).abs() < 0.5,
+            "a tick is a step"
+        );
+        ed.do_undo();
+        assert_eq!(ed.elements(), &drawn, "one undo gives back every stroke");
+    }
+
+    /// User test 2026-12-19: on a page full of writing a new coordinate system went far away. It goes beside the
+    /// place asked for, without covering writing.
+    #[test]
+    fn a_new_coordinate_system_goes_beside_the_writing_not_on_it() {
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.append_element(ink_through(
+            "note",
+            &straight([60.0, 120.0], [420.0, 150.0], 40),
+        ));
+        ed.insert_coordinate_system(Some((60.0, 80.0)));
+        let Some(Element::Diagram(d)) = ed.elements().last() else {
+            panic!("a chart")
+        };
+        let note = geom::element_bounds(&ed.elements()[0]).unwrap();
+        let overlaps = note.l < d.x + d.w && note.r > d.x && note.t < d.y + d.h && note.b > d.y;
+        assert!(!overlaps, "not on the writing");
+        assert!(
+            (d.x - 60.0).hypot(d.y - 80.0) < 520.0,
+            "near: {} {}",
+            d.x,
+            d.y
+        );
+    }
+
+    /// A complex plane keeps one scale on both axes when a number is typed over: both axes are relabeled, and the
+    /// field follows its number when the chart is moved.
+    #[test]
+    fn a_relabeled_plane_keeps_one_scale() {
+        let (mut ed, id) = editor_with_chart();
+        ed.zoom = 1.0;
+        ed.change_coordinate_system(|s, d| {
+            let mut plane = Spec::gauss_plane();
+            let axis = diagram::Axis {
+                min: -2.0,
+                max: 2.0,
+                step: 1.0,
+            };
+            (plane.x, plane.y) = (axis, axis);
+            *s = plane;
+            d.h = diagram::equal_scale_height(s, d.w).unwrap();
+        });
+        let axes = chart_axes(&ed, &id);
+        assert!((axes.scale()[0] - axes.scale()[1]).abs() < 1e-6);
+        let size = diagram::eff_size(axes.geo());
+        let one = axes.page([1.0, 0.0]);
+        assert!(
+            ed.open_tick_edit(one[0], one[1] + size * 0.9),
+            "the 1 on Re"
+        );
+        let edit = ed.signal.tick_edit.take().unwrap();
+        ed.apply_tick_edit(&TickEdit {
+            text: "5".into(),
+            ..edit
+        });
+        let after = chart_axes(&ed, &id);
+        assert_eq!((after.step_x(), after.step_y()), (5.0, 5.0));
+        assert_eq!(
+            (after.x_range(), after.y_range()),
+            ((-10.0, 10.0), (-10.0, 10.0))
+        );
+        let s = after.scale();
+        assert!((s[0] - s[1]).abs() < 1e-6, "one scale");
+    }
+
+    /// User finding 2026-12-19: a signal erased in the middle only looked cut. After the eraser stroke it is two
+    /// signals with their own ranges; one undo gives back the whole signal.
+    #[test]
+    fn erasing_the_middle_of_a_signal_splits_it_in_one_undo_step() {
+        let (mut ed, id) = editor_with_chart();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &id);
+        let ink = stroke_through(&axes, &[[0.0, 0.0], [2.0, 1.0], [4.0, 0.0]]);
+        assert!(ed.try_signal(&ink));
+        let before = ed.elements().to_vec();
+        let count = |ed: &Editor| {
+            ed.elements()
+                .iter()
+                .filter(|e| matches!(e, Element::Shape(s) if s.k == signal::KIND))
+                .count()
+        };
+        assert_eq!(count(&ed), 1);
+        ed.select_tool(Tool::Eraser);
+        ed.eraser_mode = kritzel_core::eraser::EraserMode::Pixel;
+        let top = axes.page([2.0, 1.4]);
+        let bottom = axes.page([2.0, -0.4]);
+        for i in 0..=12 {
+            let u = i as f64 / 12.0;
+            ed.erase_at(top[0] as f32, (top[1] + u * (bottom[1] - top[1])) as f32);
+        }
+        ed.finish_erase();
+        assert_eq!(count(&ed), 2, "two signals");
+        let ranges: Vec<(Option<f64>, Option<f64>)> = ed
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                Element::Shape(s) => Signal::of(s).map(|g| (g.from, g.to)),
+                _ => None,
+            })
+            .collect();
+        assert!(ranges[0].1.is_some_and(|t| t < 2.0) && ranges[1].0.is_some_and(|t| t > 2.0));
+        assert!(ed.elements().iter().all(
+            |e| !matches!(e, Element::Shape(s) if s.extra.contains_key(kritzel_core::geom::CUT_KEY))
+        ));
+        ed.do_undo();
+        assert_eq!(ed.elements(), &before[..], "one undo step");
+    }
+
+    /// User principle 2026-12-18, "no pop-ups": a tapped number of the selected chart becomes a field; typing 20
+    /// over the 2 relabels the axis (−10 … 60 in steps of 10) and the pulse keeps its place on the page, now from
+    /// t = 10 to 20. One undo step; zero cannot be relabeled.
+    #[test]
+    fn a_tapped_tick_number_is_typed_over_and_the_axis_follows() {
+        let (mut ed, id) = editor_with_chart();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &id);
+        let ink = stroke_through(&axes, &[[1.0, 0.0], [1.0, 1.0], [2.0, 1.0], [2.0, 0.0]]);
+        assert!(ed.try_signal(&ink));
+        let Some(Element::Shape(before)) = ed.elements().last().cloned() else {
+            panic!("a pulse")
+        };
+        ed.sel = vec![id.clone()];
+        let size = diagram::eff_size(axes.geo());
+        let two = axes.page([2.0, 0.0]);
+        assert!(
+            ed.open_tick_edit(two[0], two[1] + size * 0.9),
+            "the 2 under the axis"
+        );
+        let edit = ed.signal.tick_edit.take().unwrap();
+        assert_eq!((edit.x, edit.value, edit.text.as_str()), (true, 2.0, "2"));
+        let undo = ed.undo.len();
+        ed.apply_tick_edit(&TickEdit {
+            text: "20".into(),
+            ..edit
+        });
+        assert_eq!(ed.undo.len(), undo + 1);
+        let after = chart_axes(&ed, &id);
+        assert_eq!((after.x_range(), after.step_x()), ((-10.0, 60.0), 10.0));
+        let Element::Shape(now) = ed.elements().last().unwrap() else {
+            panic!()
+        };
+        let sig = Signal::of(now).unwrap();
+        assert_eq!((sig.t0, sig.width, sig.height), (10.0, 10.0, 1.0));
+        let same = now
+            .p
+            .iter()
+            .zip(&before.p)
+            .all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(same, "the pulse stays where it is drawn");
+        // The 1 left of the y axis, and zero, which stays zero.
+        let one = after.page([0.0, 1.0]);
+        assert!(ed.open_tick_edit(one[0] - size * 1.5, one[1]));
+        assert!(!ed.signal.tick_edit.as_ref().unwrap().x);
+        let zero = after.page([0.0, 0.0]);
+        ed.signal.tick_edit = None;
+        assert!(!ed.open_tick_edit(zero[0] + 2.0, zero[1] + size * 0.9));
+        ed.do_undo();
+        assert_eq!(chart_axes(&ed, &id).x_range(), (-1.0, 6.0));
+    }
+
+    #[test]
+    fn axis_fields_take_numbers_and_say_why_not() {
+        let spec = Spec::signal();
+        let set = |s: &Spec, f: AxisField, t: &str| with_axis_field(s, f, t);
+        assert_eq!(set(&spec, AxisField::XMax, "8").unwrap().x.max, 8.0);
+        assert_eq!(set(&spec, AxisField::XMax, "7,5").unwrap().x.max, 7.5);
+        assert_eq!(set(&spec, AxisField::YMin, "−3").unwrap().y.min, -3.0);
+        assert_eq!(set(&spec, AxisField::XName, " ωt ").unwrap().x_name, "ωt");
+        let mut pi = spec.clone();
+        pi.x_pi = true;
+        let two_pi = set(&pi, AxisField::XMax, "2π").unwrap();
+        assert!((two_pi.x.max - std::f64::consts::TAU).abs() < 1e-9);
+        assert_eq!(
+            set(&spec, AxisField::XMax, "abc"),
+            Err("Das ist keine Zahl")
+        );
+        assert_eq!(
+            set(&spec, AxisField::XMin, "99"),
+            Err("„von“ muss kleiner als „bis“ sein")
+        );
+        assert_eq!(
+            set(&spec, AxisField::XStep, "0"),
+            Err("Der Schritt muss grösser als 0 sein")
+        );
+        assert_eq!(
+            set(&spec, AxisField::XStep, "0,0001"),
+            Err("So viele Schritte passen nicht auf die Achse")
+        );
+        let mut log = spec.clone();
+        log.y_log = true;
+        assert_eq!(
+            set(&log, AxisField::YMin, "0"),
+            Err("Eine logarithmische Achse braucht Zahlen über 0")
+        );
+        let tenth = set(&log, AxisField::YMin, "0.1").unwrap();
+        assert!((tenth.y.min + 1.0).abs() < 1e-9);
+        // What a field shows is what it takes back.
+        for field in [
+            AxisField::XMin,
+            AxisField::XMax,
+            AxisField::YMin,
+            AxisField::YStep,
+        ] {
+            let text = axis_field_text(&tenth, field);
+            assert_eq!(set(&tenth, field, &text).unwrap(), tenth, "{text}");
+        }
+    }
+
+    #[test]
+    fn chart_grips_stand_out_on_every_paper() {
+        let contrast = |a: Color32, b: Color32| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        let light_accent = Color32::from_rgb(0x9C, 0xC4, 0xFF);
+        let dark_accent = Color32::from_rgb(0x1A, 0x4F, 0xA8);
+        for paper in [
+            Color32::WHITE,
+            Color32::from_rgb(0xFB, 0xF4, 0xE2),
+            Color32::from_rgb(0xE8, 0xF0, 0xFB),
+            Color32::from_gray(0x1E),
+        ] {
+            for acc in [light_accent, dark_accent] {
+                let c = accent_on(acc, paper);
+                assert!(contrast(c, paper) >= 3.0, "{acc:?} on {paper:?}: {c:?}");
+            }
+        }
+        // An accent that already stands out stays as it is.
+        assert_eq!(accent_on(dark_accent, Color32::WHITE), dark_accent);
+    }
+
+    #[test]
+    fn two_ink_sines_and_an_ink_axis_cross_become_one_chart_in_one_step() {
+        let ink = |id: &str, pts: Vec<[f64; 2]>| {
+            Element::Stroke(kritzel_core::model::Stroke {
+                id: id.into(),
+                pen: "BALLPOINT".into(),
+                c: -16777216,
+                w: 2.0,
+                p: pts.iter().flat_map(|q| [q[0], q[1], 0.5]).collect(),
+                d: None,
+                extra: Default::default(),
+            })
+        };
+        let sine = |id: &str, amp: f64, periods: f64| {
+            ink(
+                id,
+                (0..=120)
+                    .map(|i| {
+                        let u = f64::from(i) / 120.0;
+                        let wobble = 1.5 * (u * 37.0).sin();
+                        let y = 300.0 - amp * (u * periods * std::f64::consts::TAU).sin();
+                        [160.0 + 240.0 * u, y + wobble]
+                    })
+                    .collect(),
+            )
+        };
+        let line = |id: &str, a: [f64; 2], b: [f64; 2]| {
+            ink(
+                id,
+                (0..=40)
+                    .map(|i| {
+                        let u = f64::from(i) / 40.0;
+                        [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]
+                    })
+                    .collect(),
+            )
+        };
+        let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
+        ed.zoom = 1.;
+        let drawn = [
+            sine("s1", 50.0, 2.0),
+            sine("s2", 30.0, 3.0),
+            line("h", [130.0, 300.0], [430.0, 300.0]),
+            line("v", [150.0, 400.0], [150.0, 190.0]),
+        ];
+        for (i, stroke) in drawn.iter().enumerate() {
+            ed.append_element(stroke.clone());
+            // Each sine alone gets the offer, the first axis nothing, the second the axes with both sines.
+            assert_eq!(ed.after_sketch(100 + 1000 * i as u64), i != 2, "stroke {i}");
+        }
+        ed.accept_chart_offer(3500, Kind::Time, None);
+        let [
+            Element::Diagram(chart),
+            Element::Shape(a),
+            Element::Shape(b),
+        ] = ed.elements()
+        else {
+            panic!("one chart with two signals: {:?}", ed.elements().len());
+        };
+        assert_eq!((a.id.as_str(), b.id.as_str()), ("s1", "s2"));
+        assert_eq!(ed.sel, vec![chart.id.clone()]);
+        let axes = Axes::of(chart).unwrap();
+        let origin = axes.page([0.0, 0.0]);
+        assert!((origin[0] - 150.0).abs() < 8.0 && (origin[1] - 300.0).abs() < 8.0);
+        ed.do_undo();
+        assert_eq!(ed.elements(), &drawn);
+    }
+
     #[test]
     fn equation_and_period_edits_keep_color_dash_and_anchor() {
         use kritzel_core::selection::Command;
@@ -7178,6 +9303,58 @@ mod tests {
         }
     }
 
+    /// User wish 2026-12-18, "drag a phasor, the sine follows": the tip of a phasor in a linked phasor plane steers its
+    /// sine (amplitude and phase), the plane follows its source, one undo step takes back both.
+    #[test]
+    fn dragging_a_phasor_tip_steers_its_sine() {
+        let (mut ed, chart) = editor_with_chart();
+        ed.zoom = 1.0;
+        let axes = chart_axes(&ed, &chart);
+        let mut sg = pulse(Form::Sine, 1.0, 2.0);
+        sg.period = Some(2.0);
+        let id = put_signal(&mut ed, &axes, sg, "sin", 0xFF1F5FBF_u32 as i32 as i64);
+        ed.transform_chart(
+            &chart,
+            TransformMode::Phasors {
+                ids: vec![id.clone()],
+                pair: None,
+            },
+            None,
+        );
+        let plane = ed.sel[0].clone();
+        ed.chart_cache();
+        let tips = ed.steerable_tips(&plane);
+        assert_eq!(tips.len(), 1, "one phasor that steers");
+        let (of, tip) = tips[0].clone();
+        assert_eq!(of, id);
+        let before = ed.elements().to_vec();
+        let undo = ed.undo.len();
+        // Halfway to the origin: half the amplitude, the same phase.
+        let plane_axes = chart_axes(&ed, &plane);
+        let half = plane_axes.axis(tip).map(|v| v / 2.0);
+        let to = plane_axes.page(half);
+        assert!(ed.begin_signal_drag(Source::Maus, tip[0] as f32, tip[1] as f32));
+        assert!(ed.move_signal_drag(Source::Maus, to[0] as f32, to[1] as f32));
+        assert!(ed.finish_signal_drag(Source::Maus, to[0] as f32, to[1] as f32));
+        assert_eq!(ed.undo.len(), undo + 1, "one undo step");
+        let Some(Element::Shape(sine)) = ed.elements().iter().find(|e| e.id() == Some(id.as_str()))
+        else {
+            panic!("the sine")
+        };
+        let p = kritzel_core::phasor::Phasor::of(sine).unwrap();
+        assert!((p.amp - 0.5).abs() < 0.05, "amplitude {}", p.amp);
+        assert!(p.phase.abs() < 1e-6, "phase {}", p.phase);
+        // The plane follows its source (its arrow ends at the new phasor).
+        ed.chart_cache();
+        let fp = ed
+            .cached_chart(&plane)
+            .and_then(|c| c.axes.geo().spec.link.clone())
+            .and_then(|l| ed.link_fingerprint(&l));
+        assert!(fp.is_some());
+        ed.do_undo();
+        assert_eq!(ed.elements(), &before[..]);
+    }
+
     #[test]
     fn two_signals_give_a_bode_pair_beside_the_chart_in_one_undo_step() {
         let (mut ed, chart) = editor_with_chart();
@@ -7243,7 +9420,8 @@ mod tests {
             panic!("a chart first")
         };
         let spec = Spec::from_map(&plane.s);
-        assert_eq!(Kind::of(&spec), Kind::Complex);
+        assert_eq!(Kind::of(&spec), Kind::Phasor);
+        assert!(spec.transparent, "one look for every chart");
         // Equal scales: angles stay true.
         let a = Axes::of(plane).unwrap();
         let [sx, sy] = a.scale();
@@ -7273,6 +9451,174 @@ mod tests {
         );
         ed.do_undo();
         assert_eq!(ed.elements().len(), before);
+    }
+
+    /// The formulas of the curves in a chart, in order.
+    fn chart_formulas(ed: &mut Editor, chart: &str) -> Vec<(String, String, i64)> {
+        ed.chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == chart)
+            .map(|c| {
+                c.signals
+                    .iter()
+                    .map(|s| {
+                        (
+                            s.id.clone(),
+                            signal::equation(s).unwrap_or_default().to_owned(),
+                            s.c,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn change_source_signal(ed: &mut Editor, id: &str, edit: impl FnOnce(&mut Signal)) {
+        let chart = ed.owning_chart(id).unwrap();
+        let axes = chart_axes(ed, &chart);
+        ed.snapshot();
+        if let Some(Element::Shape(shape)) =
+            ed.elements_mut().iter_mut().find(|e| e.id() == Some(id))
+        {
+            let mut sig = Signal::of(shape).unwrap();
+            edit(&mut sig);
+            sig.apply(shape, &axes);
+        }
+        ed.invalidate_shapes();
+    }
+
+    #[test]
+    fn a_phasor_plane_follows_its_sines_and_undo_brings_both_back() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let mut x = pulse(Form::Sine, 1.0, 1.0);
+        x.period = Some(2.0);
+        let mut y = x;
+        (y.height, y.t0) = (0.5, 0.25);
+        let x = put_signal(&mut ed, &axes, x, "x", -16776961);
+        let y = put_signal(&mut ed, &axes, y, "y", -65536);
+        ed.transform_chart(
+            &chart,
+            TransformMode::Phasors {
+                ids: vec![x.clone(), y],
+                pair: None,
+            },
+            None,
+        );
+        let plane = ed.sel[0].clone();
+        let spec = chart_axes(&ed, &plane).geo().spec.clone();
+        assert_eq!(Kind::of(&spec), Kind::Phasor);
+        let link = spec.link.clone().expect("the plane remembers its source");
+        assert_eq!(link.src, chart);
+        assert!(link.ids.is_empty(), "every sine of the chart");
+        let ctx = egui::Context::default();
+        ed.follow_links(&ctx);
+        let before = chart_formulas(&mut ed, &plane);
+        assert!(
+            before.iter().any(|(_, f, _)| f.starts_with("X₁ = 1∠")),
+            "{before:?}"
+        );
+        // The user recolors the first phasor in the plane.
+        let x1 = before
+            .iter()
+            .find(|(_, f, _)| f.starts_with("X₁"))
+            .unwrap()
+            .0
+            .clone();
+        if let Some(Element::Shape(s)) = ed
+            .elements_mut()
+            .iter_mut()
+            .find(|e| e.id() == Some(x1.as_str()))
+        {
+            s.c = 0x11223344;
+        }
+        ed.invalidate_shapes();
+        let undo_depth = ed.undo.len();
+
+        // The source sine gets twice the amplitude: the phasor follows, keeps its id and the user's color.
+        change_source_signal(&mut ed, &x, |s| s.height = 2.0);
+        ed.follow_links(&ctx);
+        let after = chart_formulas(&mut ed, &plane);
+        let moved = after
+            .iter()
+            .find(|(id, _, _)| *id == x1)
+            .expect("same curve");
+        assert!(moved.1.starts_with("X₁ = 2∠"), "{after:?}");
+        assert_eq!(moved.2, 0x11223344);
+        assert_eq!(ed.undo.len(), undo_depth + 1, "one step with its source");
+        // Nothing changes on a second look.
+        let again = chart_formulas(&mut ed, &plane);
+        ed.follow_links(&ctx);
+        assert_eq!(chart_formulas(&mut ed, &plane), again);
+
+        // A third sine of the same frequency joins the plane.
+        let mut z = pulse(Form::Sine, 1.0, 1.0);
+        (z.period, z.t0) = (Some(2.0), 0.5);
+        ed.snapshot();
+        put_signal(&mut ed, &axes, z, "z", -16711936);
+        ed.follow_links(&ctx);
+        assert!(
+            chart_formulas(&mut ed, &plane)
+                .iter()
+                .any(|(_, f, _)| f.starts_with("X₃")),
+            "a sine drawn later is taken in"
+        );
+
+        // Undo brings source and phasors back together.
+        ed.do_undo();
+        ed.do_undo();
+        ed.follow_links(&ctx);
+        let back = chart_formulas(&mut ed, &plane);
+        assert!(
+            back.iter()
+                .any(|(id, f, _)| *id == x1 && f.starts_with("X₁ = 1∠")),
+            "{back:?}"
+        );
+
+        // Frozen ("Verbindung lösen"): the plane keeps what it shows.
+        ed.sel = vec![plane.clone()];
+        ed.change_coordinate_system(|s, _| s.link = None);
+        change_source_signal(&mut ed, &x, |s| s.height = 3.0);
+        ed.follow_links(&ctx);
+        assert_eq!(chart_formulas(&mut ed, &plane), back);
+    }
+
+    #[test]
+    fn a_spectrum_follows_a_wider_pulse_and_stays_when_the_source_is_gone() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let x = put_signal(&mut ed, &axes, pulse(Form::Rect, 1.0, 1.0), "x", -16776961);
+        ed.transform_chart(&chart, TransformMode::TimeToSpectrum, None);
+        let spectrum = ed.sel[0].clone();
+        let ctx = egui::Context::default();
+        ed.follow_links(&ctx);
+        let before = chart_formulas(&mut ed, &spectrum);
+        let points = |ed: &Editor, id: &str| {
+            ed.elements()
+                .iter()
+                .find_map(|e| match e {
+                    Element::Shape(s) if s.id == id => Some(s.p.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let curve = before[0].0.clone();
+        let old = points(&ed, &curve);
+        change_source_signal(&mut ed, &x, |s| s.width = 2.0);
+        ed.follow_links(&ctx);
+        assert_ne!(
+            points(&ed, &curve),
+            old,
+            "the spectrum of a wider pulse is narrower"
+        );
+        // The source is deleted: the result stays as it is.
+        let kept = points(&ed, &curve);
+        ed.snapshot();
+        ed.elements_mut()
+            .retain(|e| e.id() != Some(chart.as_str()) && e.id() != Some(x.as_str()));
+        ed.invalidate_shapes();
+        ed.follow_links(&ctx);
+        assert_eq!(points(&ed, &curve), kept);
     }
 
     #[test]
@@ -7737,6 +10083,33 @@ mod tests {
     }
 
     #[test]
+    fn a_filled_area_keeps_its_curves_when_another_is_drawn_through_it() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let mut sine = pulse(Form::Sine, 1.0, 2.0);
+        sine.period = Some(2.0);
+        let s_id = put_signal(&mut ed, &axes, sine, "sin", -16776961);
+        assert!(ed.try_signal(&zigzag(&axes, 0.2, 0.8, 0.2, 0.7)));
+        let before = areas(&ed)[0].clone();
+        // A constant at 0.3 runs right through the filled area.
+        let mut line = pulse(Form::Line, 0.0, 1.0);
+        line.base = 0.3;
+        put_signal(&mut ed, &axes, line, "c", -65536);
+        ed.refit_chart_areas(&chart);
+        let after = areas(&ed)[0].clone();
+        assert_eq!(
+            after.extra["area"], before.extra["area"],
+            "same curves, same integral"
+        );
+        assert_eq!(after.p, before.p);
+        // Its own curve still moves it.
+        ed.sel = vec![s_id];
+        ed.change_signal(|s, _| Signal { height: 2.0, ..s });
+        let grown = areas(&ed)[0].extra["area"]["A"].as_f64().unwrap();
+        assert!((grown - 4.0 / std::f64::consts::PI).abs() < 1e-2, "{grown}");
+    }
+
+    #[test]
     fn drawn_straight_line_and_constant_offer_segment_or_full_line() {
         let (mut ed, chart) = editor_with_chart();
         let axes = chart_axes(&ed, &chart);
@@ -8074,7 +10447,7 @@ mod tests {
     fn example_notebook_signals() {
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "beispiel-signale", "title": "Beispiel Signale", "folder": "",
-            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}, {"id":"p5","w":595,"h":842}, {"id":"p6","w":595,"h":842}, {"id":"p7","w":595,"h":842}]
+            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}, {"id":"p5","w":595,"h":842}, {"id":"p6","w":595,"h":842}, {"id":"p7","w":595,"h":842}, {"id":"p8","w":595,"h":842}, {"id":"p9","w":595,"h":842}]
         }))
         .unwrap();
         let mut ed = Editor::new(KritzelFile::new(meta), None);
@@ -8447,6 +10820,109 @@ mod tests {
         let plane = ed.sel[0].clone();
         ed.set_formula_panel(&plane, true);
         ed.sel.clear();
+        // Page 8 (2026-12-19): a spectrum that follows its pulse, and charts from plain ink.
+        ed.go(7);
+        ed.elements_mut().push(text(
+            "title8",
+            "Verknüpft: das Spektrum folgt seinem Puls",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.elements_mut().push(text(
+            "hint10",
+            "Umwandeln › Spektrum hat das Spektrum daneben gesetzt. Zieh am Puls (Breite, Höhe): das Spektrum\n\
+             zieht mit, im selben Rückgängig-Schritt. „↔ x(t) ▾“ in der Leiste zeigt die Quelle oder löst die\n\
+             Verbindung. Die Zeigerdiagramme auf Seite 5 und 7 folgen ihren Sinus genauso, und umgekehrt:\n\
+             zieh dort an einer Zeigerspitze, dann ändern sich Amplitude und Phase des Sinus.",
+            40.,
+            56.,
+            10.,
+        ));
+        add(
+            &mut ed,
+            (40., 110.),
+            false,
+            &[(
+                Signal {
+                    t0: 0.0,
+                    width: 1.0,
+                    from: None,
+                    to: None,
+                    ..pulse
+                },
+                blue,
+            )],
+        );
+        ed.transform_chart("ks-110", TransformMode::TimeToSpectrum, None);
+        ed.sel.clear();
+        ed.elements_mut().push(text(
+            "hint11",
+            "Ohne Menü: zeichne mit Tinte ein Achsenkreuz (auch als ⊢ oder L, Pfeilspitzen dürfen dran) und eine\n\
+             Welle hinein, oder erst die Welle und dann die Achsen. Kritzel bietet ein Koordinatensystem an; die\n\
+             Welle wird sein Signal. Ignorieren behält die Tinte.",
+            40.,
+            560.,
+            10.,
+        ));
+        // Page 9 (2026-12-19, second round): axes drawn by hand with separate heads, ticks and a name, taken as one
+        // chart that keeps the written name; what a tap on a number and drawing past the arrow do.
+        ed.go(8);
+        ed.elements_mut().push(text(
+            "title9",
+            "Von Hand gezeichnet: Kritzel macht, was gemeint ist",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.zoom = 1.0;
+        let tick = |id: &str, x: f64| ink_through(id, &[[x, 294.0], [x + 0.5, 300.0], [x, 306.0]]);
+        let sine: Vec<[f64; 2]> = (0..=150)
+            .map(|i| {
+                let u = f64::from(i) / 150.0;
+                [
+                    160.0 + 250.0 * u,
+                    300.0 - 45.0 * (u * 2.0 * std::f64::consts::TAU).sin(),
+                ]
+            })
+            .collect();
+        let drawn = [
+            ink_through("h9", &straight([120.0, 300.0], [430.0, 300.0], 60)),
+            ink_through("hx9", &[[418.0, 292.0], [430.0, 300.0], [418.0, 308.0]]),
+            ink_through("v9", &straight([150.0, 420.0], [150.0, 180.0], 60)),
+            ink_through("hy9", &[[142.0, 192.0], [150.0, 180.0], [158.0, 192.0]]),
+            tick("tick9a", 200.0),
+            tick("tick9b", 250.0),
+            ink_through(
+                "name9",
+                &[
+                    [436.0, 312.0],
+                    [444.0, 312.0],
+                    [440.0, 306.0],
+                    [440.0, 322.0],
+                ],
+            ),
+            ink_through("wave9", &sine),
+        ];
+        for (i, stroke) in drawn.into_iter().enumerate() {
+            ed.append_element(stroke);
+            ed.after_sketch(100 + 300 * i as u64);
+        }
+        ed.accept_chart_offer(2500, Kind::Function, None);
+        ed.sel.clear();
+        ed.elements_mut().push(text(
+            "hint12",
+            "Oben: Achsen, Pfeilspitzen, zwei Striche als Teilung, ein „t“ und eine Welle, alles mit Tinte. Daraus wurde\n\
+             ein Koordinatensystem: die Teilung gibt die Einheit, dein „t“ bleibt und ersetzt den eigenen Namen.\n\
+             Probier: Achse antippen, dann eine Zahl antippen und eine andere eintippen (2 → 20): die Achse wird\n\
+             neu beschriftet, die Zeichnung bleibt. Zeichne eine Kurve über die Pfeilspitze hinaus: die Achse wächst mit.\n\
+             Wörter, Zahlen und gestrichelte Hilfslinien zur Kurve bleiben Handschrift. Namen an den Pfeilspitzen\n\
+             wandern mit, wenn du das Achsenende ziehst. Radierst du ein Stück der Welle weg, wird sie kürzer\n\
+             oder zu zwei Signalen, die Formelbox und das Spektrum sehen nur noch, was da ist.",
+            40.,
+            480.,
+            10.,
+        ));
         ed.go(0);
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude/beispiele/signale");

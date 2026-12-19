@@ -39,6 +39,9 @@ pub struct Curve {
     pub dashed: bool,
     /// The source signal whose color it takes (index into the signals given), else the result color.
     pub source: Option<usize>,
+    /// The source signal this arrow is the phasor of (index into the signals given): dragging its tip steers that
+    /// signal's amplitude and phase (`phasor::steer`).
+    pub phasor_of: Option<usize>,
     pub tone: Tone,
 }
 
@@ -62,6 +65,7 @@ impl Curve {
             arrow: signal::ArrowAt::None,
             dashed: false,
             source: None,
+            phasor_of: None,
             tone: Tone::Signal,
         }
     }

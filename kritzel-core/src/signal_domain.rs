@@ -25,8 +25,10 @@ pub enum Kind {
     SpectrumNorm,
     /// z-plane with the unit circle.
     ZPlane,
-    /// Complex plane (Re/Im).
+    /// Complex plane (Re/Im) of a system: poles, zeros, H(s).
     Complex,
+    /// Complex plane of phasors (`Spec::phasor`): arrows A·e^(jφ) of sines, their shifts and sums.
+    Phasor,
     /// Bode magnitude in dB.
     BodeMagnitude,
     /// Bode phase in degrees.
@@ -35,7 +37,7 @@ pub enum Kind {
 
 impl Kind {
     /// All kinds in menu order.
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Time,
         Kind::Function,
         Kind::Sequence,
@@ -44,6 +46,7 @@ impl Kind {
         Kind::SpectrumNorm,
         Kind::ZPlane,
         Kind::Complex,
+        Kind::Phasor,
         Kind::BodeMagnitude,
         Kind::BodePhase,
     ];
@@ -68,6 +71,7 @@ impl Kind {
             Kind::SpectrumNorm => "Spektrum |X(Ω)|, −π…π",
             Kind::ZPlane => "z-Ebene (Einheitskreis)",
             Kind::Complex => "s-Ebene (Gauß-Ebene)",
+            Kind::Phasor => "Zeigerdiagramm",
             Kind::BodeMagnitude => "Bode Betrag",
             Kind::BodePhase => "Bode Phase",
         }
@@ -84,6 +88,7 @@ impl Kind {
             Kind::SpectrumNorm => "Ω −π…π",
             Kind::ZPlane => "z-Ebene",
             Kind::Complex => "s-Ebene",
+            Kind::Phasor => "Zeiger",
             Kind::BodeMagnitude => "Bode |H|",
             Kind::BodePhase => "Bode ∠H",
         }
@@ -100,6 +105,7 @@ impl Kind {
             Kind::SpectrumNorm => "digitale Frequenz Ω",
             Kind::ZPlane => "Pole × und Nullstellen ○",
             Kind::Complex => "H(s), Pole × und Nullstellen ○",
+            Kind::Phasor => "Sinus als Zeiger A·e^(jφ)",
             Kind::BodeMagnitude => "dB über log ω",
             Kind::BodePhase => "Grad über log ω",
         }
@@ -120,6 +126,7 @@ impl Kind {
             Kind::SpectrumNorm => Spec::spectrum_pi(),
             Kind::ZPlane => Spec::unit_circle(),
             Kind::Complex => Spec::gauss_plane(),
+            Kind::Phasor => Spec::phasor_plane(),
             Kind::BodeMagnitude => Spec::bode_magnitude(),
             Kind::BodePhase => Spec::bode_phase(),
         }
@@ -127,6 +134,10 @@ impl Kind {
 
     /// What a chart is.
     pub fn of(spec: &Spec) -> Kind {
+        // A phasor plane stays one when its arrows are erased (it has no poles to tell it apart).
+        if spec.phasor && spec.y_imag && !spec.unit_circle {
+            return Kind::Phasor;
+        }
         match spec.role() {
             ChartRole::UnitCircle => Kind::ZPlane,
             ChartRole::Bode if spec.bode == 2 => Kind::BodePhase,
@@ -152,6 +163,7 @@ impl Kind {
             Kind::Complex => 5,
             Kind::BodeMagnitude => 6,
             Kind::BodePhase => 7,
+            Kind::Phasor => 8,
         }
     }
 
@@ -165,6 +177,7 @@ impl Kind {
             Kind::Sequence
             | Kind::ZPlane
             | Kind::Complex
+            | Kind::Phasor
             | Kind::BodeMagnitude
             | Kind::BodePhase => &[],
         }
@@ -189,7 +202,10 @@ impl Kind {
 
     /// Whether drawn strokes are turned into signals in a chart of this kind.
     pub fn recognizes_drawing(self) -> bool {
-        !matches!(self, Kind::BodeMagnitude | Kind::BodePhase | Kind::Complex)
+        !matches!(
+            self,
+            Kind::BodeMagnitude | Kind::BodePhase | Kind::Complex | Kind::Phasor
+        )
     }
 }
 
@@ -382,7 +398,7 @@ pub fn suggest(spec: &Spec, shapes: &[&crate::model::Shape]) -> Vec<Suggestion> 
             offer(Transform::ZBode, &mut out);
             offer(Transform::ImpulseResponse, &mut out);
         }
-        Kind::BodeMagnitude | Kind::BodePhase => {}
+        Kind::BodeMagnitude | Kind::BodePhase | Kind::Phasor => {}
     }
     out.truncate(2);
     out
@@ -396,8 +412,7 @@ pub fn offer_spec(spec: &Spec, kind: Kind) -> (Spec, f64) {
     let base = kind.spec();
     next.x_name = base.x_name.clone();
     next.y_name = base.y_name.clone();
-    next.hide_x_nums = false;
-    next.hide_y_nums = false;
+    // Numbers written by hand at drawn ticks stay the chart's numbers (`hide_x_nums` of hand-drawn axes).
     let mut scale = 1.0;
     match kind {
         Kind::SpectrumNorm => {
@@ -524,6 +539,36 @@ pub fn wave_axis(spec: &Spec, sig: Signal, kind: Kind, axis: WaveAxis) -> (Spec,
         sig.t0 = ((sig.t0 / snap).round() * snap).rem_euclid(target);
     }
     (next, sig)
+}
+
+/// The axis read anew after a tick number was typed over (user principle 2026-12-18, "no pop-ups"): the tick that
+/// read `old` reads `new`, and every number of that axis (range, step, symbolic marks) is multiplied by the same
+/// factor, as if other numbers were written at the same ticks. The drawing does not move. Returns the spec and the
+/// factor, or why not (in German, for a toast).
+pub fn relabel_axis(spec: &Spec, x: bool, old: f64, new: f64) -> Result<(Spec, f64), &'static str> {
+    if !new.is_finite() || new == 0.0 || old == 0.0 {
+        return Err("Die Null bleibt an ihrem Platz – andere Zahl antippen");
+    }
+    let factor = new / old;
+    if factor <= 0.0 {
+        return Err("Das Vorzeichen bleibt – für die Richtung die Achse ziehen");
+    }
+    let mut next = spec.clone();
+    let axis = if x { &mut next.x } else { &mut next.y };
+    *axis = Axis {
+        min: axis.min * factor,
+        max: axis.max * factor,
+        step: axis.step * factor,
+    };
+    if x {
+        for mark in &mut next.x_marks {
+            mark.0 *= factor;
+        }
+        // A π axis stays one while its step is still a simple part of π.
+        let quarters = next.x.step / FRAC_PI_2 * 2.0;
+        next.x_pi = next.x_pi && (quarters - quarters.round()).abs() < 1e-6;
+    }
+    Ok((next, factor))
 }
 
 /// The signal stretched along t by `scale` (to go with `offer_spec`).
@@ -746,5 +791,27 @@ mod tests {
         assert_eq!(Kind::of(&next), Kind::SpectrumNorm);
         let (seq, _) = offer_spec(&spec, Kind::Sequence);
         assert_eq!(Kind::of(&seq), Kind::Sequence);
+    }
+
+    /// A typed tick number relabels its axis by one factor; zero and a change of sign are refused with a reason.
+    #[test]
+    fn a_relabeled_tick_scales_its_axis() {
+        let spec = Spec::signal();
+        let (next, factor) = relabel_axis(&spec, true, 2.0, 20.0).unwrap();
+        assert_eq!(factor, 10.0);
+        assert_eq!((next.x.min, next.x.max, next.x.step), (-10.0, 60.0, 10.0));
+        assert_eq!(next.y, spec.y);
+        assert!(relabel_axis(&spec, true, 0.0, 1.0).is_err());
+        assert!(relabel_axis(&spec, false, 1.0, -1.0).is_err());
+        // A π axis stays one for π/2 steps, not for 0.3.
+        let mut pi = spec.clone();
+        pi.x = Axis {
+            min: -FRAC_PI_2,
+            max: 2.0 * PI,
+            step: FRAC_PI_2,
+        };
+        pi.x_pi = true;
+        assert!(relabel_axis(&pi, true, PI, 2.0 * PI).unwrap().0.x_pi);
+        assert!(!relabel_axis(&pi, true, PI, 0.6).unwrap().0.x_pi);
     }
 }

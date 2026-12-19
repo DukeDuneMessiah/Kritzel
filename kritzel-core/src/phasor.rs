@@ -103,6 +103,24 @@ impl Phasor {
     }
 }
 
+/// The signal whose phasor is `to` (user wish 2026-12-18, "drag a phasor, the sine follows"): its height scaled by
+/// the change of amplitude and its start shifted by the change of phase (the nearest such shift, so the curve moves
+/// as little as possible). Works for every periodic form (the fundamental scales and turns the same way). `None`
+/// for a signal without a phasor or a zero phasor.
+pub fn steer(sig: &Signal, to: Cx) -> Option<Signal> {
+    let now = Phasor::of_signal(sig)?;
+    let amp = to.abs();
+    if amp.is_nan() || amp <= 1e-9 || !amp.is_finite() {
+        return None;
+    }
+    let turn = wrap(to.arg() - now.phase);
+    Some(Signal {
+        height: sig.height * amp / now.amp,
+        t0: sig.t0 - turn / now.omega,
+        ..*sig
+    })
+}
+
 /// The transfer function at one frequency between an input and an output phasor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointTransfer {
@@ -389,5 +407,27 @@ mod tests {
             time_form(&r, "t"),
             format!("sin({}t)", format_value(0.6 * PI))
         );
+    }
+
+    /// Dragging a phasor's tip: the sine takes the new amplitude and phase with the least shift; a square wave's
+    /// fundamental follows the same way.
+    #[test]
+    fn a_steered_signal_has_the_wanted_phasor() {
+        for sig in [
+            sine(2.0, 0.25, 2.0),
+            Signal {
+                form: Form::Rect,
+                width: 1.0,
+                ..sine(1.0, 0.0, 2.0)
+            },
+        ] {
+            let want = Cx(-1.0, 1.0);
+            let next = steer(&sig, want).unwrap();
+            let got = Phasor::of_signal(&next).unwrap().cx();
+            assert!((got.0 - want.0).abs() < 1e-6 && (got.1 - want.1).abs() < 1e-6);
+            let half = sig.period.unwrap() / 2.0;
+            assert!((next.t0 - sig.t0).abs() <= half + 1e-9, "the nearest shift");
+        }
+        assert!(steer(&sine(1.0, 0.0, 2.0), Cx(0.0, 0.0)).is_none());
     }
 }

@@ -140,9 +140,146 @@ pub fn dragged_axis(axis: diagram::Axis, end: AxisEnd, delta: f64, step_px: f64)
     next
 }
 
+/// The chart grown so that the page points `pts` fit on its axes (user test 2026-12-19: a curve drawn past the
+/// arrow tip stayed ink). Each axis end that the points pass by more than a quarter step moves out to the whole step
+/// where they end (the arrow tip sticks out beyond it), and the frame grows with it, so a unit keeps its length and everything drawn stays where it is,
+/// as when the arrow tip is dragged. `None` when everything fits, the chart is turned, or an axis would get more than
+/// twice as long or more than 40 steps.
+pub fn grown_to_fit(chart: &crate::model::Diagram, pts: &[Point]) -> Option<crate::model::Diagram> {
+    if chart.rot.is_some_and(|r| r != 0.0) || pts.is_empty() {
+        return None;
+    }
+    let axes = Axes::of(chart)?;
+    let [sx, sy] = axes.scale();
+    let mut spec = diagram::Spec::from_map(&chart.s);
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in pts {
+        let a = axes.axis(*p);
+        for i in 0..2 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(a[i]);
+        }
+    }
+    let grow = |axis: diagram::Axis, lo: f64, hi: f64| {
+        let step = if axis.step > 0.0 && axis.step.is_finite() {
+            axis.step
+        } else {
+            1.0
+        };
+        let mut next = axis;
+        if hi > axis.max + 0.25 * step {
+            next.max = ((hi - 0.05 * step) / step).ceil() * step;
+        }
+        if lo < axis.min - 0.25 * step {
+            next.min = ((lo + 0.05 * step) / step).floor() * step;
+        }
+        let span = next.max - next.min;
+        (span <= 2.0 * (axis.max - axis.min) + 1e-9 && span / step <= 40.0 + 1e-9).then_some(next)
+    };
+    let (x, y) = (grow(spec.x, lo[0], hi[0])?, grow(spec.y, lo[1], hi[1])?);
+    if x == spec.x && y == spec.y {
+        return None;
+    }
+    let mut grown = chart.clone();
+    let (left, right) = ((spec.x.min - x.min) * sx, (x.max - spec.x.max) * sx);
+    let (top, bottom) = ((y.max - spec.y.max) * sy, (spec.y.min - y.min) * sy);
+    grown.x -= left;
+    grown.w += left + right;
+    grown.y -= top;
+    grown.h += top + bottom;
+    spec.x = x;
+    spec.y = y;
+    spec.write_into(&mut grown.s);
+    Some(grown)
+}
+
+/// Small handwriting at an arrow tip, such as an axis name written by hand ("t", "x(t)"): it belongs to that tip
+/// (user test 2026-12-19). It moves along when the axis gets longer or shorter and when the chart is moved, copied
+/// or deleted, even where it sticks out of the chart's frame. Strokes (not highlighter) and texts whose middle lies
+/// within three digit heights of the x or y arrow tip and that are at most five digit heights big; with the index of
+/// each in `elements`.
+pub fn tip_riders(axes: &Axes, elements: &[crate::model::Element]) -> Vec<(AxisEnd, usize)> {
+    use crate::model::Element;
+    let size = diagram::eff_size(axes.geo());
+    let (reach, big) = ((3.0 * size).max(24.0), (5.0 * size).max(36.0));
+    let tips: Vec<(AxisEnd, Point)> = axis_ends(axes)
+        .into_iter()
+        .filter(|(end, _)| matches!(end, AxisEnd::XMax | AxisEnd::YMax))
+        .collect();
+    elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            !e.locked()
+                && match e {
+                    Element::Stroke(s) => s.pen != "HIGHLIGHTER",
+                    Element::Text(_) => true,
+                    _ => false,
+                }
+        })
+        .filter_map(|(i, e)| {
+            let b = crate::geom::element_bounds(e)?;
+            if (b.r - b.l).max(b.b - b.t) > big {
+                return None;
+            }
+            let (cx, cy) = b.center();
+            tips.iter()
+                .map(|(end, t)| (*end, (t[0] - cx).hypot(t[1] - cy)))
+                .filter(|(_, d)| *d <= reach)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(end, _)| (end, i))
+        })
+        .collect()
+}
+
+/// The tick whose number is at page point `p` (user principle 2026-12-18, "no pop-ups": a tapped number becomes a
+/// field): below the x axis or left of the y axis, the nearest tick, `(true, value)` on x. Not zero (it stays zero),
+/// not on logarithmic axes or where numbers are hidden. `px`: page points per screen point.
+pub fn tick_at(axes: &Axes, p: Point, px: f64) -> Option<(bool, f64)> {
+    let spec = &axes.geo().spec;
+    if spec.grid == 3 {
+        return None;
+    }
+    let size = diagram::eff_size(axes.geo());
+    let [zx, zy] = axes.origin();
+    let o = axes.page([zx, zy]);
+    let [sx, sy] = axes.scale();
+    let at = axes.axis(p);
+    let nearest = |v: f64, step: f64, (lo, hi): (f64, f64)| {
+        let t = (v / step).round() * step;
+        (t >= lo - 1e-9 && t <= hi + 1e-9 && t.abs() > 1e-9 * step).then_some(t)
+    };
+    if !spec.x_log && !spec.hide_x_nums {
+        let below = p[1] - o[1];
+        let reach = (1.4 * size + 8.0 * px).min(0.5 * axes.step_x() * sx);
+        if (0.2 * size..=2.4 * size + 6.0 * px).contains(&below) {
+            if let Some(t) = nearest(at[0], axes.step_x(), axes.x_range())
+                .filter(|t| (axes.page([*t, zy])[0] - p[0]).abs() <= reach)
+            {
+                return Some((true, t));
+            }
+        }
+    }
+    if !spec.y_log && !spec.hide_y_nums {
+        let left = o[0] - p[0];
+        let reach = (0.9 * size + 8.0 * px).min(0.5 * axes.step_y() * sy);
+        if (0.1 * size..=4.5 * size + 6.0 * px).contains(&left) {
+            if let Some(v) = nearest(at[1], axes.step_y(), axes.y_range())
+                .filter(|v| (axes.page([zx, *v])[1] - p[1]).abs() <= reach)
+            {
+                return Some((false, v));
+            }
+        }
+    }
+    None
+}
+
 /// Whether the size handle keeps the chart's proportions: planes where a circle must stay a circle.
 pub fn keeps_proportions(axes: &Axes) -> bool {
-    matches!(Kind::of(&axes.geo().spec), Kind::ZPlane | Kind::Complex)
+    matches!(
+        Kind::of(&axes.geo().spec),
+        Kind::ZPlane | Kind::Complex | Kind::Phasor
+    )
 }
 
 #[cfg(test)]
