@@ -287,9 +287,14 @@ pub fn arc(from: f64, to: f64, radius: f64) -> Vec<[f64; 2]> {
 
 /// The phasors of every periodic signal in `shapes` (index, phasor), in order.
 pub fn phasors(shapes: &[&Shape]) -> Vec<(usize, Phasor)> {
+    let models: Vec<Option<Signal>> = shapes.iter().map(|s| Signal::of(s)).collect();
     shapes
         .iter()
         .enumerate()
+        // The pieces of one erased-apart signal are one phasor (the first piece stands for them).
+        .filter(|(i, _)| {
+            models[*i].is_none_or(|m| !models[..*i].iter().flatten().any(|o| o.same_model(&m)))
+        })
         .filter_map(|(i, s)| Some((i, Phasor::of(s)?)))
         .collect()
 }
@@ -312,6 +317,7 @@ pub fn pairs(shapes: &[&Shape]) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signal::Axes;
 
     fn sine(amp: f64, t0: f64, period: f64) -> Signal {
         Signal {
@@ -407,6 +413,31 @@ mod tests {
             time_form(&r, "t"),
             format!("sin({}t)", format_value(0.6 * PI))
         );
+    }
+
+    /// A sine erased apart is two shapes of one model: one phasor, not two equal ones.
+    #[test]
+    fn the_pieces_of_one_sine_are_one_phasor() {
+        let axes = Axes::of(&crate::signal::tests::chart()).unwrap();
+        let whole = sine(1.0, 0.0, 2.0);
+        let left = Signal {
+            to: Some(1.5),
+            ..whole
+        };
+        let right = Signal {
+            from: Some(2.5),
+            ..whole
+        };
+        let other = sine(1.0, 0.5, 2.0);
+        let shapes: Vec<Shape> = [left, right, other]
+            .iter()
+            .enumerate()
+            .map(|(i, s)| s.shape(&axes, format!("s{i}"), "BALLPOINT", 1, 2.0))
+            .collect();
+        let refs: Vec<&Shape> = shapes.iter().collect();
+        let list = phasors(&refs);
+        assert_eq!(list.iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![0, 2]);
+        assert!(left.same_model(&right) && !left.same_model(&other));
     }
 
     /// Dragging a phasor's tip: the sine takes the new amplitude and phase with the least shift; a square wave's

@@ -342,13 +342,14 @@ impl Spec {
             ChartRole::Bode
         } else if (self.x_pi && !matches!(self.x_name.as_str(), "ωt" | "x" | "φ" | "θ"))
             || matches!(self.x_name.as_str(), "f" | "ω" | "Ω")
+            || crate::signal_domain::is_frequency_axis(&self.x_name)
             || self.y_name.contains("|X")
             || self.y_name.contains("|H")
         {
             ChartRole::Spectrum
         } else if self.x_name == "k" || self.x_name == "n" || self.y_name.contains('[') {
             ChartRole::Discrete
-        } else if self.x_name == "t" || self.y_name.contains("(t)") {
+        } else if crate::signal_domain::is_time_axis(&self.x_name) || self.y_name.contains("(t)") {
             ChartRole::Signal
         } else {
             ChartRole::Function
@@ -2846,6 +2847,20 @@ fn title_glyph(c: char) -> Option<(f64, Lines)> {
         'N' => (
             0.60,
             &[&[(0.05, 1.0), (0.06, 0.02), (0.54, 0.98), (0.55, 0.0)]],
+        ),
+        // For the units the transforms write (t/µs, f/MHz).
+        'µ' | 'μ' => (
+            0.50,
+            &[&[
+                (0.05, 1.28),
+                (0.04, 0.42),
+                (0.05, 0.82),
+                (0.16, 0.99),
+                (0.32, 0.96),
+                (0.44, 0.80),
+                (0.45, 0.42),
+                (0.45, 1.0),
+            ]],
         ),
         'O' => (
             0.60,

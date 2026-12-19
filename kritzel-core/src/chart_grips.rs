@@ -199,37 +199,67 @@ pub fn grown_to_fit(chart: &crate::model::Diagram, pts: &[Point]) -> Option<crat
 /// within three digit heights of the x or y arrow tip and that are at most five digit heights big; with the index of
 /// each in `elements`.
 pub fn tip_riders(axes: &Axes, elements: &[crate::model::Element]) -> Vec<(AxisEnd, usize)> {
-    use crate::model::Element;
-    let size = diagram::eff_size(axes.geo());
-    let (reach, big) = ((3.0 * size).max(24.0), (5.0 * size).max(36.0));
-    let tips: Vec<(AxisEnd, Point)> = axis_ends(axes)
-        .into_iter()
-        .filter(|(end, _)| matches!(end, AxisEnd::XMax | AxisEnd::YMax))
-        .collect();
+    let tips = name_tips(axes);
     elements
         .iter()
         .enumerate()
-        .filter(|(_, e)| {
-            !e.locked()
-                && match e {
-                    Element::Stroke(s) => s.pen != "HIGHLIGHTER",
-                    Element::Text(_) => true,
-                    _ => false,
-                }
-        })
-        .filter_map(|(i, e)| {
-            let b = crate::geom::element_bounds(e)?;
-            if (b.r - b.l).max(b.b - b.t) > big {
-                return None;
-            }
-            let (cx, cy) = b.center();
-            tips.iter()
-                .map(|(end, t)| (*end, (t[0] - cx).hypot(t[1] - cy)))
-                .filter(|(_, d)| *d <= reach)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(end, _)| (end, i))
-        })
+        .filter_map(|(i, e)| Some((rides_on(&tips, e)?, i)))
         .collect()
+}
+
+/// The arrow tip handwriting `e` belongs to (see [`tip_riders`]), if any: a stroke written there is the name of that
+/// axis, so the chart's own name can step aside.
+pub fn rider_end(axes: &Axes, e: &crate::model::Element) -> Option<AxisEnd> {
+    rides_on(&name_tips(axes), e)
+}
+
+/// Handwriting that names an axis (user test 2026-12-19, also for an inserted chart): a [`rider_end`] at or beyond
+/// the arrowhead, not under the last tick where a number of the axis would stand.
+pub fn names_axis(axes: &Axes, e: &crate::model::Element) -> Option<AxisEnd> {
+    let end = rider_end(axes, e)?;
+    let size = diagram::eff_size(axes.geo());
+    let tip = axis_ends(axes).into_iter().find(|(x, _)| *x == end)?.1;
+    let (cx, cy) = crate::geom::element_bounds(e)?.center();
+    let beyond = match end {
+        AxisEnd::XMax => cx >= tip[0] - 0.5 * size,
+        _ => cy <= tip[1] + 0.5 * size,
+    };
+    beyond.then_some(end)
+}
+
+/// The x and y arrow tips with the reach and the biggest size of a name there.
+fn name_tips(axes: &Axes) -> (Vec<(AxisEnd, Point)>, f64, f64) {
+    let size = diagram::eff_size(axes.geo());
+    let tips = axis_ends(axes)
+        .into_iter()
+        .filter(|(end, _)| matches!(end, AxisEnd::XMax | AxisEnd::YMax))
+        .collect();
+    (tips, (3.0 * size).max(24.0), (5.0 * size).max(36.0))
+}
+
+fn rides_on(
+    (tips, reach, big): &(Vec<(AxisEnd, Point)>, f64, f64),
+    e: &crate::model::Element,
+) -> Option<AxisEnd> {
+    use crate::model::Element;
+    let ink = match e {
+        Element::Stroke(s) => s.pen != "HIGHLIGHTER",
+        Element::Text(_) => true,
+        _ => false,
+    };
+    if !ink || e.locked() {
+        return None;
+    }
+    let b = crate::geom::element_bounds(e)?;
+    if (b.r - b.l).max(b.b - b.t) > *big {
+        return None;
+    }
+    let (cx, cy) = b.center();
+    tips.iter()
+        .map(|(end, t)| (*end, (t[0] - cx).hypot(t[1] - cy)))
+        .filter(|(_, d)| d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(end, _)| end)
 }
 
 /// The tick whose number is at page point `p` (user principle 2026-12-18, "no pop-ups": a tapped number becomes a
@@ -302,6 +332,36 @@ mod tests {
             extra: Default::default(),
         })
         .expect("chart")
+    }
+
+    fn stroke(cx: f64, cy: f64) -> crate::model::Element {
+        crate::model::Element::Stroke(crate::model::Stroke {
+            id: "n".into(),
+            pen: "BALLPOINT".into(),
+            c: 1,
+            w: 2.0,
+            p: vec![cx - 4.0, cy - 6.0, 0.5, cx + 4.0, cy + 6.0, 0.5],
+            d: None,
+            extra: Default::default(),
+        })
+    }
+
+    #[test]
+    fn a_name_at_the_arrowhead_names_the_axis_a_number_under_the_last_tick_does_not() {
+        let axes = chart();
+        let size = diagram::eff_size(axes.geo());
+        let [x_tip, y_tip] = [axis_ends(&axes)[0].1, axis_ends(&axes)[2].1];
+        // "t" written below and right of the x arrowhead, "y" beside the y arrowhead.
+        let t = stroke(x_tip[0] + 0.6 * size, x_tip[1] + size);
+        assert_eq!(names_axis(&axes, &t), Some(AxisEnd::XMax));
+        let y = stroke(y_tip[0] + size, y_tip[1] - 0.3 * size);
+        assert_eq!(names_axis(&axes, &y), Some(AxisEnd::YMax));
+        // A number written under the last tick rides with the tip but names nothing.
+        let four = stroke(x_tip[0] - 0.8 * size, x_tip[1] + size);
+        assert_eq!(rider_end(&axes, &four), Some(AxisEnd::XMax));
+        assert_eq!(names_axis(&axes, &four), None);
+        // Far from both tips: nothing.
+        assert_eq!(names_axis(&axes, &stroke(300.0, 200.0)), None);
     }
 
     #[test]

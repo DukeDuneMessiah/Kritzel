@@ -541,6 +541,94 @@ pub fn wave_axis(spec: &Spec, sig: Signal, kind: Kind, axis: WaveAxis) -> (Spec,
     (next, sig)
 }
 
+/// The parts of an axis name with a unit: the symbol, how the unit is attached (`/`, ` in `, ` [`) and the unit
+/// (`t/ms` → `("t", "/", "ms")`). `None` without a unit.
+fn unit_parts(name: &str) -> Option<(&str, &str, &str)> {
+    let name = name.trim();
+    if let Some(open) = name.find('[') {
+        let unit = name[open + 1..].strip_suffix(']')?;
+        return Some((name[..open].trim_end(), " [", unit.trim()));
+    }
+    for sep in [" in ", "/"] {
+        if let Some(at) = name.find(sep) {
+            let (symbol, unit) = (name[..at].trim(), name[at + sep.len()..].trim());
+            if !symbol.is_empty() && !unit.is_empty() {
+                return Some((symbol, sep, unit));
+            }
+        }
+    }
+    None
+}
+
+fn with_unit(symbol: &str, sep: &str, unit: &str) -> String {
+    match sep {
+        " [" => format!("{symbol} [{unit}]"),
+        " in " => format!("{symbol} in {unit}"),
+        _ if unit.contains('/') => format!("{symbol}/({unit})"),
+        _ => format!("{symbol}/{unit}"),
+    }
+}
+
+/// Time units and the frequency units that belong to them (a period of 1 ms is 1 kHz).
+const UNITS: [(&str, &str); 6] = [
+    ("s", "Hz"),
+    ("ms", "kHz"),
+    ("µs", "MHz"),
+    ("μs", "MHz"),
+    ("us", "MHz"),
+    ("ns", "GHz"),
+];
+
+/// Units through the transforms (user wish 2026-12-18): the name of the frequency axis of a spectrum made from a time
+/// axis called `time` (`t/ms` → `f/kHz`, `t in s` → `f in Hz`, `t [µs]` → `f [MHz]`); `angular` gives the axis of ω
+/// (`ω/(1/ms)`). `None` when the time axis names no unit of time.
+pub fn frequency_name(time: &str, angular: bool) -> Option<String> {
+    let (symbol, sep, unit) = unit_parts(time)?;
+    if symbol != "t" {
+        return None;
+    }
+    let (_, hz) = UNITS.iter().find(|(t, _)| *t == unit)?;
+    Some(if angular {
+        let unit = if unit == "us" || unit == "μs" {
+            "µs"
+        } else {
+            unit
+        };
+        with_unit("ω", sep, &format!("1/{unit}"))
+    } else {
+        with_unit("f", sep, hz)
+    })
+}
+
+/// The unit of time of a time axis (`t/ms` → `ms`), to write after a time read off the chart.
+pub fn time_unit(name: &str) -> Option<&'static str> {
+    let (symbol, _, unit) = unit_parts(name)?;
+    if symbol != "t" {
+        return None;
+    }
+    UNITS.iter().find(|(t, _)| *t == unit).map(|(t, _)| *t)
+}
+
+/// A time axis: `t`, or `t` with a unit of time (`t/ms`, `t in s`), so the chart reads as a signal over time.
+pub fn is_time_axis(name: &str) -> bool {
+    name == "t" || frequency_name(name, false).is_some()
+}
+
+/// A frequency axis with a unit (`f/kHz`, `ω/(1/ms)`), as the transforms write it.
+pub fn is_frequency_axis(name: &str) -> bool {
+    time_name(name).is_some() || unit_parts(name).is_some_and(|(symbol, _, _)| symbol == "ω")
+}
+
+/// The other way: the time axis of a signal made from a spectrum whose axis is called `frequency` (`f/kHz` → `t/ms`).
+pub fn time_name(frequency: &str) -> Option<String> {
+    let (symbol, sep, unit) = unit_parts(frequency)?;
+    if symbol != "f" {
+        return None;
+    }
+    let (t, _) = UNITS.iter().find(|(_, hz)| *hz == unit)?;
+    Some(with_unit("t", sep, t))
+}
+
 /// The axis read anew after a tick number was typed over (user principle 2026-12-18, "no pop-ups"): the tick that
 /// read `old` reads `new`, and every number of that axis (range, step, symbolic marks) is multiplied by the same
 /// factor, as if other numbers were written at the same ticks. The drawing does not move. Returns the spec and the
@@ -794,6 +882,39 @@ mod tests {
     }
 
     /// A typed tick number relabels its axis by one factor; zero and a change of sign are refused with a reason.
+    #[test]
+    fn units_go_through_the_transforms() {
+        assert_eq!(frequency_name("t/ms", false).as_deref(), Some("f/kHz"));
+        assert_eq!(frequency_name("t in s", false).as_deref(), Some("f in Hz"));
+        assert_eq!(frequency_name("t [us]", false).as_deref(), Some("f [MHz]"));
+        assert_eq!(frequency_name("t/ms", true).as_deref(), Some("ω/(1/ms)"));
+        assert_eq!(frequency_name("t", false), None);
+        assert_eq!(frequency_name("x/m", false), None);
+        assert_eq!(time_name("f/kHz").as_deref(), Some("t/ms"));
+        assert_eq!(time_name("f").as_deref(), None);
+        assert_eq!(time_unit("t/ms"), Some("ms"));
+        assert_eq!(time_unit("t"), None);
+        // A spectrum made from a chart in ms is in kHz.
+        let mut chart = crate::signal::tests::chart();
+        let mut spec = Spec::from_map(&chart.s);
+        spec.x_name = "t/ms".into();
+        spec.write_into(&mut chart.s);
+        let axes = crate::signal::Axes::of(&chart).unwrap();
+        let sig = Signal {
+            form: Form::Rect,
+            t0: 0.0,
+            width: 2.0,
+            height: 1.0,
+            base: 0.0,
+            period: None,
+            from: None,
+            to: None,
+        };
+        let shape = sig.shape(&axes, "s".into(), "BALLPOINT", 1, 2.0);
+        let res = crate::signal_transform::time_to_spectrum(&[&shape], &axes).unwrap();
+        assert_eq!(res.spec.x_name, "f/kHz");
+    }
+
     #[test]
     fn a_relabeled_tick_scales_its_axis() {
         let spec = Spec::signal();

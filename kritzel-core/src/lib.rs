@@ -22,6 +22,7 @@ pub mod clipboard;
 pub mod comments;
 pub mod conflict;
 pub mod control;
+pub mod correspondence;
 pub mod cover_tools;
 pub mod curve_shapes;
 pub mod curve_warp;

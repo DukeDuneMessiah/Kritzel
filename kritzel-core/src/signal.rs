@@ -251,6 +251,24 @@ impl Signal {
         shape.extra.insert(KEY.into(), Value::Object(o));
     }
 
+    /// The same signal apart from its drawn range: the pieces one signal falls into when a stretch of it is erased
+    /// (`settle_cut`). They count as one signal where only the model matters (one phasor, steered together). Not for
+    /// forms whose numbers live elsewhere (equations, sequences, sampled curves).
+    pub fn same_model(&self, other: &Signal) -> bool {
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0);
+        !matches!(self.form, Form::Equation | Form::Discrete | Form::Sampled)
+            && self.form == other.form
+            && close(self.t0, other.t0)
+            && close(self.width, other.width)
+            && close(self.height, other.height)
+            && close(self.base, other.base)
+            && match (self.period, other.period) {
+                (Some(a), Some(b)) => close(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// Repairs impossible numbers (zero widths, a period shorter than its pulse, a periodic form without period).
     pub fn sane(mut self) -> Self {
         let fix = |v: f64, fallback: f64| if v.is_finite() { v } else { fallback };

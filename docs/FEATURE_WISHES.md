@@ -1177,3 +1177,14 @@ see what is drawn; a "1" written under the time axis stays a number; dragging a 
 (amplitude and phase, one undo step); the number field follows its chart, relabels both axes of a complex plane and
 leaves the k of a sequence alone. Still open: hiding the chart's own axis name when a name is written at the tip of
 an inserted chart.
+
+**Done 2026-12-19, fourth round** (`docs/COORDINATE_SYSTEMS.md`, section 3.15): a name written at the tip of an
+inserted chart replaces the chart's own name (one undo step, erasing it brings the name back); the pieces of an
+erased-apart sine are one phasor and follow its tip together, and a spectrum of that signal sees every piece; time
+axes with a unit (`t/ms`) read as time everywhere. From the derived wishes above: units through the transforms
+(`f/kHz`, `ω/(1/ms)`, `Δt = 0,25 ms`), the Laplace/Fourier/z pair of each signal as a formula box row, the
+line-to-line phasors of a balanced three-phase system, the offer of H(jω) and phasors right after drawing a second
+sine (no selecting), and the −3 dB points of a Bode magnitude. Still open from that list: root locus, phasor
+arithmetic and impedances, convolution and correlation, PID blocks, a measuring bracket for Δt on the time chart,
+Fourier series with partial sums, sampling and aliasing, state space, complex numbers as points, phase and gain margin
+drawn into a Bode pair, star/delta picture, a measured point placed in a Bode pair.

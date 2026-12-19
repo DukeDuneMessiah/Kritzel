@@ -504,7 +504,53 @@ runs each, alternately: writing p50 0.213–0.215 ms before and 0.211–0.214 ms
 and 0.253–0.257 ms after (one run of 0.271 ms after, with writing slow in the same run too).
 
 Still open: hiding the chart's own axis name when a name is written at the tip of a chart that was inserted (today
-only charts made from hand-drawn axes do it; "Ansicht ▾ › Achsennamen" hides it by hand).
+only charts made from hand-drawn axes do it; "Ansicht ▾ › Achsennamen" hides it by hand). Built in the fourth round,
+section 3.15.
+
+## 3.15 More edge cases and the next wishes (2026-12-19, fourth round)
+
+Edge cases of the rounds before, played through:
+
+- **A signal erased apart stays one signal where only its model matters.** Its pieces (`Signal::same_model`: the same
+  numbers apart from the range) are one phasor (`phasor::phasors` lets the first piece stand for them), so a linked
+  phasor plane and the proposals do not see two equal sines; dragging the phasor's tip steers every piece, each keeps
+  its range. A chart made from that one signal (its spectrum) takes the new pieces into its link
+  (`chart_link::Link::adopt_pieces`) and is computed from all of them, so erasing a stretch shows in the spectrum.
+- **A name written at the arrow tip of an inserted chart** replaces the chart's own name there, as for hand-drawn
+  axes: a stroke at or beyond the arrowhead (`chart_grips::names_axis`; a number under the last tick is no name)
+  sets `hxn`/`hyn` in the stroke's own undo step (`Editor::try_tip_name`), so one undo takes back both. Erasing all
+  handwriting at that tip brings the name back in the eraser's step (`named_tips`, `restore_tip_names`). Such a
+  stroke is never read as an impulse.
+- **A time axis with a unit reads as time.** `t/ms`, `t in s`, `t [µs]` count as time axes everywhere
+  (`signal_domain::is_time_axis`): the chart's role, the formula box (`x₁(t)` like the bar and the phasors, no longer
+  `f₁(x)`) and the keypad; frequency axes with a unit (`f/kHz`, `ω/(1/ms)`) count as spectra.
+
+Wishes of section 3.9 and 3.10 built:
+
+- **Units through the transforms** (`signal_domain::frequency_name`, `time_name`, `time_unit`): a spectrum of a chart
+  in `t/ms` is in `f/kHz` (`t/s` → `f/Hz`, `t/µs` → `f/MHz`, `t/ns` → `f/GHz`, written in the same style: `/`,
+  ` in `, ` [ ]`), its inverse goes back to `t/ms`, the Bode plot of two signals runs over `ω/(1/ms)`, and the time
+  shifts of the phasor diagram say `Δt = 0,25 ms`. The handwriting glyphs got `M` and `µ` for those units.
+- **The table pair in the formula box** (`correspondence::row`, user wish "Laplace/z table lookup"): under each signal
+  of a time chart its pair with its own numbers, Laplace for a step, ramp or decaying exponential and an impulse at
+  t ≥ 0 (`X₁(s) = 1.5/(s + 1)`, `e^(−3s)/s`), Fourier for a pulse, triangle, periodic sine or cosine and an impulse
+  comb (`2·sinc(2f)·e^(−j2πf)`, `j[δ(f + 0.5) − δ(f − 0.5)]`, `0.5·Σ δ(f − n/2)`), the z-transform for a sequence
+  (`H(z) = 1 + 2·z⁻¹ − z⁻²`). No row where the table has no exact pair (a square wave, a cut-off sine, a step on an
+  offset, a step that starts before t = 0): a row that is only nearly right would teach the wrong pair.
+- **Line-to-line voltages:** in a balanced three-phase phasor diagram the three line phasors `X₁₂ = X₁ − X₂` are
+  drawn dashed from tip to tip, with `√3·X₁·e^(j30°)` in the formula box.
+- **Propose without selecting:** a sine drawn into a chart that holds another sine of its frequency gets a short offer
+  above it (`Editor::offer_pair`, four seconds, gone with the next step): "H(jω) = x₂/x₁" and "Zeigerdiagramm". Not
+  when a phasor plane made from that chart already follows it.
+- **Bode markers** (`signal_transform::bode_rows`): a Bode magnitude names its −3 dB point in the formula box, as
+  `f_g` or `ω_g` (low pass flat at the low end, high pass flat at the high end), a band pass its pass band and
+  bandwidth. Both for charts made by "Umwandeln" and for a typed H(s).
+
+Speed: none of this runs while writing. On lift-off a stroke that no recognizer took is checked against the arrow tips
+of the page's cached charts (a few distance tests per chart); the offer after a sine computes the chart's proposals
+once; the formula rows are formatted only while a formula box shows. `app_write_bench` against the third round, five
+runs each, alternately (Linux, RTX 5060 Ti, Vulkan, release without LTO): writing p50 0.212–0.215 ms before and
+0.214–0.215 ms after, lift-off p50 0.253–0.256 ms before and 0.253–0.260 ms after.
 
 ## 4. Architecture
 
@@ -556,6 +602,9 @@ only charts made from hand-drawn axes do it; "Ansicht ▾ › Achsennamen" hides
   versions draw the chart's name next to it.
 - A phasor arrow (`f: "sampled"`, 2026-12-19) may carry `"of"`: the id of the source signal it is the phasor of, so
   dragging its tip steers that signal. Older versions ignore it.
+- No new keys in the fourth round: the −3 dB rows of a Bode magnitude are `"rows"` of its curve, the line phasors of
+  a three-phase diagram are dashed computed curves, the table pairs of the formula box are computed when shown, and a
+  name written at an inserted chart's tip uses `"hxn"`/`"hyn"`. Units live in the axis names (`"t/ms"`, `"f/kHz"`).
 - A filled area is a bucket fill shape (`"k": "POLY"`, `"region": true`, outline in `p`, fill `f`) with
   `"area": {"chart", "a", "b", "up", "lo", "A"}`: its chart, range, upper and lower curve (signal ids, empty for the t
   axis) and the integral. Older versions show the filled polygon.
@@ -576,5 +625,6 @@ only charts made from hand-drawn axes do it; "Ansicht ▾ › Achsennamen" hides
 - Sampling x(t) into x[k] with a chosen Ts (aliasing demos), and the inverse with a chosen reconstruction.
 - Bode of a pair of signals in two different charts (today both lie in one chart).
 - Sum and cross-correlation of signals, convolution with a mirrored operand (the earlier signal diagram had them).
-- Root locus, phasor arithmetic and impedances, Bode markers at the margins (section 3.9).
+- Root locus, phasor arithmetic and impedances, phase and gain margin marked in a Bode pair (section 3.9; the −3 dB
+  points are there, section 3.15).
 

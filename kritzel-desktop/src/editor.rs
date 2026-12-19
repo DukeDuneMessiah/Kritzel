@@ -6167,6 +6167,7 @@ impl Editor {
         self.formula_panels_ui(ui, th, &cx);
         self.show_area_offer(ui, th, &cx);
         self.show_line_offer(ui, th, &cx);
+        self.show_pair_offer(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
@@ -6429,10 +6430,12 @@ impl Editor {
             return;
         };
         if session.changed() {
+            let named = self.named_tips();
             self.snapshot();
             *self.elements_mut() = session.into_page().elements;
             self.invalidate_shapes();
             self.settle_erased_signals();
+            self.restore_tip_names(named);
         }
         let covers = std::mem::take(&mut self.erased_covers);
         if !covers.is_empty() {

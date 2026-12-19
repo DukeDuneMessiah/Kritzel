@@ -68,6 +68,24 @@ impl Link {
         })
     }
 
+    /// The source signal `id` was split into more pieces by erasing (`signal::settle_cut`): a link that lists it
+    /// takes the new pieces in too, so a spectrum of that signal sees all of what is drawn. Whether it changed.
+    pub fn adopt_pieces(&mut self, id: &str, pieces: &[String]) -> bool {
+        let Some(at) = self.ids.iter().position(|i| i == id) else {
+            return false;
+        };
+        let new: Vec<String> = pieces
+            .iter()
+            .filter(|p| p.as_str() != id && !self.ids.contains(p))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return false;
+        }
+        self.ids.splice(at + 1..at + 1, new);
+        true
+    }
+
     /// The link as stored in a chart's settings. The fingerprint is a hex string (JSON numbers lose bits above 2⁵³).
     pub fn to_value(&self) -> Value {
         let mut m = Map::new();
@@ -291,6 +309,28 @@ mod tests {
         // Without a source or a mode it is no link.
         s.insert(KEY.into(), json!({"m": "spectrum"}));
         assert_eq!(Link::read(&s), None);
+    }
+
+    #[test]
+    fn a_split_source_signal_brings_its_pieces_into_the_link() {
+        let mut link = Link {
+            src: "dg1".into(),
+            mode: "spectrum".into(),
+            ids: vec!["a".into()],
+            pair: None,
+            part: 0,
+            fp: 1,
+        };
+        assert!(link.adopt_pieces("a", &["a".into(), "a2".into()]));
+        assert_eq!(link.ids, vec!["a".to_owned(), "a2".to_owned()]);
+        // Once is enough; a link without that signal (or of all signals) stays.
+        assert!(!link.adopt_pieces("a", &["a".into(), "a2".into()]));
+        assert!(!link.adopt_pieces("b", &["b".into(), "b2".into()]));
+        let mut all = Link {
+            ids: Vec::new(),
+            ..link
+        };
+        assert!(!all.adopt_pieces("a", &["a".into(), "a3".into()]));
     }
 
     #[test]

@@ -3524,3 +3524,10 @@ Bitte eine Zahl eingeben, z. B. 10 oder 2π	Please enter a number, e.g. 10 or 2�
 Folgt seiner Quelle – erst „Verbindung lösen“, dann neu beschriften	Follows its source – choose “Unlink” first, then relabel
 Die Null bleibt an ihrem Platz – andere Zahl antippen	Zero stays where it is – tap another number
 Das Vorzeichen bleibt – für die Richtung die Achse ziehen	The sign stays – drag the axis to change direction
+Laplace	Laplace
+Fourier	Fourier
+z-Transformation	z-transform
+Leiterspannung	Line-to-line voltage
+Grenzfrequenz (−3 dB)	Cut-off frequency (−3 dB)
+Durchlassbereich (−3 dB)	Passband (−3 dB)
+Bandbreite	Bandwidth

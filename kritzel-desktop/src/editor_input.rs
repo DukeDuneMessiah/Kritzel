@@ -1178,6 +1178,14 @@ impl Editor {
         {
             return;
         }
+        // A name written at a chart's arrow tip: the chart's own name steps aside.
+        if !matches!(
+            tip_result,
+            kritzel_core::tip_gestures::TapResult::Pending { .. }
+        ) && self.try_tip_name(&el)
+        {
+            return;
+        }
         self.finish_tip_ink(el, tip_result);
     }
 }

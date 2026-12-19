@@ -449,6 +449,10 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         }
     }
 
+    // A time axis in ms gives a frequency axis in kHz (user wish 2026-12-18, units through the transforms).
+    let f_name = crate::signal_domain::frequency_name(&axes.geo().spec.x_name, false)
+        .unwrap_or_else(|| "f".into());
+
     // Case B: Single pure periodic sine → exact analytical line spectrum (Dirac impulses at ±f0).
     if parsed.len() == 1 && parsed[0].1.form == Form::Sine {
         let s = parsed[0].1;
@@ -502,7 +506,7 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
             y: nice_y_axis(0.0, max_y, true),
             grid: 0,
             transparent: true,
-            x_name: "f".into(),
+            x_name: f_name.clone(),
             y_name: "|X(f)|".into(),
             ..Spec::default()
         };
@@ -560,7 +564,7 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         y: nice_y_axis(0.0, max_y, true),
         grid: 0,
         transparent: true,
-        x_name: "f".into(),
+        x_name: f_name,
         y_name: "|X(f)|".into(),
         ..Spec::default()
     };
@@ -672,6 +676,9 @@ pub fn spectrum_to_time(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         step: 1.0,
     };
     spec.y = nice_y_axis(min_y, max_y, min_y >= -1e-4);
+    if let Some(name) = crate::signal_domain::time_name(&axes.geo().spec.x_name) {
+        spec.x_name = name;
+    }
     Some(TransformResult {
         spec,
         content: TransformedContent::Sampled {
@@ -741,6 +748,108 @@ fn deg_axis(values: &[f64]) -> Axis {
 }
 
 /// Builds the two charts from `H(jω)` samples `(ω, H)`; phases are unwrapped.
+/// Bode markers (user wish 2026-12-18): the −3 dB points of a magnitude curve (x = log₁₀ ω, y in dB) as rows of
+/// the formula box. A low pass (flat at the low end) has its corner where it has fallen 3 dB, a high pass (flat at
+/// the high end) where it has risen to 3 dB below its end; a band pass (a peak at least 3 dB above both ends) has
+/// two, and its bandwidth. `x_name` gives the symbol (`ω`, `f`, `Ω`). Nothing for a curve without such a point.
+pub fn bode_rows(pts: &[Point], x_name: &str) -> Vec<(String, String)> {
+    let symbol: String = x_name
+        .split(['/', ' ', '['])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ω")
+        .to_owned();
+    if pts.len() < 8 {
+        return Vec::new();
+    }
+    let n = pts.len();
+    let flat = |a: Point, b: Point| (b[1] - a[1]).abs() <= 1.5 * (b[0] - a[0]).abs().max(1e-9);
+    let edge = (n / 20).max(2);
+    let low_flat = flat(pts[0], pts[edge]);
+    let high_flat = flat(pts[n - 1 - edge], pts[n - 1]);
+    // Where the curve crosses `level` between two samples, read on the log axis.
+    let cross = |level: f64, from_left: bool| -> Option<f64> {
+        let pairs: Vec<(Point, Point)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+        let hit = |(a, b): &(Point, Point)| (a[1] - level) * (b[1] - level) <= 0.0 && a[1] != b[1];
+        let (a, b) = if from_left {
+            pairs.iter().find(|p| hit(p))?
+        } else {
+            pairs.iter().rev().find(|p| hit(p))?
+        };
+        let u = (level - a[1]) / (b[1] - a[1]);
+        Some(10f64.powf(a[0] + u * (b[0] - a[0])))
+    };
+    let value = |w: f64| -> String {
+        let digits = if w >= 100.0 {
+            0
+        } else if w >= 10.0 {
+            1
+        } else if w >= 1.0 {
+            2
+        } else {
+            3
+        };
+        let k = 10f64.powi(digits);
+        signal::format_value((w * k).round() / k)
+    };
+    let corner = format!("{symbol}_g");
+    // −3 dB is |H| / √2.
+    let half = 10.0 * 2f64.log10();
+    let peak = pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+    let (first, last) = (pts[0][1], pts[n - 1][1]);
+    if low_flat && last < first - 3.0 && peak <= first + 3.0 {
+        return cross(first - half, true)
+            .map(|w| {
+                vec![(
+                    "Grenzfrequenz (−3 dB)".into(),
+                    format!("{corner} = {}", value(w)),
+                )]
+            })
+            .unwrap_or_default();
+    }
+    if high_flat && first < last - 3.0 && peak <= last + 3.0 {
+        return cross(last - half, false)
+            .map(|w| {
+                vec![(
+                    "Grenzfrequenz (−3 dB)".into(),
+                    format!("{corner} = {}", value(w)),
+                )]
+            })
+            .unwrap_or_default();
+    }
+    if peak >= first + 3.0 && peak >= last + 3.0 {
+        let top = pts.iter().position(|p| p[1] == peak).unwrap_or(0);
+        let (left, right) = (&pts[..=top], &pts[top..]);
+        let level = peak - half;
+        let lo = left
+            .windows(2)
+            .rev()
+            .find(|w| (w[0][1] - level) * (w[1][1] - level) <= 0.0 && w[0][1] != w[1][1])
+            .map(|w| {
+                10f64.powf(w[0][0] + (level - w[0][1]) / (w[1][1] - w[0][1]) * (w[1][0] - w[0][0]))
+            });
+        let hi = right
+            .windows(2)
+            .find(|w| (w[0][1] - level) * (w[1][1] - level) <= 0.0 && w[0][1] != w[1][1])
+            .map(|w| {
+                10f64.powf(w[0][0] + (level - w[0][1]) / (w[1][1] - w[0][1]) * (w[1][0] - w[0][0]))
+            });
+        if let (Some(lo), Some(hi)) = (lo, hi) {
+            return vec![
+                (
+                    "Durchlassbereich (−3 dB)".into(),
+                    format!("{} … {}", value(lo), value(hi)),
+                ),
+                (
+                    "Bandbreite".into(),
+                    format!("Δ{symbol} = {}", value(hi - lo)),
+                ),
+            ];
+        }
+    }
+    Vec::new()
+}
+
 fn bode_pair(
     samples: &[(f64, C)],
     range: (f64, f64),
@@ -1004,6 +1113,8 @@ pub fn transfer_bode(input: &Shape, output: &Shape, axes: &Axes) -> Option<BodeP
     char_t.push(span / 4.0);
     let t_max = char_t.iter().copied().fold(0.0_f64, f64::max);
     let t_min = char_t.iter().copied().fold(f64::INFINITY, f64::min);
+    let w_name = crate::signal_domain::frequency_name(&axes.geo().spec.x_name, true)
+        .unwrap_or_else(|| "ω".into());
     let exact = laplace(&x, C(0.0, 1.0)).is_some() && laplace(&y, C(0.0, 1.0)).is_some();
     if exact {
         let range = decades(0.1 / t_max, 30.0 / t_min);
@@ -1014,7 +1125,7 @@ pub fn transfer_bode(input: &Shape, output: &Shape, axes: &Axes) -> Option<BodeP
                 (h.0.is_finite() && h.1.is_finite()).then_some((w, h))
             })
             .collect();
-        return bode_pair(&samples, range, "H(jω)", false, "ω");
+        return bode_pair(&samples, range, "H(jω)", false, &w_name);
     }
     // Numerical estimate on the chart's time window.
     const N: usize = 1024;
@@ -1080,7 +1191,7 @@ pub fn transfer_bode(input: &Shape, output: &Shape, axes: &Axes) -> Option<BodeP
         .filter(|(_, xw)| xw.abs() >= peak * 1e-3)
         .map(|(&w, &xw)| (w, transform(&yc, &yd, w).div(xw)))
         .collect();
-    bode_pair(&samples, range, "H(jω)", true, "ω")
+    bode_pair(&samples, range, "H(jω)", true, &w_name)
 }
 
 // ---------- 6. Pen Gesture Recognition ----------
@@ -1469,6 +1580,31 @@ mod tests {
     use super::*;
     use crate::model::Diagram;
     use serde_json::Map;
+
+    /// The −3 dB points of a low pass, a high pass and a band pass, read off their magnitude curves.
+    #[test]
+    fn bode_magnitudes_mark_their_minus_three_db_points() {
+        let rows = |text: &str| {
+            let tf = Transfer::parse(text, 's').unwrap();
+            let bode = s_bode(&tf).unwrap();
+            let TransformedContent::Sampled { pts, .. } = bode.magnitude.content else {
+                panic!("a curve")
+            };
+            bode_rows(&pts, &bode.magnitude.spec.x_name)
+        };
+        // 1/(1 + s): ω = 1, f = 1/2π.
+        assert_eq!(
+            rows("1/(1+s)"),
+            vec![("Grenzfrequenz (−3 dB)".to_owned(), "f_g = 0,159".to_owned())]
+        );
+        assert_eq!(rows("s/(1+s)")[0].1, "f_g = 0,159");
+        // A resonance at ω = 1 with Δω = 0.2: Δf = 0.2/2π.
+        let band = rows("s/(s^2+0.2*s+1)");
+        assert_eq!(band.len(), 2, "{band:?}");
+        assert!(band[1].1.starts_with("Δf = 0,03"), "{band:?}");
+        // A plain gain has no corner.
+        assert!(rows("5").is_empty());
+    }
 
     fn make_axes(spec: Spec) -> Axes {
         let mut s = Map::new();

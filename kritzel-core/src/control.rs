@@ -125,7 +125,7 @@ pub fn phasor_diagram(
                 if axis.angle {
                     String::new()
                 } else {
-                    format!("Δt = {}", format_value(t.lead_time.abs()))
+                    format!("Δt = {}{}", format_value(t.lead_time.abs()), axis.after())
                 },
             ),
         ]);
@@ -200,6 +200,9 @@ pub fn phasor_diagram(
                         .push(("Symmetrisches Drehstromsystem".into(), "120°".into()));
                 }
             }
+            if three_phase(&list) {
+                extra.extend(line_voltages(&list, &name));
+            }
         } else {
             reach = reach.max(sum.amp);
             let mut c = Curve::new(
@@ -270,7 +273,11 @@ fn phase_shifts(
             if axis.angle {
                 xo
             } else {
-                format!("{xo}, Δt = {}", format_value(shift.abs() / p.omega))
+                format!(
+                    "{xo}, Δt = {}{}",
+                    format_value(shift.abs() / p.omega),
+                    axis.after()
+                )
             },
         ));
         arc.arrow = ArrowAt::End;
@@ -299,28 +306,79 @@ struct Var {
     /// The variable inside the sine: `t`, `x` or `ωt`.
     wt: &'static str,
     angle: bool,
+    /// The unit of time of the axis (`t/ms`), written after a time shift.
+    unit: Option<&'static str>,
 }
 
 impl Var {
+    /// ` ms` after a time on an axis in ms, nothing without a unit.
+    fn after(self) -> String {
+        self.unit.map(|u| format!(" {u}")).unwrap_or_default()
+    }
+
     fn of(name: &str) -> Var {
         match name {
             "x" => Var {
                 arg: "x",
                 wt: "x",
                 angle: false,
+                unit: None,
             },
             "ωt" => Var {
                 arg: "t",
                 wt: "ωt",
                 angle: true,
+                unit: None,
             },
             _ => Var {
                 arg: "t",
                 wt: "t",
                 angle: false,
+                unit: crate::signal_domain::time_unit(name),
             },
         }
     }
+}
+
+/// The line-to-line phasors of a symmetric three-phase system (user wish 2026-12-18): `U₁₂ = U₁ − U₂`, drawn from the
+/// tip of U₂ to the tip of U₁ as in the textbook picture, with `√3` and the 30° against the phase phasor.
+fn line_voltages(list: &[(usize, Phasor)], name: &dyn Fn(usize) -> String) -> Vec<Curve> {
+    let mut out = Vec::new();
+    for k in 0..3 {
+        let ((i, a), (j, b)) = (list[k], list[(k + 1) % 3]);
+        let (na, nb) = (capital(&name(i)), capital(&name(j)));
+        let line = a.cx().sub(b.cx());
+        // `X₁` and `X₂` share their letter: `X₁₂`; other names: just the difference.
+        let joined = match (na.chars().next(), nb.chars().next()) {
+            (Some(la), Some(lb)) if la == lb => {
+                Some(format!("{na}{}", nb.chars().skip(1).collect::<String>()))
+            }
+            _ => None,
+        };
+        let label = match &joined {
+            Some(n) => format!("{n} = {na} − {nb} = {}", phasor::polar(line)),
+            None => format!("{na} − {nb} = {}", phasor::polar(line)),
+        };
+        let lead = phasor::wrap(line.arg() - a.phase).to_degrees().round();
+        let (sign, deg) = if lead < 0.0 {
+            ("−", -lead)
+        } else {
+            ("", lead)
+        };
+        let mut c = Curve::new(
+            vec![[b.cx().0, b.cx().1], [line.0 + b.cx().0, line.1 + b.cx().1]],
+            label,
+        );
+        c.rows.push((
+            "Leiterspannung".into(),
+            format!("√3·{na}·e^({sign}j{}°)", format_value(deg)),
+        ));
+        c.arrow = ArrowAt::End;
+        c.dashed = true;
+        c.tone = Tone::Neutral;
+        out.push(c);
+    }
+    out
 }
 
 /// Three phasors of equal amplitude, 120° apart: a symmetric three-phase system.
@@ -835,6 +893,16 @@ mod tests {
         let tip = curves[3].pts[1];
         let s = 0.5f64.sqrt();
         assert!((tip[0] - s).abs() < 1e-9 && (tip[1] + s).abs() < 1e-9);
+        // On an axis in ms the time shift says so (units through the transforms).
+        let r = phasor_diagram(&[&x, &y], &names, Some((0, 1)), "t/ms").unwrap();
+        let TransformedContent::Curves(curves) = r.content else {
+            panic!()
+        };
+        assert!(
+            curves[0].rows.iter().any(|(_, f)| f == "Δt = 0,25 ms"),
+            "{:?}",
+            curves[0].rows
+        );
     }
 
     #[test]
@@ -848,8 +916,8 @@ mod tests {
             panic!()
         };
         let labels: Vec<&str> = curves.iter().map(|c| c.label.as_str()).collect();
-        // Three phasors, the two shifts against X₁, no sum arrow (the sum is zero).
-        assert_eq!(curves.len(), 5, "{labels:?}");
+        // Three phasors, the two shifts against X₁, no sum arrow (the sum is zero), the three line phasors.
+        assert_eq!(curves.len(), 8, "{labels:?}");
         assert!(labels[3].starts_with("∠X₂ − ∠X₁ = −120°"), "{labels:?}");
         assert!(labels[4].starts_with("∠X₃ − ∠X₁ = 120°"), "{labels:?}");
         assert!(curves[3].rows.iter().any(|(w, _)| w == "Eilt nach"));
@@ -865,6 +933,24 @@ mod tests {
         // The arcs do not lie on each other.
         let radius = |c: &Curve| c.pts[0][0].hypot(c.pts[0][1]);
         assert!((radius(&curves[3]) - radius(&curves[4])).abs() > 0.05);
+        // X₁₂ = X₁ − X₂ = √3∠30°, from the tip of X₂ to the tip of X₁; then X₂₃ and X₃₁.
+        assert!(
+            labels[5].starts_with("X₁₂ = X₁ − X₂ = 1,732∠30°"),
+            "{labels:?}"
+        );
+        assert!(labels[6].starts_with("X₂₃ = X₂ − X₃"), "{labels:?}");
+        assert!(labels[7].starts_with("X₃₁ = X₃ − X₁"), "{labels:?}");
+        assert_eq!(curves[5].rows[0].1, "√3·X₁·e^(j30°)");
+        let [start, end] = [curves[5].pts[0], curves[5].pts[1]];
+        assert!(
+            (start[0] + 0.5).abs() < 1e-6 && (start[1] + 0.866).abs() < 1e-3,
+            "{start:?}"
+        );
+        assert!(
+            (end[0] - 1.0).abs() < 1e-6 && end[1].abs() < 1e-6,
+            "{end:?}"
+        );
+        assert!(curves[5].dashed && curves[5].phasor_of.is_none());
     }
 
     #[test]
