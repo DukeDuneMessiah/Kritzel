@@ -17,8 +17,6 @@ pub(super) struct DiagramState {
     pub bar_open: bool,
     pub(super) dialog: Option<Dialog>,
     pub(super) setup: Option<GlyphSetup>,
-    /// After recording the digits, open the creation window right away.
-    then_new: bool,
     /// The requested top-left corner and page for a diagram opened from the canvas menu.
     insert_at: Option<(String, (f64, f64))>,
     /// New digit set that the app writes into the settings.
@@ -152,7 +150,6 @@ impl Editor {
     /// Record own digits for the axis labels (from Settings or the coordinate system's More menu).
     pub fn begin_digit_recording(&mut self) {
         self.diagram.setup = Some(GlyphSetup::new(&self.diagram.glyphs));
-        self.diagram.then_new = false;
     }
 
     pub(super) fn diagrams(&self) -> Vec<Diagram> {
@@ -728,12 +725,8 @@ impl Editor {
             self.diagram.save_glyphs = Some(json);
             self.diagram.setup = None;
             self.invalidate_shapes();
-            if std::mem::take(&mut self.diagram.then_new) {
-                self.diagram.dialog = Some(Dialog::open(None, Spec::default()));
-            }
         } else if close {
             self.diagram.setup = None;
-            self.diagram.then_new = false;
             self.diagram.insert_at = None;
         }
     }

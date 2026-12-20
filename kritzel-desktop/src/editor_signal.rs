@@ -399,9 +399,8 @@ struct Computed {
     approximate: bool,
     /// The source chart.
     source: Diagram,
-    /// Its look, taken over by new result charts.
-    sketch: Option<(u32, f64)>,
-    chart_color: i64,
+    /// Its settings, whose look new result charts take over (`Spec::look_like`).
+    look: Spec,
 }
 
 struct SignalDrag {
@@ -4767,10 +4766,11 @@ impl Editor {
         // Keep the formula box at a fixed, compact UI size regardless of canvas zoom so it never grows huge when
         // zooming in, and cap its row list height with Kritzel's smooth vertical scroll.
         let z = 1.0_f32;
+        // Typeset fractions and sums make rows taller (2026-12-20): room for about six of them.
         let max_list_h = if cfg!(target_os = "android") {
-            240.0
+            300.0
         } else {
-            190.0
+            250.0
         };
         // Frames of every chart of the page, so a formula box opens where it covers none of them.
         let all_frames: Vec<(String, geom::Bounds)> = self
@@ -4970,7 +4970,11 @@ impl Editor {
                         struct Item {
                             select: String,
                             key: String,
-                            job: egui::text::LayoutJob,
+                            /// A word before the formula (`Abtastung`), translated; shown above it when the row
+                            /// would be too wide.
+                            word: Option<String>,
+                            /// Typeset (`formula_view`): fractions, scripts, roots, integrals, sums.
+                            formula: String,
                             dot: Color32,
                             square: bool,
                             editable: Option<String>,
@@ -4995,14 +4999,21 @@ impl Editor {
                             let Some(sig) = Signal::of(shape) else {
                                 continue;
                             };
+                            // A helper line of a result without a name of its own (a further branch of a root
+                            // locus, an asymptote): no row (2026-12-20, it showed as `|X(f)|`).
+                            if signal::quiet(shape) {
+                                continue;
+                            }
                             let dot = argb(shape.c as u32);
                             let name = name_of(&shape.id).unwrap_or_default();
                             let formula = signal::formula_of(shape, var)
                                 .unwrap_or_else(|| signal_name(shape));
-                            // A computed curve that names itself (`X₁ = 2∠30°`, `H(jω), ω ≥ 0`) stands alone.
-                            let named = matches!(sig.form, Form::Sampled)
+                            // A computed curve that names itself (`X₁ = 2∠30°`, `H(jω), ω ≥ 0`, `S₉(t)`,
+                            // `|H(f)|`) stands alone, without `x₁(t) =` in front (2026-12-20).
+                            let named = matches!(sig.form, Form::Sampled | Form::Discrete)
                                 && (formula.contains(" = ")
                                     || formula.contains(", ")
+                                    || signal::names_itself(&formula)
                                     || matches!(kind, Kind::Complex | Kind::Phasor));
                             let limit = if named { 44 } else { 30 };
                             let formula = if formula.chars().count() > limit {
@@ -5018,7 +5029,8 @@ impl Editor {
                             items.push(Item {
                                 select: shape.id.clone(),
                                 key: shape.id.clone(),
-                                job: formula_job(&text, z, th.ink),
+                                word: None,
+                                formula: text,
                                 sub: false,
                                 dot,
                                 square: false,
@@ -5031,15 +5043,15 @@ impl Editor {
                                     .flatten(),
                             });
                             for (word, f) in signal::extra_rows(shape) {
-                                let text = match (word.is_empty(), f.is_empty()) {
-                                    (true, _) => f,
-                                    (false, true) => crate::i18n::tx(&word).to_string(),
-                                    (false, false) => format!("{}: {f}", crate::i18n::tx(&word)),
-                                };
+                                let word = (!word.is_empty()).then(|| {
+                                    let w = crate::i18n::tx(&word).to_string();
+                                    if f.is_empty() { w } else { format!("{w}:") }
+                                });
                                 items.push(Item {
                                     select: shape.id.clone(),
                                     key: shape.id.clone(),
-                                    job: formula_job(&text, z, th.muted),
+                                    word,
+                                    formula: f,
                                     dot,
                                     square: false,
                                     editable: None,
@@ -5071,11 +5083,8 @@ impl Editor {
                                 items.push(Item {
                                     select: shape.id.clone(),
                                     key: shape.id.clone(),
-                                    job: formula_job(
-                                        &format!("{}: {f}", crate::i18n::tx(table.word())),
-                                        z,
-                                        th.muted,
-                                    ),
+                                    word: Some(format!("{}:", crate::i18n::tx(table.word()))),
+                                    formula: f,
                                     dot,
                                     square: false,
                                     editable: None,
@@ -5091,7 +5100,8 @@ impl Editor {
                                 items.push(Item {
                                     select: shape.id.clone(),
                                     key: format!("{}#area", shape.id),
-                                    job: integral_job(a, b, &name, var, v, z, th.ink),
+                                    word: None,
+                                    formula: integral_text(a, b, &name, var, v),
                                     dot,
                                     square: true,
                                     editable: None,
@@ -5146,7 +5156,8 @@ impl Editor {
                             items.push(Item {
                                 select: area.id.clone(),
                                 key: area.id.clone(),
-                                job: integral_job(a, b, &body, var, v, z, th.ink),
+                                word: None,
+                                formula: integral_text(a, b, &body, var, v),
                                 dot: argb((area.f.unwrap_or(area.c) | 0xFF00_0000) as u32),
                                 square: true,
                                 editable: None,
@@ -5195,25 +5206,36 @@ impl Editor {
                                             Stroke::new(1.0, th.line2),
                                         );
                                     }
-                                    let galley = ui.fonts_mut(|f| f.layout_job(item.job.clone()));
-                                    let w = galley.size().x.max(60.0);
-                                    let (tr, text) = ui.allocate_exact_size(
-                                        vec2(
-                                            w + 10.0,
-                                            galley.size().y.max(if item.sub { 18.0 } else { 24.0 }),
-                                        ),
-                                        Sense::click(),
+                                    // Room left beside the eye and edit buttons, so a long row never runs out
+                                    // of the box (2026-12-20, it ran over the page edge).
+                                    let buttons = if full {
+                                        usize::from(item.editable.is_some()) + usize::from(!item.sub)
+                                    } else {
+                                        0
+                                    };
+                                    let room = (ui.available_width()
+                                        - 10.0
+                                        - buttons as f32 * (crate::widgets::row_height() + 4.0))
+                                        .max(120.0);
+                                    let ink = if item.sub { th.muted } else { th.ink };
+                                    let size = if item.sub { 12.5 * z } else { 13.5 * z };
+                                    let (tr, text) = formula_row(
+                                        ui,
+                                        item.word.as_deref(),
+                                        &item.formula,
+                                        size,
+                                        room,
+                                        if item.sub { 18.0 } else { 24.0 },
+                                        ink,
+                                        |painter, r, resp| {
+                                            if on {
+                                                painter.rect_filled(r, 6.0, th.acc.gamma_multiply(0.14));
+                                            } else if resp.hovered() {
+                                                painter.rect_filled(r, 6.0, th.hover());
+                                            }
+                                        },
                                     );
-                                    if on {
-                                        ui.painter().rect_filled(tr, 6.0, th.acc.gamma_multiply(0.14));
-                                    } else if text.hovered() {
-                                        ui.painter().rect_filled(tr, 6.0, th.hover());
-                                    }
-                                    ui.painter().galley(
-                                        pos2(tr.left() + 5.0, tr.center().y - galley.size().y / 2.0),
-                                        galley,
-                                        th.ink,
-                                    );
+                                    let _ = tr;
                                     let mut picked = None;
                                     if full {
                                         if let Some(src) = &item.editable
@@ -5334,19 +5356,21 @@ impl Editor {
                                 } else {
                                     format!("H({v}) = {}", spec.tf)
                                 };
-                                let job = formula_job(&text, z, th.ink);
-                                let galley = ui.fonts_mut(|f| f.layout_job(job));
-                                let (r, resp) = ui.allocate_exact_size(
-                                    vec2(galley.size().x + 26.0, galley.size().y.max(30.0)),
-                                    Sense::click(),
-                                );
-                                if resp.hovered() {
-                                    ui.painter().rect_filled(r, 6.0, th.hover());
-                                }
-                                ui.painter().galley(
-                                    pos2(r.left() + 21.0, r.center().y - galley.size().y / 2.0),
-                                    galley,
+                                ui.add_space(16.0);
+                                let room = (ui.available_width() - 10.0).max(120.0);
+                                let (_, resp) = formula_row(
+                                    ui,
+                                    None,
+                                    &text,
+                                    13.5 * z,
+                                    room,
+                                    30.0,
                                     th.ink,
+                                    |painter, r, resp| {
+                                        if resp.hovered() {
+                                            painter.rect_filled(r, 6.0, th.hover());
+                                        }
+                                    },
                                 );
                                 if resp
                                     .on_hover_text(crate::i18n::tx("Übertragungsfunktion eintippen"))
@@ -5583,7 +5607,8 @@ impl Editor {
                 .unwrap_or_default();
             let mut next = chart.clone();
             let mut sp = res.spec.clone();
-            (sp.sketch, sp.color, sp.grid, sp.tf) = (spec.sketch, spec.color, spec.grid, typed);
+            sp.look_like(&spec);
+            sp.tf = typed;
             sp.write_into(&mut next.s);
             let Some(new_axes) = Axes::of(&next) else {
                 return false;
@@ -6210,8 +6235,7 @@ impl Editor {
             source_ids,
             approximate,
             source: source_chart,
-            sketch: sp.sketch,
-            chart_color: sp.color,
+            look: sp.clone(),
         })
     }
 
@@ -6277,6 +6301,7 @@ impl Editor {
                     let label = (!curve.label.is_empty()).then(|| mark(curve.label.clone()));
                     Signal::set_sampled(&mut sh, axes, &curve.pts, label.as_deref());
                     signal::set_curve_extras(&mut sh, curve.arrow, &curve.rows);
+                    signal::set_quiet(&mut sh, label.is_none() && curve.rows.is_empty());
                     if let Some(id) = curve.phasor_of.and_then(|i| c.source_ids.get(i)) {
                         signal::set_phasor_of(&mut sh, id);
                     }
@@ -6351,7 +6376,7 @@ impl Editor {
             .map(|r| {
                 let cap = if results.len() > 1 { 240.0 } else { 320.0 };
                 let mut spec = r.spec.clone();
-                spec.sketch = computed.sketch;
+                spec.look_like(&computed.look);
                 diagram::natural_height(&spec, w).clamp(170.0, cap)
             })
             .collect();
@@ -6376,8 +6401,7 @@ impl Editor {
         let results = computed.results.clone();
         for (part, (res, ch)) in results.into_iter().zip(heights).enumerate() {
             let mut new_spec = res.spec;
-            new_spec.sketch = computed.sketch;
-            new_spec.color = computed.chart_color;
+            new_spec.look_like(&computed.look);
             new_spec.link = link
                 .clone()
                 .map(|l| kritzel_core::chart_link::Link { part, ..l });
@@ -7649,7 +7673,7 @@ fn combine_rows(
                     } else {
                         format!("{} {}", crate::i18n::t("Fourier-Reihe"), name(i))
                     },
-                    crate::i18n::t("Teilsummen S₁, S₉ und Linienspektrum Aₙ").to_owned(),
+                    crate::i18n::t("Teilsummen S₁, S₉ und Linienspektrum").to_owned(),
                     vec![argb(a.c as u32)],
                     TransformMode::FourierSeries { id: a.id.clone() },
                 ));
@@ -7700,7 +7724,7 @@ fn combine_rows(
         for &(j, b) in &usable[n + 1..] {
             if exists(a, b, Operation::Convolution) {
                 rows.push((
-                    format!("{} {} * {}", crate::i18n::t("Faltung"), name(i), name(j)),
+                    format!("{} {} ∗ {}", crate::i18n::t("Faltung"), name(i), name(j)),
                     format!("∫ {}(τ)·{}({var} − τ) dτ", name(i), name(j)),
                     vec![argb(a.c as u32), argb(b.c as u32)],
                     TransformMode::Convolve {
@@ -7736,7 +7760,7 @@ fn combine_rows(
         for &(i, a) in &usable {
             if alone && exists(a, a, Operation::Convolution) {
                 rows.push((
-                    format!("{} {} * {}", crate::i18n::t("Faltung"), name(i), name(i)),
+                    format!("{} {} ∗ {}", crate::i18n::t("Faltung"), name(i), name(i)),
                     crate::i18n::t("mit sich selbst (ein Puls wird ein Dreieck)").to_owned(),
                     vec![argb(a.c as u32)],
                     TransformMode::Convolve {
@@ -7943,75 +7967,106 @@ fn bode_marks(shape: &mut DocShape, axes: &Axes, pts: &[[f64; 2]]) {
     }
 }
 
-fn formula_job(text: &str, z: f32, ink: Color32) -> egui::text::LayoutJob {
-    let mut job = egui::text::LayoutJob::default();
-    let text = kritzel_core::locale::decimal(text);
-    for run in kritzel_core::formula_text::runs(&text) {
-        let size = if run.sup { 9.5 * z } else { 13.5 * z };
-        job.append(
-            &run.text,
-            0.0,
-            egui::TextFormat {
-                font_id: font(size, W::Medium),
-                color: ink,
-                valign: if run.sup {
-                    egui::Align::TOP
-                } else {
-                    egui::Align::Center
-                },
-                ..Default::default()
-            },
+/// One row of a formula box: an optional word and a typeset formula (`formula_view`), on one line when they fit
+/// into `room`, else the word above and the formula below, made smaller down to 60 % when it alone is wider.
+/// Decimal points follow the language (1,5 in German); the stored formula keeps its point. `back` paints the row's
+/// background (selected, hovered) before the text. Returns the row's rectangle and its click response.
+#[allow(clippy::too_many_arguments)]
+fn formula_row(
+    ui: &mut egui::Ui,
+    word: Option<&str>,
+    formula: &str,
+    size: f32,
+    room: f32,
+    min_h: f32,
+    ink: Color32,
+    back: impl FnOnce(&egui::Painter, Rect, &egui::Response),
+) -> (Rect, egui::Response) {
+    let text = kritzel_core::locale::decimal(formula);
+    let laid = crate::formula_view::layout(ui.ctx(), &text, size);
+    let pad = 4.0;
+    let gap = if word.is_some() && !text.is_empty() {
+        6.0
+    } else {
+        0.0
+    };
+    let word_font = font(12.0 * size / 12.5, W::Medium);
+    let one_line =
+        word.map(|w| ui.fonts_mut(|f| f.layout_no_wrap(w.to_owned(), word_font.clone(), ink)));
+    let fits = one_line
+        .as_ref()
+        .is_none_or(|g| g.size().x + gap + laid.width <= room);
+    let galley = match (word, fits) {
+        (Some(w), false) => {
+            Some(ui.fonts_mut(|f| f.layout(w.to_owned(), word_font.clone(), ink, room)))
+        }
+        _ => one_line,
+    };
+    let scale = if fits {
+        1.0
+    } else {
+        (room / laid.width.max(1.0)).clamp(0.6, 1.0)
+    };
+    let (fa, fd, fw) = (
+        laid.ascent * scale,
+        laid.descent * scale,
+        laid.width * scale,
+    );
+    let (ww, wh, wb) = galley.as_ref().map_or((0.0, 0.0, 0.0), |g| {
+        let base = g
+            .rows
+            .first()
+            .and_then(|r| r.row.glyphs.first().map(|gl| r.pos.y + gl.pos.y))
+            .unwrap_or(g.size().y * 0.8);
+        (g.size().x, g.size().y, base)
+    });
+    // One line: word and formula on one baseline. Two lines: the formula under the word.
+    let (w, h, baseline, formula_x, word_y) = if fits {
+        let baseline = pad + fa.max(wb);
+        let bottom = baseline + fd.max(wh - wb);
+        (
+            ww + gap + fw,
+            bottom + pad,
+            baseline,
+            ww + gap,
+            baseline - wb,
+        )
+    } else {
+        let baseline = pad + wh + 2.0 + fa;
+        (ww.max(fw), baseline + fd + pad, baseline, 0.0, pad)
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(w.max(60.0) + 10.0, h.max(min_h)), Sense::click());
+    let painter = ui.painter();
+    back(painter, r, &resp);
+    let lift = ((r.height() - h) / 2.0).max(0.0);
+    if let Some(g) = galley {
+        painter.galley(pos2(r.left() + 5.0, r.top() + lift + word_y), g, ink);
+    }
+    if !text.is_empty() {
+        crate::formula_view::paint(
+            painter,
+            pos2(r.left() + 5.0 + formula_x, r.top() + lift + baseline),
+            &laid,
+            scale,
+            ink,
         );
     }
-    job
+    (r, resp)
 }
 
-/// `∫ₐᵇ f dt = v` for the shaded area of a signal.
-fn integral_job(
-    a: f64,
-    b: f64,
-    formula: &str,
-    var: &str,
-    v: f64,
-    z: f32,
-    ink: Color32,
-) -> egui::text::LayoutJob {
-    let fmt = |size: f32, valign| egui::TextFormat {
-        font_id: font(size, W::Medium),
-        color: ink,
-        valign,
-        ..Default::default()
-    };
-    let mut job = egui::text::LayoutJob::default();
-    job.append("∫", 0.0, fmt(18.0 * z, egui::Align::Center));
-    job.append(
-        &signal::format_value(a),
-        0.0,
-        fmt(9.0 * z, egui::Align::BOTTOM),
-    );
-    job.append(
-        &signal::format_value(b),
-        1.0,
-        fmt(9.0 * z, egui::Align::TOP),
-    );
+/// `∫_{a}^{b} f dt = v` for the shaded area of a signal, typeset like every formula.
+fn integral_text(a: f64, b: f64, formula: &str, var: &str, v: f64) -> String {
     let body = if formula.chars().count() > 22 {
-        "x".to_owned()
+        "x"
     } else {
-        formula.to_owned()
+        formula
     };
-    for run in kritzel_core::formula_text::runs(&format!(" {body} d{var} = ")) {
-        let size = if run.sup { 9.5 * z } else { 13.5 * z };
-        let valign = if run.sup {
-            egui::Align::TOP
-        } else {
-            egui::Align::Center
-        };
-        job.append(&run.text, 0.0, fmt(size, valign));
-    }
-    let mut last = fmt(13.5 * z, egui::Align::Center);
-    last.font_id = font(13.5 * z, W::Semi);
-    job.append(&signal::format_value(v), 0.0, last);
-    job
+    format!(
+        "∫_{{{}}}^{{{}}} {body} d{var} = {}",
+        signal::format_value(a),
+        signal::format_value(b),
+        signal::format_value(v)
+    )
 }
 
 /// Gives a filled area its look: smooth (light fill), hand-drawn hatching, cross-hatching, or a light highlighter
@@ -10322,8 +10377,10 @@ mod tests {
             .iter()
             .find(|c| c.axes.id() == chart)
             .map(|c| {
+                // As the formula box lists them: helper lines without a name of their own are left out.
                 c.signals
                     .iter()
+                    .filter(|s| !signal::quiet(s))
                     .map(|s| {
                         (
                             s.id.clone(),
@@ -10508,7 +10565,7 @@ mod tests {
         assert_eq!(spec.link.as_ref().unwrap().mode, "convolve");
         assert_eq!(spec.y_name, "y(t)");
         let formulas = chart_formulas(&mut ed, &result);
-        assert_eq!(formulas[0].1, "y(t) = (x₁ * x₂)(t)");
+        assert_eq!(formulas[0].1, "y(t) = (x₁ ∗ x₂)(t)");
         assert_eq!(formulas[0].2, -16776961, "the color of x₁");
         let rows = |ed: &mut Editor| {
             let id = chart_formulas(ed, &result)[0].0.clone();
@@ -11503,6 +11560,51 @@ mod tests {
         render(&mut ed, "signal-ux-11-flaeche-ausmalen", 620.);
     }
 
+    /// Pictures of the signal example notebook's pages as the app shows them (charts, curves and formula boxes):
+    /// `cargo test -p kritzel-desktop --lib example_signals_snapshot -- --ignored --test-threads=1`, written to
+    /// `target/onenote-qa/signale-<page>.png`. `KRITZEL_PAGES=11,12` picks pages (1-based), default: all.
+    #[test]
+    #[ignore = "renders on the GPU"]
+    fn example_signals_snapshot() {
+        use crate::qa_render;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/signale/Beispiel Signale.kritzel");
+        let file = crate::host::read_notebook(&path).unwrap();
+        let pages: Vec<usize> = std::env::var("KRITZEL_PAGES")
+            .ok()
+            .map(|v| v.split(',').filter_map(|p| p.trim().parse().ok()).collect())
+            .unwrap_or_else(|| (1..=file.meta.pages.len()).collect());
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        Theme::LIGHT.apply(&ctx);
+        let mut ed = Editor::new(file, Some(path));
+        let (w, h) = (1024.0, 1088.0);
+        for page in pages {
+            ed.go(page - 1);
+            let mut output = None;
+            for frame in 0..6 {
+                ed.zoom = 1.22;
+                ed.offset = vec2(8.0, 8.0);
+                if let Some(out) = output.as_mut() {
+                    qa_render::upload(out);
+                }
+                output = Some(ctx.run_ui(qa_render::input(w, h, frame), |ui| {
+                    ed.canvas(
+                        ui,
+                        &Theme::LIGHT,
+                        &crate::pen::PenFrame {
+                            samples: vec![],
+                            near: false,
+                        },
+                        false,
+                        true,
+                    );
+                }));
+            }
+            qa_render::save(&ctx, output.unwrap(), w, h, &format!("signale-{page}"));
+        }
+    }
+
     /// `cargo test -p kritzel-desktop --lib example_notebook_signals -- --ignored`, stored under
     /// `claude/beispiele/signale/`.
     #[test]
@@ -12137,7 +12239,7 @@ mod tests {
             .push(text("title13", "Faltung und Korrelation", 40., 28., 18.));
         ed.elements_mut().push(text(
             "hint17",
-            "Umwandeln › Faltung: x₁ * x₂ daneben, ein Trapez. Die Formelbox zeigt, wo es nicht null ist (die Längen\n\
+            "Umwandeln › Faltung: x₁ ∗ x₂ daneben, ein Trapez. Die Formelbox zeigt, wo es nicht null ist (die Längen\n\
              addieren sich), seine Fläche (das Produkt der Flächen) und sein Maximum. Die Kreuzkorrelation φ₁₂(τ)\n\
              findet die Verschiebung, bei der sich beide am ähnlichsten sind. Beide folgen ihren Pulsen.",
             40.,
@@ -12195,8 +12297,8 @@ mod tests {
         ed.elements_mut().push(text(
             "hint18",
             "Umwandeln › Fourier-Reihe: die Teilsummen S₁ und S₉ über dem Rechtecksignal (an den Sprüngen bleibt\n\
-             das Überschwingen von Gibbs), die Koeffizienten als Brüche von π (bₙ = 2/(nπ), nur ungerade n) und\n\
-             darunter das Linienspektrum Aₙ. Ändere die Periode des Signals: die Reihe zieht mit.",
+             das Überschwingen von Gibbs), die Koeffizienten als Brüche von π (2/(nπ), nur ungerade n) und\n\
+             darunter das Linienspektrum. Ändere die Periode des Signals: die Reihe zieht mit.",
             40.,
             56.,
             10.,

@@ -6,9 +6,10 @@
 //! `|f₀ − f_s| = 0,25·f₀`); another periodic signal eight times per period, anything else four times per step of
 //! the time axis. Computed once on request and when a linked source changes; never per frame.
 
-use crate::convolution::{part, three};
+use crate::convolution::part;
 use crate::diagram::{Axis, Spec};
 use crate::model::Shape;
+use crate::signal::format_three;
 use crate::signal::{Axes, Form, Signal};
 use crate::signal_transform::{fine_axis, Curve, Tone, TransformResult, TransformedContent};
 use std::f64::consts::TAU;
@@ -99,15 +100,27 @@ pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec
         .collect();
     let mut signal = Curve::new(line.clone(), format!("{name}({var})"));
     signal.tone = Tone::Neutral;
-    let mut stems: Vec<Point> = Vec::with_capacity(samples.len() * 3);
-    for &(k, v) in &samples {
-        let t = k as f64 * ts;
-        stems.extend([[t, 0.0], [t, v], [t, 0.0]]);
-    }
-    let mut taken = Curve::new(stems, format!("{name}(k·T_s)"));
+    // One stem per sample: a single path through all of them ran along the t axis from stem to stem (2026-12-20).
+    let mut stems: Vec<Curve> = samples
+        .iter()
+        .map(|&(k, v)| {
+            let t = k as f64 * ts;
+            Curve::new(vec![[t, 0.0], [t, v]], "")
+        })
+        .collect();
+    let mut taken = if stems.is_empty() {
+        Curve::new(Vec::new(), "")
+    } else {
+        stems.remove(0)
+    };
+    taken.label = format!("{name}(k·T_s)");
     taken.rows.push((
         "Abtastung".into(),
-        format!("T_s = {}, f_s = 1/T_s = {}", three(ts), three(fs)),
+        format!(
+            "T_s = {}, f_s = 1/T_s = {}",
+            format_three(ts),
+            format_three(fs)
+        ),
     ));
     let mut curves = vec![taken];
     let mut lo = line.iter().map(|q| q[1]).fold(0.0_f64, f64::min);
@@ -117,12 +130,12 @@ pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec
         if ratio > 2.0 {
             curves[0].rows.push((
                 "Abtasttheorem erfüllt".into(),
-                format!("f_s = {}·f₀ > 2·f₀", three(ratio)),
+                format!("f_s = {}·f₀ > 2·f₀", format_three(ratio)),
             ));
         } else {
             curves[0].rows.push((
                 "Abtasttheorem verletzt: Aliasing".into(),
-                format!("f_s = {}·f₀ < 2·f₀", three(ratio)),
+                format!("f_s = {}·f₀ < 2·f₀", format_three(ratio)),
             ));
             // The samples of A·sin(2πf₀(t − t₀)) + c lie on A·sin(2πd(t − t₀)·…) with d = f₀ − m·f_s.
             let m = (f0 / fs).round();
@@ -137,14 +150,18 @@ pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec
             for q in &alias_line {
                 (lo, hi) = (lo.min(q[1]), hi.max(q[1]));
             }
-            let mut c = Curve::new(alias_line, format!("Alias: f = {}", three(d.abs())));
+            let mut c = Curve::new(alias_line, format!("Alias: f = {}", format_three(d.abs())));
             c.rows.push((
                 "Die Abtastwerte liegen auf einem langsameren Sinus".into(),
                 format!(
-                    "f = |f₀ − {}·f_s| = {} = {}·f₀",
-                    three(m),
-                    three(d.abs()),
-                    three(d.abs() / f0)
+                    "f = |f₀ − {}| = {} = {}·f₀",
+                    if m == 1.0 {
+                        "f_s".to_owned()
+                    } else {
+                        format!("{}·f_s", format_three(m))
+                    },
+                    format_three(d.abs()),
+                    format_three(d.abs() / f0)
                 ),
             ));
             c.dashed = true;
@@ -153,6 +170,7 @@ pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec
         }
     }
     curves.push(signal);
+    curves.append(&mut stems);
     let mut time_spec = Spec::signal();
     time_spec.x = source.x;
     time_spec.x_pi = source.x_pi;
@@ -188,7 +206,7 @@ pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec
             spec: seq_spec,
             content: TransformedContent::Discrete {
                 stems: seq,
-                label: format!("{name}[k] = {name}(k·T_s), T_s = {}", three(ts)),
+                label: format!("{name}[k] = {name}(k·T_s), T_s = {}", format_three(ts)),
             },
         },
     ])
@@ -233,7 +251,16 @@ mod tests {
             "{:?}",
             c[0].rows
         );
-        assert_eq!(c.len(), 2, "no alias");
+        assert_eq!(
+            c.iter().filter(|c| !c.label.is_empty()).count(),
+            2,
+            "no alias"
+        );
+        assert!(
+            c.iter()
+                .all(|c| c.pts.len() > 2 || c.pts.len() == 2 && c.pts[0][0] == c.pts[1][0]),
+            "every stem stands alone"
+        );
         let TransformedContent::Discrete { stems, .. } = &fine[1].content else {
             panic!()
         };

@@ -6,13 +6,13 @@
 //! Each returns a [`TransformResult`]: a new chart beside the source, made once on request (never per frame). Words
 //! for the formula box are German UI strings the UI translates; formulas are language-neutral.
 
-use crate::convolution::three;
 use crate::diagram::{Axis, Spec};
 use crate::model::Shape;
 use crate::phasor::{self, Phasor};
+use crate::signal::format_three;
 use crate::signal::{format_value, ArrowAt};
 use crate::signal_transform::{
-    bode_rows, db_axis, deg_axis, fine_axis, fine_step, log_grid, BodePair, Curve, Tone,
+    bode_rows, db_axis, deg_axis, fine_axis, fine_step, log_grid, value_at, BodePair, Curve, Tone,
     TransformResult, TransformedContent,
 };
 use crate::transfer::{Cx, Transfer};
@@ -41,14 +41,12 @@ pub(crate) fn plane(x0: f64, x1: f64, y0: f64, y1: f64) -> Spec {
     Spec {
         x: fit(x0, x1),
         y: fit(y0, y1),
-        x_name: "Re".into(),
-        y_name: "Im".into(),
         ..Spec::gauss_plane()
     }
 }
 
 /// `x₁` → `X₁` (the phasor of a signal gets its capital letter).
-fn capital(name: &str) -> String {
+pub(crate) fn capital(name: &str) -> String {
     let mut c = name.chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
@@ -590,13 +588,6 @@ pub fn s_nyquist(tf: &Transfer) -> Option<TransformResult> {
     })
 }
 
-/// The y value of a curve that runs left to right, at `x` (linear between samples).
-fn value_at(pts: &[Point], x: f64) -> Option<f64> {
-    pts.windows(2)
-        .find(|w| (w[0][0] - x) * (w[1][0] - x) <= 0.0 && w[0][0] != w[1][0])
-        .map(|w| w[0][1] + (x - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][1] - w[0][1]))
-}
-
 /// The Bode plot of `H(s)` read as an open loop, with its stability margins drawn in (user wish 2026-12-18, "Bode
 /// markers at the margins"): on the magnitude a dashed line at the crossover frequency `f_D` (|H| = 0 dB) and the
 /// gain margin `AR` as a dashed arrow from |H| up to 0 dB where the phase is −180°; on the phase the −180° line and
@@ -627,7 +618,7 @@ pub fn s_bode_margins(tf: &Transfer) -> Option<BodePair> {
         let x = (w / TAU).log10();
         (x.is_finite() && x >= x0 && x <= x1).then_some(x)
     };
-    let at = |w: f64| format!("f = {}, ω = {}", three(w / TAU), three(w));
+    let at = |w: f64| format!("f = {}, ω = {}", format_three(w / TAU), format_three(w));
 
     // Magnitude: the curve, the crossover and the gain margin.
     let mut main = Curve::new(mag.clone(), mag_label.clone());
@@ -639,11 +630,14 @@ pub fn s_bode_margins(tf: &Transfer) -> Option<BodePair> {
     if let Some((gm, w)) = m.gain {
         mag_curves[0].rows.push((
             "Amplitudenreserve".into(),
-            format!("AR = {} dB ({})", three(gm), at(w)),
+            format!("AR = {} dB ({})", format_three(gm), at(w)),
         ));
         if let Some(x) = inside(w) {
             levels.push(-gm);
-            let mut c = Curve::new(vec![[x, -gm], [x, 0.0]], format!("AR = {} dB", three(gm)));
+            let mut c = Curve::new(
+                vec![[x, -gm], [x, 0.0]],
+                format!("AR = {} dB", format_three(gm)),
+            );
             c.dashed = true;
             c.arrow = ArrowAt::End;
             c.tone = if gm < 0.0 {
@@ -659,7 +653,7 @@ pub fn s_bode_margins(tf: &Transfer) -> Option<BodePair> {
         if let Some(x) = inside(w) {
             let mut c = Curve::new(
                 vec![[x, y.min], [x, 0.0]],
-                format!("f_D = {}", three(w / TAU)),
+                format!("f_D = {}", format_three(w / TAU)),
             );
             c.rows = vec![("Durchtrittsfrequenz (|H| = 0 dB)".into(), String::new())];
             c.dashed = true;
@@ -680,14 +674,14 @@ pub fn s_bode_margins(tf: &Transfer) -> Option<BodePair> {
     if let Some((pm, w)) = m.phase {
         main.rows.push((
             "Phasenreserve".into(),
-            format!("φR = {}° ({})", three(pm), at(w)),
+            format!("φR = {}° ({})", format_three(pm), at(w)),
         ));
         if let Some(x) = inside(w) {
             if let Some(p) = value_at(&ph, x) {
                 // −180° on the branch of the drawn phase (the margin is measured to it).
                 let r = ((p - pm + 180.0) / 360.0).round() * 360.0 - 180.0;
                 line = Some(r);
-                let mut c = Curve::new(vec![[x, r], [x, p]], format!("φR = {}°", three(pm)));
+                let mut c = Curve::new(vec![[x, r], [x, p]], format!("φR = {}°", format_three(pm)));
                 c.dashed = true;
                 c.arrow = ArrowAt::End;
                 c.tone = if pm < 0.0 {

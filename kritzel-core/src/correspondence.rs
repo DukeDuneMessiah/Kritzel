@@ -110,7 +110,7 @@ pub fn row(shape: &Shape, name: &str) -> Option<(Table, String)> {
             let t = sig.period?;
             let f0 = num(1.0 / t);
             // A·sin(2π(t − t₀)/T) = A·cos(2πf₀t + φ) with φ = −2πt₀/T − π/2.
-            let phi = wrap(-2.0 * PI * sig.t0 / t - PI / 2.0);
+            let phi = crate::phasor::wrap(-2.0 * PI * sig.t0 / t - PI / 2.0);
             let half = factor(h / 2.0);
             let lines = if phi.abs() < 1e-6 {
                 format!("{half}[δ(f − {f0}) + δ(f + {f0})]")
@@ -174,15 +174,18 @@ fn z_row(stems: &[[f64; 2]]) -> Option<String> {
     Some(out)
 }
 
+/// `x` → `X`; a nameless signal is `X`.
 fn capital(name: &str) -> String {
-    let mut c = name.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().chain(c).collect(),
-        None => "X".into(),
+    if name.is_empty() {
+        "X".into()
+    } else {
+        crate::control::capital(name)
     }
 }
 
-/// A number as the formulas of the signals write it: at most three decimals, a true minus.
+/// A number as the formulas of the signals write it: at most three decimals, a true minus. Unlike
+/// `signal::format_value` it keeps the decimal point: the table rows are stored language-neutral and get the
+/// language's decimal sign when shown.
 fn num(x: f64) -> String {
     let s = format!("{x:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -283,15 +286,6 @@ fn superscript(n: i64) -> String {
             _ => '⁹',
         })
         .collect()
-}
-
-fn wrap(a: f64) -> f64 {
-    let w = (a + PI).rem_euclid(2.0 * PI) - PI;
-    if (w + PI).abs() < 1e-9 {
-        PI
-    } else {
-        w
-    }
 }
 
 #[cfg(test)]

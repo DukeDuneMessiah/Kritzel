@@ -7,9 +7,10 @@
 //! and the general term when it follows one of the textbook patterns (`bₙ = 4/(nπ)` for odd n). Computed once on
 //! request and when a linked source changes (a few milliseconds; never per frame).
 
-use crate::convolution::{part, three};
+use crate::convolution::part;
 use crate::diagram::{Axis, Spec};
 use crate::model::Shape;
+use crate::signal::format_three;
 use crate::signal::{format_value, Axes, Form, Signal};
 use crate::signal_transform::{fine_axis, Curve, Tone, TransformResult, TransformedContent};
 use std::f64::consts::{PI, TAU};
@@ -42,25 +43,17 @@ fn nice(v: f64) -> String {
             }
             let sign = if p < 0.0 { "−" } else { "" };
             let p = p.abs() as u32;
-            let g = gcd(p, q);
+            let g = crate::phasor::gcd(u64::from(p), u64::from(q)) as u32;
             let (p, q) = (p / g, q / g);
             return match (pi, q) {
                 ("", 1) => format!("{sign}{p}"),
-                ("", _) => format!("{sign}{}", three(f64::from(p) / f64::from(q))),
+                ("", _) => format!("{sign}{}", format_three(f64::from(p) / f64::from(q))),
                 (_, 1) => format!("{sign}{p}/{pi}"),
                 (_, _) => format!("{sign}{p}/({q}{pi})"),
             };
         }
     }
-    three(v)
-}
-
-fn gcd(a: u32, b: u32) -> u32 {
-    if b == 0 {
-        a.max(1)
-    } else {
-        gcd(b, a % b)
-    }
+    format_three(v)
 }
 
 /// The general term of `c` (`c[n]` for n = 1 …) when it follows a textbook pattern: `C/(nπ)` or `C/(n²π²)`, for every
@@ -239,14 +232,14 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
     let mut sn = Curve::new(sum.clone(), format!("S{}({var})", sub(ORDER)));
     sn.rows.push((
         String::new(),
-        format!("= a₀/2 + Σ (aₙ·cos(nω₀{var}) + bₙ·sin(nω₀{var})), n = 1 … {ORDER}"),
+        format!("= a₀/2 + Σ_{{n=1}}^{{{ORDER}}} (aₙ·cos(nω₀{var}) + bₙ·sin(nω₀{var}))"),
     ));
     sn.rows.push((
         "Grundfrequenz".into(),
         format!(
             "f₀ = 1/T = {}, ω₀ = 2π/T = {}",
-            three(1.0 / period),
-            three(w0)
+            format_three(1.0 / period),
+            format_three(w0)
         ),
     ));
     if a[0] != 0.0 {

@@ -193,6 +193,13 @@ pub(crate) fn fine_step(span: f64) -> f64 {
 }
 
 /// An axis around `lo … hi` (always including 0) with a round step of any size.
+/// The value of a polyline `pts` (ascending x) at `x`, linear between its points; `None` outside it.
+pub(crate) fn value_at(pts: &[Point], x: f64) -> Option<f64> {
+    pts.windows(2)
+        .find(|w| (w[0][0] - x) * (w[1][0] - x) <= 0.0 && w[0][0] != w[1][0])
+        .map(|w| w[0][1] + (x - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][1] - w[0][1]))
+}
+
 pub(crate) fn fine_axis(lo: f64, hi: f64) -> Axis {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
     let span = (hi - lo).max(1e-12);
@@ -504,11 +511,9 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
                 step: x_step,
             },
             y: nice_y_axis(0.0, max_y, true),
-            grid: 0,
-            transparent: true,
             x_name: f_name.clone(),
             y_name: "|X(f)|".into(),
-            ..Spec::default()
+            ..Spec::signal()
         };
         return Some(TransformResult {
             spec,
@@ -562,11 +567,9 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
             step: nice_step(2.0 * f_lim),
         },
         y: nice_y_axis(0.0, max_y, true),
-        grid: 0,
-        transparent: true,
         x_name: f_name,
         y_name: "|X(f)|".into(),
-        ..Spec::default()
+        ..Spec::signal()
     };
     Some(TransformResult {
         spec,

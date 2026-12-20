@@ -151,27 +151,34 @@ impl Spec {
     /// transparent without a grid (user test 2026-12-18: the white box with a grid looked like a pasted picture on
     /// dark or colored paper); both are switches in "Ansicht".
     pub fn gauss_plane() -> Spec {
-        let axis = Axis {
+        Spec::complex_plane(Axis {
             min: -5.0,
             max: 5.0,
             step: 1.0,
-        };
+        })
+    }
+
+    /// The one base of every complex plane, typed or made by a transform: the s-plane, the z-plane, the phasor
+    /// plane and the result planes (Nyquist, root locus, closed loop). Both axes alike and crossing at the origin,
+    /// named Re and Im, the imaginary ticks as j, transparent without a grid (2026-12-20: the s-plane had no names,
+    /// the z-plane a grid and the result planes names, so three planes looked three ways).
+    pub fn complex_plane(axis: Axis) -> Spec {
         Spec {
             x: axis,
             y: axis,
             y_imag: true,
             grid: 0,
             transparent: true,
+            x_name: "Re".into(),
+            y_name: "Im".into(),
             ..Spec::default()
         }
     }
 
-    /// Preset "Zeigerdiagramm": a complex plane for phasors (`phasor`), Re and Im named.
+    /// Preset "Zeigerdiagramm": a complex plane for phasors (`phasor`).
     pub fn phasor_plane() -> Spec {
         Spec {
             phasor: true,
-            x_name: "Re".into(),
-            y_name: "Im".into(),
             ..Spec::gauss_plane()
         }
     }
@@ -250,21 +257,27 @@ impl Spec {
 
     /// Preset "Einheitskreis (z-Ebene)": complex z-plane with `|z| = 1` unit circle for discrete LTI systems.
     pub fn unit_circle() -> Spec {
-        let axis = Axis {
-            min: -1.5,
-            max: 1.5,
-            step: 0.5,
-        };
         Spec {
-            x: axis,
-            y: axis,
-            grid: 1,
-            transparent: true,
-            y_imag: true,
             unit_circle: true,
-            x_name: "Re".into(),
-            y_name: "Im".into(),
-            ..Spec::default()
+            ..Spec::complex_plane(Axis {
+                min: -1.5,
+                max: 1.5,
+                step: 0.5,
+            })
+        }
+    }
+
+    /// A chart made from `source` by a transform looks like it (2026-12-20, "everything should look alike"): the
+    /// "Ansicht" choices background, grid, digit height, helper grid, hand-drawn lines and color carry over. The
+    /// grid only between charts of one style: a Bode frame keeps its dotted grid when made from a plain chart.
+    pub fn look_like(&mut self, source: &Spec) {
+        self.transparent = source.transparent;
+        self.label_size = source.label_size;
+        self.help_grid = source.help_grid;
+        self.sketch = source.sketch;
+        self.color = source.color;
+        if (self.bode == 0) == (source.bode == 0) {
+            self.grid = source.grid;
         }
     }
 
@@ -916,6 +929,14 @@ pub struct Glyphs {
     map: BTreeMap<char, Glyph>,
 }
 
+/// A recorded handwriting sets formulas too (`formula_text::typeset`): the layout asks it for text widths only and
+/// draws its own glyphs and symbols into the boxes it gets.
+impl crate::formula_text::Metrics for Glyphs {
+    fn width(&mut self, text: &str, size: f32) -> f32 {
+        Glyphs::width(self, text, f64::from(size)) as f32
+    }
+}
+
 impl Glyphs {
     pub fn new(map: BTreeMap<char, Glyph>) -> Self {
         Glyphs { map }
@@ -937,6 +958,24 @@ impl Glyphs {
         match self.map.get(&c) {
             Some(g) => Some(std::borrow::Cow::Borrowed(g)),
             None if c == 'j' => Some(std::borrow::Cow::Owned(builtin_j())),
+            // A subscript (`x₁`, `Aₙ`, `φ₁₂`): its base character, smaller and below the line (2026-12-20: axis
+            // names lost their indices, `φ₁₂(τ)` showed as `φ ( )`).
+            None if crate::formula_text::lowered(c).is_some() => {
+                let base = self.glyph(crate::formula_text::lowered(c)?)?;
+                const K: f64 = 0.62;
+                Some(std::borrow::Cow::Owned(Glyph {
+                    width: base.width * K + 0.04,
+                    strokes: base
+                        .strokes
+                        .iter()
+                        .map(|s| {
+                            s.chunks(2)
+                                .flat_map(|p| [p[0] * K + 0.02, 0.62 + p[1] * K])
+                                .collect()
+                        })
+                        .collect(),
+                }))
+            }
             None => title_glyph(c).map(|(width, lines)| {
                 std::borrow::Cow::Owned(Glyph {
                     width,
@@ -2135,6 +2174,54 @@ type Lines = &'static [&'static [(f64, f64)]];
 /// Single-stroke handwriting for the titles: digit height 1, y = 0 top edge, y = 1 baseline.
 fn title_glyph(c: char) -> Option<(f64, Lines)> {
     Some(match c {
+        // Greek letters and operators of the signal names (2026-12-20): τ of a correlation, σ, κ, · and ∗.
+        'τ' => (
+            0.5,
+            &[
+                &[(0.02, 0.48), (0.12, 0.40), (0.48, 0.40)],
+                &[(0.26, 0.41), (0.22, 0.84), (0.28, 0.99), (0.40, 0.95)],
+            ],
+        ),
+        'σ' => (
+            0.56,
+            &[&[
+                (0.54, 0.40),
+                (0.26, 0.42),
+                (0.08, 0.56),
+                (0.05, 0.80),
+                (0.18, 0.98),
+                (0.36, 0.96),
+                (0.46, 0.76),
+                (0.40, 0.52),
+                (0.26, 0.42),
+            ]],
+        ),
+        'κ' => (
+            0.48,
+            &[
+                &[(0.06, 0.40), (0.05, 1.0)],
+                &[(0.42, 0.40), (0.07, 0.72), (0.44, 1.0)],
+            ],
+        ),
+        '·' => (
+            0.22,
+            &[&[
+                (0.09, 0.60),
+                (0.12, 0.62),
+                (0.13, 0.66),
+                (0.10, 0.68),
+                (0.08, 0.64),
+                (0.09, 0.60),
+            ]],
+        ),
+        '∗' => (
+            0.46,
+            &[
+                &[(0.23, 0.36), (0.23, 0.80)],
+                &[(0.04, 0.47), (0.42, 0.69)],
+                &[(0.04, 0.69), (0.42, 0.47)],
+            ],
+        ),
         '|' => (0.12, &[&[(0.07, -0.15), (0.06, 0.5), (0.05, 1.2)]]),
         '(' => (
             0.28,

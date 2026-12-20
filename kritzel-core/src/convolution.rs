@@ -13,7 +13,7 @@
 use crate::diagram::{Axis, Spec};
 use crate::model::Shape;
 use crate::plot_expression::Expression;
-use crate::signal::{self, format_value, ArrowAt, Axes, Form, Signal};
+use crate::signal::{self, format_three, ArrowAt, Axes, Form, Signal};
 use crate::signal_transform::{fine_axis, fine_step, Curve, TransformResult, TransformedContent};
 
 type Point = [f64; 2];
@@ -56,30 +56,14 @@ impl Part<'_> {
     }
 }
 
-/// A value with three significant digits.
-pub(crate) fn three(v: f64) -> String {
-    if v == 0.0 || !v.is_finite() {
-        return format_value(v);
-    }
-    let digits = (2 - v.abs().log10().floor() as i32).clamp(0, 9) as usize;
-    let text = format!("{v:.digits$}");
-    let text = if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        &text
-    };
-    let text = if text == "-0" { "0" } else { text };
-    crate::locale::decimal(&text.replace('-', "−"))
-}
-
 /// `t − 2`, `t + 1`, `t` (a time shifted by `s`).
 fn shifted(var: &str, s: f64) -> String {
     if s.abs() < 1e-9 {
         var.to_owned()
     } else if s > 0.0 {
-        format!("{var} − {}", three(s))
+        format!("{var} − {}", format_three(s))
     } else {
-        format!("{var} + {}", three(-s))
+        format!("{var} + {}", format_three(-s))
     }
 }
 
@@ -360,7 +344,7 @@ fn impulse_curves(list: &[(f64, f64)], var: &str) -> Vec<Curve> {
             let weight = if (w - 1.0).abs() < 1e-9 {
                 String::new()
             } else {
-                format!("{}·", three(w))
+                format!("{}·", format_three(w))
             };
             let mut c = Curve::new(
                 vec![[s, 0.0], [s, w]],
@@ -404,17 +388,38 @@ fn maximum_row(pts: &[Point], y: &str, var: &str) -> Option<(String, String)> {
         .iter()
         .position(|p| !near(p))
         .map_or(pts.len() - 1, |i| at + i - 1);
-    let (t0, t1) = (pts[lo][0], pts[hi][0]);
     let step = pts.get(1).map_or(0.0, |p| p[0] - pts[0][0]).abs();
+    // The grid ends a plateau a step early or late (`3 … 3,98`): the simplest value within a step and a half.
+    let (t0, t1) = (snap(pts[lo][0], step), snap(pts[hi][0], step));
     let place = if t1 - t0 > 3.0 * step && step > 0.0 {
-        format!("{var} = {} … {}", three(t0), three(t1))
+        format!("{var} = {} … {}", format_three(t0), format_three(t1))
     } else {
-        format!("{var} = {}", three(pts[at][0]))
+        format!("{var} = {}", format_three(pts[at][0]))
     };
     Some((
         "Maximum".into(),
-        format!("{y} = {} bei {place}", three(top)),
+        format!("{y} = {} bei {place}", format_three(top)),
     ))
+}
+
+/// The value with the fewest digits within 1,5 grid steps of `t` (`3,98` → `4` on a grid of 0,014).
+fn snap(t: f64, step: f64) -> f64 {
+    if step <= 0.0 {
+        return t;
+    }
+    let reach = 1.5 * step;
+    let mut unit = 10f64.powf((t.abs().max(reach)).log10().ceil());
+    for _ in 0..12 {
+        for k in [1.0, 0.5, 0.25] {
+            let u = unit * k;
+            let v = (t / u).round() * u;
+            if (v - t).abs() <= reach {
+                return v;
+            }
+        }
+        unit /= 10.0;
+    }
+    t
 }
 
 fn convolve(
@@ -489,7 +494,7 @@ fn convolve(
             .collect(),
     );
     let pts: Vec<Point> = times.iter().zip(&ys).map(|(&t, &y)| [t, y]).collect();
-    let y_name = format!("{} * {}", names[0], names[1]);
+    let y_name = format!("{} ∗ {}", names[0], names[1]);
     let mut curves = Vec::new();
     if has_curve {
         let mut c = Curve::new(pts.clone(), format!("y({var}) = ({y_name})({var})"));
@@ -500,7 +505,11 @@ fn convolve(
         if finite {
             c.rows.push((
                 "Länge = Summe der Längen".into(),
-                format!("{var} = {} … {}", three(reach.0), three(reach.1)),
+                format!(
+                    "{var} = {} … {}",
+                    format_three(reach.0),
+                    format_three(reach.1)
+                ),
             ));
         }
         if let (Some(a1), Some(a2)) = (integral(pa, false), integral(pb, false)) {
@@ -509,9 +518,9 @@ fn convolve(
                     "Fläche = Produkt der Flächen".into(),
                     format!(
                         "∫y d{var} = {} · {} = {}",
-                        three(a1),
-                        three(a2),
-                        three(a1 * a2)
+                        format_three(a1),
+                        format_three(a2),
+                        format_three(a1 * a2)
                     ),
                 ));
             }
@@ -647,8 +656,10 @@ fn correlate(
         ));
         if auto {
             if let Some(e) = integral(pa, true) {
-                c.rows
-                    .push(("Energie".into(), format!("{phi}(0) = E = {}", three(e))));
+                c.rows.push((
+                    "Energie".into(),
+                    format!("{phi}(0) = E = {}", format_three(e)),
+                ));
             }
             c.rows.push((
                 "Gerade, größter Wert bei τ = 0".into(),
@@ -706,20 +717,12 @@ fn best_match(pts: &[Point], names: [&str; 2]) -> Option<(String, String)> {
         "Größte Ähnlichkeit".into(),
         format!(
             "τ = {}: {}(t) ≈ {}({})",
-            three(tau),
+            format_three(tau),
             names[1],
             names[0],
             shifted("t", tau)
         ),
     ))
-}
-
-/// The y value of a curve that runs left to right, at `x`.
-#[cfg(test)]
-fn value_at(pts: &[Point], x: f64) -> Option<f64> {
-    pts.windows(2)
-        .find(|w| (w[0][0] - x) * (w[1][0] - x) <= 0.0 && w[0][0] != w[1][0])
-        .map(|w| w[0][1] + (x - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][1] - w[0][1]))
 }
 
 /// Two periodic signals of one period `T`: `φ(τ) = (1/T)·∫_T a(t)·b(t + τ) dt` over two periods.
@@ -754,13 +757,13 @@ fn power_correlation(
             "= (1/T)·∫ {}({var})·{}({var} + τ) d{var}, T = {}",
             names[0],
             names[1],
-            three(period)
+            format_three(period)
         ),
     ));
     if auto {
         c.rows.push((
             "Leistung".into(),
-            format!("{phi}(0) = P = {}", three(at(0))),
+            format!("{phi}(0) = P = {}", format_three(at(0))),
         ));
         c.rows.push((
             "Periodisch wie das Signal".into(),
@@ -819,7 +822,7 @@ fn sequences(
         .collect();
     let (label, y_name, x_name) = match op {
         Operation::Convolution => {
-            let y = format!("({} * {})[k]", names[0], names[1]);
+            let y = format!("({} ∗ {})[k]", names[0], names[1]);
             (
                 format!("{y} = Σ {}[i]·{}[k − i]", names[0], names[1]),
                 y,
@@ -858,6 +861,7 @@ fn sequences(
 mod tests {
     use super::*;
     use crate::signal::tests::chart;
+    use crate::signal_transform::value_at;
 
     fn shape_of(sig: Signal, id: &str) -> Shape {
         let axes = Axes::of(&chart()).unwrap();
@@ -892,7 +896,7 @@ mod tests {
         let b = shape_of(rect(0.0, 2.0, 1.0), "b");
         let r = combine(&a, &b, ["x₁", "x₂"], Operation::Convolution, &axes).unwrap();
         let c = &curves(&r)[0];
-        assert_eq!(c.label, "y(t) = (x₁ * x₂)(t)");
+        assert_eq!(c.label, "y(t) = (x₁ ∗ x₂)(t)");
         for (t, want) in [(0.5, 0.5), (1.5, 1.0), (2.5, 0.5), (3.5, 0.0), (-0.5, 0.0)] {
             let got = value_at(&c.pts, t).unwrap();
             assert!((got - want).abs() < 0.02, "y({t}) = {got}, want {want}");
@@ -1024,7 +1028,7 @@ mod tests {
         let TransformedContent::Discrete { stems, label } = &r.content else {
             panic!()
         };
-        assert_eq!(label, "(x₁ * x₂)[k] = Σ x₁[i]·x₂[k − i]");
+        assert_eq!(label, "(x₁ ∗ x₂)[k] = Σ x₁[i]·x₂[k − i]");
         let vals: Vec<f64> = stems.iter().map(|p| p[1]).collect();
         assert_eq!(vals, vec![1.0, 3.0, 3.0, 1.0]);
     }

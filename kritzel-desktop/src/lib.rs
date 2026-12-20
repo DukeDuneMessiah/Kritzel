@@ -18,6 +18,7 @@ mod export_as_dialog;
 mod export_dialog;
 mod folder_dialog;
 mod folder_mirror;
+mod formula_view;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_capture;
 mod host;

@@ -10,7 +10,7 @@
 //! request (a few hundred root solves; never per frame).
 
 use crate::control::{pieces, plane};
-use crate::convolution::three;
+use crate::signal::format_three;
 use crate::signal::ArrowAt;
 use crate::signal_transform::{Curve, Tone, TransformResult, TransformedContent};
 use crate::transfer::{roots, Transfer};
@@ -66,11 +66,11 @@ fn rightmost(den: &[f64], num: &[f64], k: f64) -> f64 {
 /// `−0,37 ± j1,09`, `−2,26`.
 fn complex(r: Point) -> String {
     if r[1].abs() < 1e-9 {
-        three(r[0])
+        format_three(r[0])
     } else if r[0].abs() < 1e-9 {
-        format!("±j{}", three(r[1].abs()))
+        format!("±j{}", format_three(r[1].abs()))
     } else {
-        format!("{} ± j{}", three(r[0]), three(r[1].abs()))
+        format!("{} ± j{}", format_three(r[0]), format_three(r[1].abs()))
     }
 }
 
@@ -275,6 +275,7 @@ pub fn root_locus(tf: &Transfer) -> Option<TransformResult> {
     if curves.is_empty() {
         return None;
     }
+    let mut asymptotes: Vec<Curve> = Vec::new();
     let mut rows: Vec<(String, String)> = vec![(
         "Pole des geschlossenen Kreises für K = 0 … ∞".into(),
         "1 + K·L(s) = 0".into(),
@@ -285,32 +286,30 @@ pub fn root_locus(tf: &Transfer) -> Option<TransformResult> {
             let a = (2 * k + 1) as f64 * 180.0 / q as f64;
             let a = if a > 180.0 { a - 360.0 } else { a };
             if a > 0.0 && a < 180.0 - 1e-9 {
-                angles.push(format!("±{}°", three(a)));
+                angles.push(format!("±{}°", format_three(a)));
             } else if (a - 180.0).abs() < 1e-9 {
                 angles.push("180°".into());
             }
         }
         rows.push((
             "Asymptoten".into(),
-            format!("σ_a = {}; {}", three(s), angles.join(", ")),
+            format!("σ_a = {}; {}", format_three(s), angles.join(", ")),
         ));
-        // The asymptotes, dashed, from their centre to the edge of the view.
+        // The asymptotes, dashed, from their centre to the edge of the view, under the branches (2026-12-20:
+        // drawn on top they hid the branches that run along them). Named in the rows of the locus.
         for k in 0..q {
             let a = ((2 * k + 1) as f64 * 180.0 / q as f64).to_radians();
             let far = cap * 1.2;
-            let mut c = Curve::new(
-                vec![[s, 0.0], [s + far * a.cos(), far * a.sin()]],
-                if k == 0 { "Asymptoten" } else { "" },
-            );
+            let mut c = Curve::new(vec![[s, 0.0], [s + far * a.cos(), far * a.sin()]], "");
             c.dashed = true;
             c.tone = Tone::Neutral;
-            curves.push(c);
+            asymptotes.push(c);
         }
     }
     for &(s, k) in &split {
         rows.push((
             "Verzweigungspunkt".into(),
-            format!("s = {} (K = {})", three(s), three(k)),
+            format!("s = {} (K = {})", format_three(s), format_three(k)),
         ));
     }
     for &(k, w, unstable) in &limits {
@@ -321,7 +320,7 @@ pub fn root_locus(tf: &Transfer) -> Option<TransformResult> {
                 "Stabilitätsgrenze: stabil ab"
             }
             .into(),
-            format!("K_krit = {}, s = ±j{}", three(k), three(w)),
+            format!("K_krit = {}, s = ±j{}", format_three(k), format_three(w)),
         ));
     }
     let typed = roots(&closed(&den, &num, 1.0));
@@ -337,8 +336,10 @@ pub fn root_locus(tf: &Transfer) -> Option<TransformResult> {
     ));
     curves[0].label = "Wurzelortskurve".into();
     curves[0].rows = rows;
+    asymptotes.append(&mut curves);
+    let mut curves = asymptotes;
     let mut spec = plane(x0, x1, y0, y1);
-    let r = spec.x.step * 0.12;
+    let r = spec.x.step * 0.07;
     for (i, p) in typed.iter().enumerate() {
         if p[0].hypot(p[1]) > cap {
             continue;
@@ -364,7 +365,8 @@ mod tests {
         let TransformedContent::Curves(c) = &r.content else {
             panic!()
         };
-        c[0].rows.iter().map(|(w, f)| format!("{w}: {f}")).collect()
+        let main = c.iter().find(|c| c.label == "Wurzelortskurve").unwrap();
+        main.rows.iter().map(|(w, f)| format!("{w}: {f}")).collect()
     }
 
     #[test]
@@ -396,7 +398,9 @@ mod tests {
         assert_eq!(c.iter().filter(|c| c.arrow == ArrowAt::Middle).count(), 3);
         assert_eq!(c.iter().filter(|c| c.dashed).count(), 3);
         assert_eq!(c.iter().filter(|c| c.tone == Tone::Warning).count(), 3);
-        assert_eq!(c[0].label, "Wurzelortskurve");
+        // The asymptotes come first, under the branches, without names of their own.
+        assert!(c[..3].iter().all(|c| c.dashed && c.label.is_empty()));
+        assert_eq!(c[3].label, "Wurzelortskurve");
     }
 
     #[test]

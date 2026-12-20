@@ -3063,6 +3063,42 @@ pub fn extra_rows(shape: &Shape) -> Vec<(String, String)> {
 /// File key of [`extra_rows`].
 pub const ROWS: &str = "rows";
 
+/// File key of [`quiet`].
+const QUIET: &str = "qt";
+
+/// A computed helper line without a name of its own (a further branch of a root locus, an asymptote): drawn, but
+/// no row in the formula box.
+pub fn quiet(shape: &Shape) -> bool {
+    shape.extra.get(QUIET).and_then(Value::as_bool) == Some(true)
+}
+
+pub fn set_quiet(shape: &mut Shape, on: bool) {
+    if on {
+        shape.extra.insert(QUIET.into(), Value::Bool(true));
+    } else {
+        shape.extra.remove(QUIET);
+    }
+}
+
+/// A curve label that is just a name with its argument (`S₉(t)`, `|H(f)|`, `φ₁₂(τ)`, `x₁[k]`, `≈ X(f)`): the
+/// formula box shows it as it is, without the curve's own `x₁(t) =` in front.
+pub fn names_itself(label: &str) -> bool {
+    let t = label.trim().trim_start_matches("≈ ").trim();
+    let t = t
+        .strip_prefix('|')
+        .and_then(|i| i.strip_suffix('|'))
+        .unwrap_or(t);
+    let Some(open) = t.find(['(', '[']) else {
+        return false;
+    };
+    let head = &t[..open];
+    !head.is_empty()
+        && head.chars().count() <= 8
+        && !head.contains([' ', '=', '+', '·', '/', '−', '-'])
+        && t.ends_with([')', ']'])
+        && t.matches(['(', '[']).count() == 1
+}
+
 /// Stores the look and rows of a computed curve on its shape.
 pub fn set_curve_extras(shape: &mut Shape, arrow: ArrowAt, rows: &[(String, String)]) {
     match arrow {
@@ -3141,6 +3177,22 @@ pub fn format_value(v: f64) -> String {
     let text = format!("{v:.3}");
     let text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
     let text = if text == "-0" { "0".to_owned() } else { text };
+    crate::locale::decimal(&text.replace('-', "−"))
+}
+
+/// A value with three significant digits.
+pub fn format_three(v: f64) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return format_value(v);
+    }
+    let digits = (2 - v.abs().log10().floor() as i32).clamp(0, 9) as usize;
+    let text = format!("{v:.digits$}");
+    let text = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &text
+    };
+    let text = if text == "-0" { "0" } else { text };
     crate::locale::decimal(&text.replace('-', "−"))
 }
 
