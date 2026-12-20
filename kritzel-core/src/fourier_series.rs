@@ -116,14 +116,14 @@ fn general_term(c: &[f64], letter: &str) -> Option<(String, String)> {
 
 /// The coefficients `a₀ … a_ORDER`, `b₁ … b_ORDER` of a signal with period `period`, values tiny next to the largest
 /// set to zero.
-fn coefficients(value: &dyn Fn(f64) -> f64, period: f64) -> (Vec<f64>, Vec<f64>) {
+fn coefficients(value: &dyn Fn(f64) -> f64, period: f64, order: usize) -> (Vec<f64>, Vec<f64>) {
     const M: usize = 16384;
     let dt = period / M as f64;
     let xs: Vec<f64> = (0..M).map(|i| value((i as f64 + 0.5) * dt)).collect();
     let w0 = TAU / period;
-    let mut a = vec![0.0; ORDER + 1];
-    let mut b = vec![0.0; ORDER + 1];
-    for n in 0..=ORDER {
+    let mut a = vec![0.0; order + 1];
+    let mut b = vec![0.0; order + 1];
+    for n in 0..=order {
         // cos and sin of nω₀t by rotation from the first sample.
         let step = n as f64 * w0 * dt;
         let (sc, ss) = (step.cos(), step.sin());
@@ -172,6 +172,19 @@ fn term(c: f64, n: usize, f: &str) -> String {
 /// sums beside the signal and its line spectrum. `None` for a signal that does not repeat without end or is made of
 /// impulses.
 pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformResult>> {
+    series_order(shape, name, axes, ORDER)
+}
+
+/// Keep at least nine coefficients for recognizing a pattern even in a low partial sum.
+pub fn series_order(
+    shape: &Shape,
+    name: &str,
+    axes: &Axes,
+    order: usize,
+) -> Option<Vec<TransformResult>> {
+    if !(1..=32).contains(&order) {
+        return None;
+    }
     let sig = Signal::of(shape)?;
     if matches!(sig.form, Form::Dirac | Form::Discrete) {
         return None;
@@ -182,7 +195,7 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
         return None;
     }
     let value = |t: f64| p.value(t);
-    let (a, b) = coefficients(&value, period);
+    let (a, b) = coefficients(&value, period, order.max(ORDER));
     let w0 = TAU / period;
     let source = &axes.geo().spec;
     let (x0, x1) = axes.x_range();
@@ -210,7 +223,7 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
     let curve = |f: &dyn Fn(f64) -> f64| -> Vec<Point> { ts.iter().map(|&t| [t, f(t)]).collect() };
     let original = curve(&|t| p.value(t));
     let first = curve(&|t| partial(&a, &b, w0, 1, t));
-    let sum = curve(&|t| partial(&a, &b, w0, ORDER, t));
+    let sum = curve(&|t| partial(&a, &b, w0, order, t));
 
     let mut signal = Curve::new(original.clone(), format!("{name}({var})"));
     signal.tone = Tone::Neutral;
@@ -229,10 +242,10 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
             fundamental.join(" + ").replace("+ −", "− ")
         },
     ));
-    let mut sn = Curve::new(sum.clone(), format!("S{}({var})", sub(ORDER)));
+    let mut sn = Curve::new(sum.clone(), format!("S{}({var})", sub(order)));
     sn.rows.push((
         String::new(),
-        format!("= a₀/2 + Σ_{{n=1}}^{{{ORDER}}} (aₙ·cos(nω₀{var}) + bₙ·sin(nω₀{var}))"),
+        format!("= a₀/2 + Σ_{{n=1}}^{{{order}}} (aₙ·cos(nω₀{var}) + bₙ·sin(nω₀{var}))"),
     ));
     sn.rows.push((
         "Grundfrequenz".into(),
@@ -259,7 +272,7 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
     }
     // The first terms, each with its value.
     let mut terms: Vec<String> = Vec::new();
-    for n in 1..=ORDER {
+    for n in 1..=order {
         for (c, f) in [(a[n], "cos"), (b[n], "sin")] {
             if c != 0.0 && terms.len() < 3 {
                 terms.push(term(c, n, f));
@@ -278,7 +291,7 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
         ));
     }
     if !general {
-        for n in 1..=ORDER.min(5) {
+        for n in 1..=order.min(5) {
             for (c, letter) in [(a[n], "a"), (b[n], "b")] {
                 if c != 0.0 {
                     sn.rows.push((
@@ -309,11 +322,11 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
     time_spec.x = x;
     time_spec.y = fine_axis(lo, hi.max(lo + 1e-9));
     time_spec.x_name = time;
-    time_spec.y_name = format!("S{}({var})", sub(ORDER));
+    time_spec.y_name = format!("S{}({var})", sub(order));
     time_spec.x_pi = source.x_pi;
 
     // Line spectrum Aₙ over n.
-    let stems: Vec<Point> = (0..=ORDER)
+    let stems: Vec<Point> = (0..=order)
         .map(|n| {
             let amp = if n == 0 {
                 (a[0] / 2.0).abs()
@@ -327,7 +340,7 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
     let mut lines = Spec::discrete();
     lines.x = Axis {
         min: -1.0,
-        max: ORDER as f64 + 1.0,
+        max: order as f64 + 1.0,
         step: 1.0,
     };
     lines.y = fine_axis(0.0, top.max(1e-9));
@@ -336,7 +349,11 @@ pub fn series(shape: &Shape, name: &str, axes: &Axes) -> Option<Vec<TransformRes
     Some(vec![
         TransformResult {
             spec: time_spec,
-            content: TransformedContent::Curves(vec![sn, s1, signal]),
+            content: TransformedContent::Curves(if order == 1 {
+                vec![sn, signal]
+            } else {
+                vec![sn, s1, signal]
+            }),
         },
         TransformResult {
             spec: lines,

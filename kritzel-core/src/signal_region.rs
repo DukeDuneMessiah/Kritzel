@@ -579,13 +579,24 @@ pub fn refit(
             None => curves.iter().position(|c| c.id.is_none()),
         }
     };
-    let ui = find_curve(up_hint)?;
-    let li = find_curve(lo_hint)?;
+    let mut ui = find_curve(up_hint)?;
+    let mut li = find_curve(lo_hint)?;
     let dt = (x1 - x0) / 1500.0;
     let t_mid = seed
         .map(|p| p[0])
         .unwrap_or(0.5 * (old_a + old_b))
         .clamp(x0 + dt, x1 - dt);
+
+    // Moving a level through the axis swaps the bounds. Only flip when
+    // the old ordering is reversed across the entire previous interval.
+    if curves.len() == 2
+        && [old_a, t_mid, old_b].iter().all(|&t| {
+            let t = t.clamp(x0, x1);
+            matches!((at_curve(&curves[ui],t),at_curve(&curves[li],t)),(Some(u),Some(l)) if u<l)
+        })
+    {
+        std::mem::swap(&mut ui, &mut li);
+    }
 
     // Helper: pick an interior y at `t` between `curves[li]` and `curves[ui]`, preferring the band closest to `pref_y`.
     let interior_y = |t: f64, pref_y: Option<f64>| -> Option<f64> {
@@ -696,8 +707,11 @@ fn curves_and_bounds<'a>(
                                 let mut t = g.t0;
                                 if let Some(p) = g.period.filter(|p| *p > 1e-6) {
                                     t -= ((t - x0) / p).floor() * p;
-                                    while t <= x1 {
+                                    while t <= x1 && bounds.len() < 4096 {
                                         bounds.push(Bound { t, lo, hi });
+                                        if t + p <= t {
+                                            break;
+                                        }
                                         t += p;
                                     }
                                 } else {
@@ -706,7 +720,7 @@ fn curves_and_bounds<'a>(
                             } else if g.form != Form::Discrete && keep(&s.id) {
                                 curves.push(Curve {
                                     id: Some(s.id.clone()),
-                                    f: Box::new(move |t| signal_transform::curve_value(s, t)),
+                                    f: signal_transform::region_curve(s, g),
                                 });
                             }
                         }
@@ -730,6 +744,15 @@ fn curves_and_bounds<'a>(
         if ignore_id.is_some() && e.id() == ignore_id {
             continue;
         }
+        if !matches!(e, Element::Stroke(_)) && !matches!(e,Element::Shape(s) if s.k=="LINE") {
+            continue;
+        }
+        let Some(b) = geom::element_bounds(e) else {
+            continue;
+        };
+        if b.r < frame.l || b.l > frame.r || b.b < frame.t || b.t > frame.b {
+            continue;
+        }
         let is_line_shape = matches!(e, Element::Shape(s) if s.k == "LINE");
         let line: Option<Vec<[f64; 2]>> = match e {
             Element::Stroke(s) => Some(
@@ -751,12 +774,6 @@ fn curves_and_bounds<'a>(
         let Some(line) = line.filter(|l| l.len() >= 2) else {
             continue;
         };
-        let Some(b) = geom::element_bounds(e) else {
-            continue;
-        };
-        if b.r < frame.l || b.l > frame.r || b.b < frame.t || b.t > frame.b {
-            continue;
-        }
         let ax: Vec<[f64; 2]> = line.iter().map(|p| axes.axis(*p)).collect();
         let (mut tl, mut tr, mut lo, mut hi) = (
             f64::INFINITY,
@@ -859,18 +876,11 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
     }) else {
         return false;
     };
-    let snapshot: Vec<Element> = elements
-        .iter()
-        .filter(|e| match e {
-            Element::Shape(s) => s.k == crate::signal::KIND || s.k == "LINE",
-            Element::Stroke(_) => true,
-            _ => false,
-        })
-        .cloned()
-        .collect();
+    // Defer writes until the curve borrows end. Dragging a handle used to
+    // clone the point buffers of every stroke on the page for each update.
     let (x0, x1) = axes.x_range();
-    let mut changed = false;
-    for e in elements.iter_mut() {
+    let mut updates = Vec::new();
+    for (index, e) in elements.iter().enumerate() {
         let Element::Shape(shape) = e else {
             continue;
         };
@@ -903,7 +913,7 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
         }
         own.retain(|id| !id.is_empty());
         let (curves, bounds) =
-            curves_and_bounds(&snapshot, &axes, None, &|id| own.iter().any(|o| o == id));
+            curves_and_bounds(elements, &axes, None, &|id| own.iter().any(|o| o == id));
         if let Some(next) = refit(
             a,
             b,
@@ -914,9 +924,16 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
             &bounds,
             (x0, x1),
         ) {
-            let before = shape.clone();
+            updates.push((index, next));
+        }
+    }
+    let mut changed = false;
+    for (index, next) in updates {
+        if let Element::Shape(shape) = &mut elements[index] {
+            let old_points = std::mem::take(&mut shape.p);
+            let old_info = shape.extra.remove("area");
             write_area_meta(shape, &axes, &next);
-            changed |= *shape != before;
+            changed |= shape.p != old_points || old_info.as_ref() != shape.extra.get("area");
         }
     }
     changed
@@ -1064,6 +1081,30 @@ mod tests {
         assert_eq!(r.lower, None);
         // Exact integral of min(sin(πt), 1.13t) over [0, 1] ≈ 0.448
         assert!(r.area > 0.40 && r.area < 0.50, "area {}", r.area);
+    }
+
+    #[test]
+    fn chart_intent_level_below_axis_swaps_fill_boundaries() {
+        let curves = [
+            Curve::axis(),
+            Curve {
+                id: Some("level".into()),
+                f: Box::new(|_| Some(-2.)),
+            },
+        ];
+        let r = refit(
+            0.,
+            3.,
+            Some([1., 0.2]),
+            Some("level"),
+            None,
+            &curves,
+            &[],
+            (0., 4.),
+        )
+        .unwrap();
+        assert_eq!(r.lower.as_deref(), Some("level"));
+        assert!((r.area - 8.).abs() < 1e-6);
     }
 
     #[test]

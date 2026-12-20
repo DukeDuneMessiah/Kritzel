@@ -8,7 +8,7 @@
 //! Only drawing and picking here; what is allowed where comes from `kritzel_core::signal_domain`.
 
 use super::*;
-use kritzel_core::signal::{self, Form};
+use kritzel_core::signal::{self, Form, Preset};
 use kritzel_core::signal_domain::{self, Kind};
 use std::f32::consts::PI;
 
@@ -42,6 +42,21 @@ fn arrow(p: &egui::Painter, from: Pos2, to: Pos2, stroke: Stroke) {
     let head = 4.0;
     p.line_segment([to, to - d * head + side * head * 0.7], stroke);
     p.line_segment([to, to - d * head - side * head * 0.7], stroke);
+}
+
+pub(super) fn paint_preset(p: &egui::Painter, r: Rect, preset: Preset, ink: Color32) {
+    match preset {
+        Preset::Standard(form) => paint_form(p, r, form, ink),
+        Preset::Constant => {
+            arrow(
+                p,
+                at(r, 0., 0.14),
+                at(r, 1., 0.14),
+                Stroke::new(1., ink.gamma_multiply(0.35)),
+            );
+            p.line_segment([at(r, 0., 0.7), at(r, 1., 0.7)], Stroke::new(2., ink));
+        }
+    }
 }
 
 /// The picture of a signal form (`signal::pictogram`): its time axis faint, its line in `ink`.
@@ -198,8 +213,15 @@ pub(super) fn form_grid(
     ui: &mut Ui,
     th: &Theme,
     forms: &[Form],
-    chosen: Option<Form>,
-) -> Option<Form> {
+    chosen: Option<Preset>,
+) -> Option<Preset> {
+    let mut forms: Vec<_> = forms.iter().copied().map(Preset::Standard).collect();
+    if let Some(i) = forms
+        .iter()
+        .position(|f| *f == Preset::Standard(Form::Line))
+    {
+        forms.insert(i + 1, Preset::Constant);
+    }
     let size = form_tile();
     let mut pick = None;
     ui.set_width(size.x * 3.0 + 12.0);
@@ -215,7 +237,7 @@ pub(super) fn form_grid(
                     "",
                     chosen == Some(form),
                     true,
-                    |p, r, ink| paint_form(p, r, form, ink),
+                    |p, r, ink| paint_preset(p, r, form, ink),
                 )
                 .clicked()
                 {
@@ -334,7 +356,12 @@ mod tests {
                                     &th,
                                     "Einfügen – oder einfach hineinzeichnen",
                                 );
-                                form_grid(ui, &th, Kind::Time.forms(), Some(Form::Sine));
+                                form_grid(
+                                    ui,
+                                    &th,
+                                    Kind::Time.forms(),
+                                    Some(Preset::Standard(Form::Sine)),
+                                );
                             });
                         });
                     });

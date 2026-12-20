@@ -221,6 +221,78 @@ impl Clipboard {
             ids.push(id);
             elements.push(copy);
         }
+        // Resolve references only after every pasted element has its new id.
+        // A fill copied without its chart is an ordinary polygon.
+        let renamed: BTreeMap<_, _> = self
+            .elements
+            .iter()
+            .zip(&ids)
+            .filter_map(|(old, new)| Some((old.id()?, new.as_str())))
+            .collect();
+        for element in &mut elements {
+            match element {
+                Element::Shape(s) => {
+                    if let Some(area) = s.extra.get_mut("area").and_then(|v| v.as_object_mut()) {
+                        if let Some(id) = area
+                            .get("chart")
+                            .and_then(|v| v.as_str())
+                            .and_then(|v| renamed.get(v))
+                        {
+                            area.insert("chart".into(), (*id).into());
+                            let remap = |v: &mut serde_json::Value| {
+                                if let Some(new) = v
+                                    .as_str()
+                                    .filter(|id| !id.is_empty())
+                                    .and_then(|id| renamed.get(id))
+                                {
+                                    *v = (*new).into();
+                                }
+                            };
+                            for key in ["up", "lo"] {
+                                if let Some(v) = area.get_mut(key) {
+                                    remap(v);
+                                }
+                            }
+                            for key in ["ups", "los"] {
+                                if let Some(list) = area.get_mut(key).and_then(|v| v.as_array_mut())
+                                {
+                                    list.iter_mut().for_each(remap);
+                                }
+                            }
+                        } else if area.contains_key("chart") {
+                            s.extra.remove("area");
+                        }
+                    }
+                    if s.k == crate::signal::KIND {
+                        if let Some(new) =
+                            crate::signal::phasor_of(s).and_then(|id| renamed.get(id))
+                        {
+                            crate::signal::set_phasor_of(s, new);
+                        }
+                    }
+                }
+                Element::Diagram(d) => {
+                    if let Some(mut link) = crate::chart_link::Link::read(&d.s) {
+                        let remap = |id: &mut String| {
+                            if let Some(new) = renamed.get(id.as_str()) {
+                                *id = (*new).into();
+                            }
+                        };
+                        remap(&mut link.src);
+                        link.ids.iter_mut().for_each(remap);
+                        if let Some((a, b)) = &mut link.pair {
+                            remap(a);
+                            remap(b);
+                        }
+                        if let Some(group) = &mut link.group {
+                            *group = format!("{namespace}-{group}");
+                        }
+                        d.s.insert(crate::chart_link::KEY.into(), link.to_value());
+                    }
+                }
+                _ => {}
+            }
+        }
         // A pasted component is its own, not part of the original.
         crate::schematic::renew_parts(&mut elements, namespace);
         // Tape lands with the same placement as the ink, under new ids.

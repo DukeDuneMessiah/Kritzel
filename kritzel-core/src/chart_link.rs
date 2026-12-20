@@ -30,6 +30,10 @@ pub struct Link {
     pub part: usize,
     /// [`fingerprint`] of the source when this chart was computed.
     pub fp: u64,
+    /// Matching result panels of one transform, independent of other runs on the same signal.
+    pub group: Option<String>,
+    /// Fixed sampling interval or Fourier order. Absent keeps the adaptive defaults.
+    pub parameter: Option<serde_json::Number>,
 }
 
 impl Link {
@@ -53,6 +57,8 @@ impl Link {
             ))
         });
         Some(Link {
+            group: text("group").filter(|g| !g.is_empty()),
+            parameter: v.get("param").and_then(Value::as_number).cloned(),
             src: text("src").filter(|s| !s.is_empty())?,
             mode: text("m").filter(|s| !s.is_empty())?,
             ids,
@@ -91,6 +97,12 @@ impl Link {
         let mut m = Map::new();
         m.insert("src".into(), self.src.clone().into());
         m.insert("m".into(), self.mode.clone().into());
+        if let Some(group) = &self.group {
+            m.insert("group".into(), json!(group));
+        }
+        if let Some(value) = &self.parameter {
+            m.insert("param".into(), json!(value));
+        }
         if !self.ids.is_empty() {
             m.insert("ids".into(), json!(self.ids));
         }
@@ -301,6 +313,8 @@ mod tests {
             ids: vec!["a".into(), "b".into()],
             pair: Some(("a".into(), "b".into())),
             part: 1,
+            group: None,
+            parameter: None,
             fp: u64::MAX - 7,
         };
         let mut s = Map::new();
@@ -319,6 +333,8 @@ mod tests {
             ids: vec!["a".into()],
             pair: None,
             part: 0,
+            group: None,
+            parameter: None,
             fp: 1,
         };
         assert!(link.adopt_pieces("a", &["a".into(), "a2".into()]));
@@ -342,6 +358,8 @@ mod tests {
             ids: Vec::new(),
             pair: None,
             part: 0,
+            group: None,
+            parameter: None,
             fp: 42,
         });
         let mut s = Map::new();

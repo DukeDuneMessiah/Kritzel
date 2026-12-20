@@ -60,12 +60,21 @@ pub fn rate(shape: &Shape, axes: &Axes, alias: bool) -> Option<f64> {
 /// a sine turns into, and the sequence `x₁[k]`. `None` when nothing can be sampled or more than 400 samples would fall
 /// on the chart.
 pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec<TransformResult>> {
-    if !can_sample(shape) {
+    sample_interval(shape, name, axes, 1. / rate(shape, axes, alias)?)
+}
+
+/// A fixed interval in units of the source axis, independent of later period changes.
+pub fn sample_interval(
+    shape: &Shape,
+    name: &str,
+    axes: &Axes,
+    ts: f64,
+) -> Option<Vec<TransformResult>> {
+    if !can_sample(shape) || !ts.is_finite() || ts <= 0. || !(1. / ts).is_finite() {
         return None;
     }
     let sig = Signal::of(shape)?;
-    let fs = rate(shape, axes, alias)?;
-    let ts = 1.0 / fs;
+    let fs = 1. / ts;
     let p = part(shape, sig, (0.0, 0.0));
     if !p.has_curve() {
         return None;
@@ -74,7 +83,7 @@ pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec
     let (x0, x1) = axes.x_range();
     let (x0, x1) = (x0.min(x1), x0.max(x1));
     let (k0, k1) = ((x0 / ts).ceil() as i64, (x1 / ts).floor() as i64);
-    if k1 < k0 || k1 - k0 > 400 {
+    if k1 < k0 || k1.checked_sub(k0)? >= 400 || k0 == i64::MIN || k1 == i64::MAX {
         return None;
     }
     let samples: Vec<(i64, f64)> = (k0..=k1).map(|k| (k, p.value(k as f64 * ts))).collect();
@@ -132,6 +141,10 @@ pub fn sample(shape: &Shape, name: &str, axes: &Axes, alias: bool) -> Option<Vec
                 "Abtasttheorem erfüllt".into(),
                 format!("f_s = {}·f₀ > 2·f₀", format_three(ratio)),
             ));
+        } else if (ratio - 2.).abs() < 1e-10 {
+            curves[0]
+                .rows
+                .push(("Nyquist-Grenze".into(), "f_s = 2·f₀".into()));
         } else {
             curves[0].rows.push((
                 "Abtasttheorem verletzt: Aliasing".into(),

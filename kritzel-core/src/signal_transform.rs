@@ -381,25 +381,33 @@ fn eval_shape_at(shape: &Shape, sig: &Signal, t: f64) -> f64 {
 /// The value of a signal's curve at `t`, or `None` where it has no curve (impulses, sequences, outside a drawn
 /// range or a sampled curve's ends). For areas between curves.
 pub fn curve_value(shape: &Shape, t: f64) -> Option<f64> {
-    let sig = Signal::of(shape)?;
-    match sig.form {
-        Form::Dirac | Form::Discrete => None,
-        Form::Sampled => {
-            let pts = signal::sampled_points(shape);
-            let (lo, hi) = (pts.first()?[0] + sig.t0, pts.last()?[0] + sig.t0);
-            (lo..=hi)
-                .contains(&t)
-                .then(|| eval_shape_at(shape, &sig, t))
+    region_curve(shape, Signal::of(shape)?)(t)
+}
+
+/// Prepare an evaluator once per face. The region tracer probes a curve thousands of times.
+pub(crate) fn region_curve(shape: &Shape, sig: Signal) -> Box<dyn Fn(f64) -> Option<f64>> {
+    let expression = if sig.form == Form::Equation {
+        signal::equation(shape).and_then(crate::plot_expression::Expression::parse)
+    } else {
+        None
+    };
+    let samples = if sig.form == Form::Sampled {
+        signal::sampled_points(shape)
+    } else {
+        Vec::new()
+    };
+    Box::new(move |t| {
+        if sig.from.is_some_and(|a| t < a - 1e-9) || sig.to.is_some_and(|b| t > b + 1e-9) {
+            return None;
         }
-        Form::Equation => Some(eval_shape_at(shape, &sig, t)),
-        _ => {
-            if sig.from.is_some_and(|a| t < a - 1e-9) || sig.to.is_some_and(|b| t > b + 1e-9) {
-                None
-            } else {
-                Some(sig.value(t, true))
-            }
-        }
-    }
+        let v = match sig.form {
+            Form::Dirac | Form::Discrete => return None,
+            Form::Equation => sig.base + expression.as_ref()?.value(t - sig.t0),
+            Form::Sampled => sig.base + value_at(&samples, t - sig.t0)?,
+            _ => sig.value(t, true),
+        };
+        v.is_finite().then_some(v)
+    })
 }
 
 /// Transforms signal(s) in a time-domain chart into their magnitude spectrum:
@@ -461,11 +469,47 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         .unwrap_or_else(|| "f".into());
 
     // Case B: Single pure periodic sine → exact analytical line spectrum (Dirac impulses at ±f0).
-    if parsed.len() == 1 && parsed[0].1.form == Form::Sine {
+    let s = parsed[0].1;
+    if parsed.len() == 1
+        && s.from.is_none()
+        && s.to.is_none()
+        && s.form == Form::Line
+        && s.height == 0.
+        && s.base != 0.
+    {
+        let mut spec = Spec::signal();
+        spec.x = Axis {
+            min: -2.,
+            max: 2.,
+            step: 1.,
+        };
+        spec.y = nice_y_axis(0., s.base.abs(), true);
+        spec.x_name = f_name;
+        spec.y_name = "|X(f)|".into();
+        return Some(TransformResult {
+            spec,
+            content: TransformedContent::Signals(vec![Signal {
+                form: Form::Dirac,
+                t0: 0.,
+                height: s.base.abs(),
+                base: 0.,
+                width: 1.,
+                period: None,
+                from: None,
+                to: None,
+            }]),
+        });
+    }
+    if parsed.len() == 1
+        && parsed[0].1.form == Form::Sine
+        && parsed[0].1.from.is_none()
+        && parsed[0].1.to.is_none()
+        && parsed[0].1.period.is_some()
+    {
         let s = parsed[0].1;
         let p = s.period.unwrap_or(2.0).max(1e-4);
         let f0 = 1.0 / p;
-        let amp = (s.height.abs() / 2.0).max(0.1);
+        let amp = s.height.abs() / 2.0;
         let mut out = vec![
             Signal {
                 form: Form::Dirac,
@@ -523,7 +567,7 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
 
     // Case C: General continuous Fourier magnitude spectrum |X(f)| via direct Riemann sum + exact Diracs.
     let (x0, x1) = axes.x_range();
-    let span = (x1 - x0).max(1.0);
+    let span = (x1 - x0).max(1e-9);
     const N: usize = 256;
     let dt = span / N as f64;
     let samples: Vec<(f64, f64)> = (0..N)
@@ -1667,6 +1711,52 @@ mod tests {
             "Nyquist gain was {}",
             nyq[1]
         );
+    }
+
+    #[test]
+    fn chart_intent_dc_and_windowed_sine_have_different_spectra() {
+        let a = make_axes(Spec::signal());
+        let spectrum = |s: Signal| {
+            time_to_spectrum(&[&s.shape(&a, "s".into(), "BALLPOINT", 0, 1.)], &a)
+                .unwrap()
+                .content
+        };
+        let dc = Signal {
+            form: Form::Line,
+            height: 0.,
+            base: -1.5,
+            from: None,
+            to: None,
+            ..Signal::new(Form::Line, 0., 1.)
+        };
+        let TransformedContent::Signals(lines) = spectrum(dc) else {
+            panic!()
+        };
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].t0, lines[0].height), (0., 1.5));
+        assert!(matches!(
+            spectrum(Signal { to: Some(1.), ..dc }),
+            TransformedContent::Sampled { .. }
+        ));
+        let sine = Signal {
+            form: Form::Sine,
+            height: 0.04,
+            base: 0.,
+            period: Some(2.),
+            ..dc
+        };
+        let TransformedContent::Signals(lines) = spectrum(sine) else {
+            panic!()
+        };
+        assert_eq!(lines[0].height, 0.02);
+        assert!(matches!(
+            spectrum(Signal {
+                from: Some(0.),
+                to: Some(1.),
+                ..sine
+            }),
+            TransformedContent::Sampled { .. }
+        ));
     }
 
     #[test]

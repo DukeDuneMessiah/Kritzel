@@ -150,6 +150,9 @@ Workflow for a new feature:
     word is German UI text the app translates). Older versions draw the curve without head and rows.
     A time or function chart may have a π axis (`xp`) when its x name is `ωt`, `x`, `φ` or `θ` (2026-12-18, a drawn
     wave over ωt or y = sin(x)); older versions read such a chart as a normalized spectrum but draw it the same.
+    Linked sampling and Fourier results (2026-12-20) optionally store a shared result id in `s.ln.group` and a
+    numeric `s.ln.param` (sampling interval in axis units or partial sum order). Without these keys each chart
+    uses its original automatic settings. Old readers show the stored curves until they recompute the result.
     Time axes may be named `t/ms` or `t/s`.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.

@@ -298,7 +298,7 @@ impl App {
                 editor.begin_digit_recording();
                 self.settings_open = false;
             } else {
-                self.toast("Öffne zuerst ein Heft, um eigene Ziffern aufzunehmen.");
+                self.toast("Öffne zuerst ein Heft, um eigene Zeichen aufzunehmen.");
             }
         }
         if let Some(editor) = &mut self.editor {
@@ -2612,11 +2612,11 @@ fn render_section(
                 let has_own = !s.glyph_json.trim().is_empty() && s.glyph_json.trim() != "{}";
                 let mut clear_own = false;
                 c.row(
-                    "Eigene Ziffern für Achsen",
+                    "Handschrift für Achsen und Formeln",
                     Some(if has_own {
-                        "Eigene Ziffern sind gespeichert. Alle Achsen verwenden deine Handschrift."
+                        "Deine Zeichen sind gespeichert. Du kannst jedes einzeln ersetzen."
                     } else {
-                        "Einmalig deine eigenen Ziffern schreiben, sonst wird die eingebaute Handschrift genutzt."
+                        "Ziffern, Buchstaben und mathematische Zeichen selbst schreiben."
                     }),
                     |ui| {
                         ui.horizontal(|ui| {
@@ -2638,8 +2638,7 @@ fn render_section(
                             {
                                 open_digit_rec = true;
                             }
-                            if has_own
-                                && crate::widgets::chip(ui, th, false, "Standard").clicked()
+                            if has_own && crate::widgets::chip(ui, th, false, "Standard").clicked()
                             {
                                 clear_own = true;
                             }

@@ -679,11 +679,28 @@ characteristic polynomial. Nothing runs per frame or while writing; the menu onl
 ## 7. Not yet
 
 - Typing a transfer function `H(s) = 1/(1 + s)` straight into a Bode chart (complex evaluation of the formula).
-- Sampling with a freely chosen Ts (today the rate follows the signal, section 3.16), and the inverse with a chosen
-  reconstruction.
+- Inverse sampling with a chosen reconstruction.
 - Bode of a pair of signals in two different charts (today both lie in one chart).
 - The sum of signals, a graphical convolution that slides the mirrored operand (the result is there, section 3.16).
-- Phasor arithmetic and impedances, a choice of the order of the Fourier partial sum, PID blocks.
+- Phasor arithmetic and impedances, PID blocks.
 - When a fixed page has no room for a result chart, it lands on other content (section 3.16); growing the page or a
   smaller result would be better.
 
+
+## 8. Coordinate system interaction checks (2026-12-20)
+
+| Intent | Expected result |
+| --- | --- |
+| Loop around both axes with the default lasso | A rounded loop may miss the transparent frame corners. All four axis ends and the origin must be inside. Whole mode still requires the corners. A loop around only the signal can select it independently. |
+| Pan past an axis tip | A finger can edit a grip only after explicit selection. Pen and mouse still reach a focused chart directly. A lasso on an unselected chart starts a loop. |
+| Draw a level in either direction | A short lift hook does not tilt a long flat interior. From zero across at least 70% of the chart a level defaults to the entire axis. Other lines need 75%. The segment choice restores the endpoints. |
+| Add a level without drawing | Choose Konstante in the signal tiles. The same choice converts an existing curve. Both use a zero-slope line. |
+| Shade under a line, then extend the axis | A scribbled face follows the line to the new edge. A segment ends at its own endpoint. A vertical boundary still cuts the face. The integral follows the fill. |
+| Paste a graph | The pasted face follows the copied curves. A copied source and result use the new ids. A face alone becomes a plain polygon. |
+| Compare a pulse with DC or a tone | An unbounded nonzero constant gives a single magnitude line at zero frequency. A bounded sinusoid uses the visible window. A pure tone as input does not offer a broadband Bode estimate. Two matching tones offer phasors and H(jω). |
+| Change a linked experiment | Select either new result and tap N (1–32) or Tₛ (positive, 1–400 samples). Fractions and decimal commas work. Clear and confirm to restore the default. The pair updates in one undo step. Legacy charts without a group change individually. |
+| Personalize notation | Settings → Coordinate systems uses the existing recording card. Pick a character group, write a symbol and save. Missing glyphs use the built-in fallback. Formula boxes retain the font spacing, including for partial alphabets. |
+
+Headless checks use the chart_intent tests, the signal editor tests, the digit recording tests and the signal example
+generator. Device checks still needed include palm contact during a real stylus stroke, small-screen keyboard placement
+and contrast on textured paper. Visualizing oriented surface and boundary integrals remains future work.

@@ -329,6 +329,24 @@ pub fn transforms(spec: &Spec, signals: usize, single: bool) -> Vec<Transform> {
     out
 }
 
+/// A steady level excites DC only. A single repeating tone cannot identify
+/// a frequency response either. Use a phasor pair for a shared frequency.
+pub fn bode_operands(input: &crate::model::Shape, output: &crate::model::Shape) -> bool {
+    let (Some(x), Some(y)) = (Signal::of(input), Signal::of(output)) else {
+        return false;
+    };
+    if x.form == Form::Discrete || y.form == Form::Discrete {
+        return false;
+    }
+    if x.from.is_none()
+        && x.to.is_none()
+        && (x.form == Form::Sine || (x.form == Form::Line && x.height == 0.))
+    {
+        return false;
+    }
+    !(x.period.is_some() && y.period.is_some())
+}
+
 /// A next step the app proposes for the signals of a chart (user feedback 2026-12-18: "two sines are on it – what
 /// does he want now? Probably …"). The UI shows them as highlighted buttons beside "Umwandeln".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -380,7 +398,7 @@ pub fn suggest(spec: &Spec, shapes: &[&crate::model::Shape]) -> Vec<Suggestion> 
                 let periodic = |i: usize| phasors.iter().any(|(j, _)| *j == i);
                 if let Some(t) = options.iter().copied().find(|t| {
                     matches!(t, Transform::TransferBode { input, output }
-                        if !(periodic(*input) && periodic(*output)))
+                        if !(periodic(*input) && periodic(*output)) && bode_operands(shapes[*input],shapes[*output]))
                 }) {
                     out.push(Suggestion::Transform(t));
                 }
@@ -818,6 +836,9 @@ mod tests {
                 output: 1
             })
         );
+        assert!(!bode_operands(&d, &a));
+        assert!(!bode_operands(&d, &pulse));
+        assert!(bode_operands(&pulse, &d));
         // An s-plane with a pole: Bode and step response; a Bode chart: nothing.
         let mut s_plane = Kind::Complex.spec();
         s_plane.poles = vec![[-1.0, 0.0]];

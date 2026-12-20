@@ -1198,3 +1198,22 @@ linked to their source. Edge case fixed on the way: a result chart no longer lan
 is room elsewhere on it. Still open: phasor arithmetic and impedances, PID blocks, a measuring bracket for Δt, state
 space, complex numbers as points, star/delta picture, a measured point placed in a Bode pair, a freely chosen T_s
 and order of the partial sum.
+
+## 2026-12-20 · Coordinate system interaction plan
+
+1. Replay lasso, finger, pen and cancellation around the same chart. Keep a whole graph together without taking
+   surrounding notes. Respect explicit selection, locks and strict enclosure.
+2. Check constants in both directions, including pen lift jitter, against short marks and slopes. Grow fills with
+   unbounded lines, preserve deliberate segments and vertical borders, and check undo and integral values.
+3. Check transform eligibility against actual operands and distinguish exact line spectra from finite windows.
+   Make sampling interval and Fourier order editable without losing the link to the source.
+4. Extend the existing handwriting editor to chart letters, Greek symbols and operators. Check contrast and
+   hierarchy on transparent and opaque plots, including Bode and complex axes.
+5. Follow up with independent model and rendering tests for double integrals, oriented boundaries and 3D surface
+   patches (including spherical coordinates, normals and area elements). Keep these distinct from planar fills.
+
+Implemented in this round (details in section 8 of COORDINATE_SYSTEMS.md): lasso geometry and signal selection,
+finger guard, constant recognition and preset, area refitting and copy references, DC and finite sine spectra,
+Bode input filtering, adjustable sampling interval and partial sum order, handwriting groups and adaptive pen guides.
+Remaining tasks include the 3D work above, a draggable Δt bracket, complex point input, phasor arithmetic and
+impedances, star/delta diagrams, PID blocks, state space and measured Bode points.

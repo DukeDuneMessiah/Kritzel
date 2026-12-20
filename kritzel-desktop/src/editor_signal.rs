@@ -101,6 +101,8 @@ enum AxisField {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Field {
+    Interval,
+    Order,
     Equation,
     Period,
     Height,
@@ -799,6 +801,8 @@ impl Editor {
                     .filter(|old| {
                         Signal::of(old).is_some_and(|o| {
                             o.form == found.form
+                                && (found.form != Form::Line
+                                    || signal_recognition::retraces_line(&o, &found, axes, zoom))
                                 && o.period == found.period
                                 && (o.base - found.base).abs() < axes.step_y() * 0.5
                                 && (o.t0 - found.t0).abs() <= axes.step_x() * 0.55
@@ -1966,6 +1970,13 @@ impl Editor {
         {
             return false;
         }
+        // An implicit selection (e.g. just inserted) is not consent to edit with a finger.
+        // An unselected chart must also leave the start of a lasso loop alone.
+        if (src == Source::Touch && !self.explicit_pinch_selection())
+            || (self.tool == Tool::Lasso && !self.chart_selection())
+        {
+            return false;
+        }
         self.signal.source = Some(src);
         let (x, y) = (f64::from(x), f64::from(y));
         let reach = self.reach(src);
@@ -2050,6 +2061,9 @@ impl Editor {
             if let Some(grip) = self.chart_grip_at(&axes, x, y, src) {
                 return self.start_chart_grip(chart, &axes, grip, src, [x, y]);
             }
+        }
+        if src == Source::Touch || self.tool == Tool::Lasso {
+            return false;
         }
         // Not selected: what is in focus where the press lands (a press focuses too, touch has no hover).
         self.focus_at([x, y]);
@@ -3269,7 +3283,16 @@ impl Editor {
             return;
         };
         let to_screen = |p: [f64; 2]| view.to_screen(p[0] as f32, p[1] as f32);
-        let line = Stroke::new(1.0, th.acc.gamma_multiply(0.22));
+        let paper = if spec.transparent {
+            self.grip_paper()
+        } else {
+            Color32::WHITE
+        };
+        let accent = accent_on(th.acc, paper);
+        let guide = |value: f64, step: f64| {
+            let major = (value / step - (value / step).round()).abs() < 1e-6;
+            Stroke::new(1., accent.gamma_multiply(if major { 0.32 } else { 0.15 }))
+        };
         let (x0, x1) = axes.x_range();
         let (y0, y1) = axes.y_range();
         let ticks = |lo: f64, hi: f64, step: f64| {
@@ -3293,13 +3316,13 @@ impl Editor {
         for t in ticks(x0, x1, fine(axes.step_x(), sx)) {
             painter.line_segment(
                 [to_screen(axes.page([t, y0])), to_screen(axes.page([t, y1]))],
-                line,
+                guide(t, axes.step_x()),
             );
         }
         for v in ticks(y0, y1, fine(axes.step_y(), sy)) {
             painter.line_segment(
                 [to_screen(axes.page([x0, v])), to_screen(axes.page([x1, v]))],
-                line,
+                guide(v, axes.step_y()),
             );
         }
     }
@@ -3475,19 +3498,11 @@ impl Editor {
     }
 
     /// A signal of `form` inserted into the selected coordinate system, without drawing.
-    fn add_signal(&mut self, form: Form) {
+    fn add_signal(&mut self, preset: signal::Preset) {
         let Some((_, axes)) = self.selected_coordinate_system() else {
             return;
         };
-        let step = axes.step_x();
-        let (x0, x1) = axes.x_range();
-        let t0 = (x0 + (x1 - x0) / 4.0 / step).round() * step;
-        let mut sig = Signal::new(form, t0.max(x0), step);
-        sig.height = axes.step_y();
-        if form == Form::Rect || form == Form::Triangle {
-            sig.from = Some(x0.max(t0 - step));
-            sig.to = Some((t0 + sig.width + step).min(x1));
-        }
+        let sig = preset.inserted(&axes);
         self.next_id += 1;
         let id = format!("sg{}-{}", now_ms(), self.next_id);
         let mut shape = sig.shape(
@@ -3527,6 +3542,9 @@ impl Editor {
     fn save_entry(&mut self, entry: &Entry) -> bool {
         if self.read_only || self.sel.as_slice() != [entry.id.as_str()] {
             return false;
+        }
+        if matches!(entry.kind, Field::Interval | Field::Order) {
+            return self.set_result_parameter(entry);
         }
         if entry.kind == Field::Transfer {
             return self.save_transfer(&entry.text);
@@ -3652,6 +3670,8 @@ impl Editor {
             Field::Equation => "f(x)",
             Field::Period => "T",
             Field::Height => "A",
+            Field::Interval => "Tₛ",
+            Field::Order => "N",
             Field::Anchor => "t",
             Field::Transfer if var == 'z' => "H(z) =",
             Field::Transfer => "H(s) =",
@@ -3666,6 +3686,8 @@ impl Editor {
             th,
             &mut e.text,
             match e.kind {
+                Field::Interval => "auto",
+                Field::Order => "9",
                 Field::Equation => "2·sin(π·t)",
                 Field::Transfer if var == 'z' => "(z+1)/(z−0,5)",
                 Field::Transfer => "1/(s+1)",
@@ -4066,17 +4088,17 @@ impl Editor {
 
         if !matches!(sig.form, Form::Equation | Form::Discrete | Form::Sampled) {
             let forms = kind.forms();
-            let mut pick: Option<Form> = None;
+            let mut pick: Option<signal::Preset> = None;
             if forms.len() > 1 {
-                let label = format!("{} ▾", crate::i18n::tx(sig.form.label()));
-                let form_now = sig.form;
+                let form_now = signal::Preset::of(sig);
+                let label = format!("{} ▾", crate::i18n::tx(form_now.label()));
                 let resp = sel_bar::picture_button(
                     ui,
                     &label,
                     false,
                     lk,
                     "Art des Signals ändern (Lage, Breite und Höhe bleiben)",
-                    |p, r, ink| super::chart_menus::paint_form(p, r, form_now, ink),
+                    |p, r, ink| super::chart_menus::paint_preset(p, r, form_now, ink),
                 );
                 sel_bar::menu(&resp, |ui| {
                     super::pointer::menu_caption(
@@ -4188,7 +4210,7 @@ impl Editor {
                 }
             }
             if let Some(form) = pick {
-                self.change_signal(|s, _| s.with_form(form));
+                self.change_signal(|s, a| form.apply(s, a));
             }
         }
 
@@ -4272,7 +4294,7 @@ impl Editor {
             ToggleYImag,
             LabelSize(f64),
             Field(AxisField, String),
-            Add(Form),
+            Add(signal::Preset),
             Equation,
             AddConjPolePair,
             ClearPolesZeros,
@@ -4307,6 +4329,39 @@ impl Editor {
         }
         // Made from another chart: it follows that one; show it or freeze this result.
         if let Some(link) = &spec.link {
+            let parameter = match link.mode.as_str() {
+                "fourier" => Some((Field::Order, "N", "Ordnung der Partialsumme", "9")),
+                "sample" | "sample-alias" => Some((
+                    Field::Interval,
+                    "Tₛ",
+                    "Abtastintervall in Achseneinheiten",
+                    "auto",
+                )),
+                _ => None,
+            };
+            if let Some((field, symbol, tip, default)) = parameter {
+                let number = link
+                    .parameter
+                    .as_ref()
+                    .map(|n| n.as_f64().map_or_else(|| n.to_string(), |v| v.to_string()))
+                    .unwrap_or_else(|| default.into());
+                if action(
+                    ui,
+                    &format!("{symbol} = {}", kritzel_core::locale::decimal(&number)),
+                    false,
+                    tip,
+                ) {
+                    self.enter_value(
+                        &chart.id,
+                        field,
+                        if number == "auto" {
+                            String::new()
+                        } else {
+                            kritzel_core::locale::decimal(&number)
+                        },
+                    );
+                }
+            }
             self.link_button(ui, lk, th, &chart.id, link);
         }
         // A typed transfer function: H(s) in the s-plane and Bode charts, H(z) in the z-plane.
@@ -5219,7 +5274,7 @@ impl Editor {
                                         .max(120.0);
                                     let ink = if item.sub { th.muted } else { th.ink };
                                     let size = if item.sub { 12.5 * z } else { 13.5 * z };
-                                    let (tr, text) = formula_row(
+                                    let (tr, text) = formula_row(&self.diagram.glyphs,
                                         ui,
                                         item.word.as_deref(),
                                         &item.formula,
@@ -5358,7 +5413,7 @@ impl Editor {
                                 };
                                 ui.add_space(16.0);
                                 let room = (ui.available_width() - 10.0).max(120.0);
-                                let (_, resp) = formula_row(
+                                let (_, resp) = formula_row(&self.diagram.glyphs,
                                     ui,
                                     None,
                                     &text,
@@ -5800,7 +5855,9 @@ impl Editor {
                             else {
                                 continue;
                             };
-                            if phasor_pairs.contains(&(input, output)) {
+                            if phasor_pairs.contains(&(input, output))
+                                || !signal_domain::bode_operands(x, y)
+                            {
                                 continue;
                             }
                             if !pair_caption {
@@ -6028,6 +6085,7 @@ impl Editor {
         chart_id: &str,
         mode: &TransformMode,
         only: &[String],
+        parameter: Option<f64>,
     ) -> Option<Computed> {
         let Some(Element::Diagram(source_chart)) = self
             .elements()
@@ -6203,8 +6261,24 @@ impl Editor {
                         color = all[i].c;
                         source_colors = vec![all[i].c];
                         let name = format!("{letter}{}", subscript(i + 1));
-                        match mode {
-                            TransformMode::Sample { alias, .. } => {
+                        match (mode, parameter) {
+                            (TransformMode::Sample { .. }, Some(ts)) => {
+                                kritzel_core::sampling::sample_interval(
+                                    &all[i],
+                                    &name,
+                                    &source_axes,
+                                    ts,
+                                )
+                            }
+                            (TransformMode::FourierSeries { .. }, Some(n)) => {
+                                kritzel_core::fourier_series::series_order(
+                                    &all[i],
+                                    &name,
+                                    &source_axes,
+                                    n as usize,
+                                )
+                            }
+                            (TransformMode::Sample { alias, .. }, _) => {
                                 kritzel_core::sampling::sample(&all[i], &name, &source_axes, *alias)
                             }
                             _ => kritzel_core::fourier_series::series(&all[i], &name, &source_axes),
@@ -6332,7 +6406,7 @@ impl Editor {
     /// signal of the chart. The new charts stay linked to their source (`chart_link`): when it changes, they follow.
     fn transform_chart(&mut self, chart_id: &str, mode: TransformMode, only: Option<String>) {
         let picked: Vec<String> = only.iter().cloned().collect();
-        let Some(computed) = self.compute_transform(chart_id, &mode, &picked) else {
+        let Some(computed) = self.compute_transform(chart_id, &mode, &picked, None) else {
             return;
         };
         if computed.results.is_empty() {
@@ -6628,6 +6702,12 @@ impl Editor {
         let mut link = kritzel_core::chart_link::Link {
             src: chart_id.to_owned(),
             mode: mode.key().to_owned(),
+            group: matches!(
+                mode,
+                TransformMode::FourierSeries { .. } | TransformMode::Sample { .. }
+            )
+            .then(|| format!("result-{}-{}", now_ms(), self.next_id)),
+            parameter: None,
             ids,
             pair,
             part: 0,
@@ -6700,6 +6780,95 @@ impl Editor {
         let Some(mode) = TransformMode::from_link(link) else {
             return;
         };
+        // A spectrum of one signal stays of that signal, of every piece when erasing split it.
+        let only: &[String] = match mode {
+            TransformMode::TimeToSpectrum | TransformMode::SpectrumToTime => &link.ids,
+            _ => &[],
+        };
+        let Some(computed) = self.compute_transform(
+            &link.src,
+            &mode,
+            only,
+            link.parameter.as_ref().and_then(|v| v.as_f64()),
+        ) else {
+            return;
+        };
+        self.apply_result(derived_id, link, fp, &computed);
+    }
+
+    /// Validate first, then replace both panels in one undo step. Legacy links have
+    /// no group, so editing one cannot silently change a different experiment.
+    fn set_result_parameter(&mut self, entry: &Entry) -> bool {
+        let Some((chart, axes)) = self.selected_coordinate_system() else {
+            return false;
+        };
+        let Some(link) = &axes.geo().spec.link else {
+            return false;
+        };
+        let Some(mode) = TransformMode::from_link(link) else {
+            return false;
+        };
+        let value = if entry.text.trim().is_empty() {
+            None
+        } else {
+            let Some(v) = number_value(&entry.text) else {
+                return false;
+            };
+            if !v.is_finite()
+                || v <= 0.
+                || (entry.kind == Field::Order && (v.fract() != 0. || v > 32.))
+            {
+                return false;
+            }
+            Some(v)
+        };
+        let Some(computed) = self.compute_transform(&link.src, &mode, &[], value) else {
+            return false;
+        };
+        if computed.results.is_empty() {
+            return false;
+        }
+        let Some(fp) = self.link_fingerprint(link) else {
+            return false;
+        };
+        let targets: Vec<_> = self
+            .elements()
+            .iter()
+            .filter_map(|e| {
+                let Element::Diagram(d) = e else { return None };
+                let mut other = kritzel_core::chart_link::Link::read(&d.s)?;
+                let sibling = link.group.is_some()
+                    && link.group == other.group
+                    && link.src == other.src
+                    && link.mode == other.mode
+                    && link.ids == other.ids;
+                if (d.id != chart.id && !sibling)
+                    || e.locked()
+                    || other.part >= computed.results.len()
+                {
+                    return None;
+                }
+                other.parameter = value.and_then(serde_json::Number::from_f64);
+                Some((d.id.clone(), other))
+            })
+            .collect();
+        if targets.is_empty() {
+            return false;
+        }
+        self.snapshot();
+        for (id, l) in targets {
+            self.apply_result(&id, &l, fp, &computed);
+        }
+        true
+    }
+
+    fn apply_result(
+        &mut self,
+        derived_id: &str,
+        link: &kritzel_core::chart_link::Link,
+        fp: u64,
+        computed: &Computed,
+    ) {
         let Some(Element::Diagram(derived)) = self
             .elements()
             .iter()
@@ -6714,14 +6883,6 @@ impl Editor {
             .find(|c| c.axes.id() == derived_id)
             .map(|c| c.signals.clone())
             .unwrap_or_default();
-        // A spectrum of one signal stays of that signal, of every piece when erasing split it.
-        let only: &[String] = match mode {
-            TransformMode::TimeToSpectrum | TransformMode::SpectrumToTime => &link.ids,
-            _ => &[],
-        };
-        let Some(mut computed) = self.compute_transform(&link.src, &mode, only) else {
-            return;
-        };
         let old_spec = Spec::from_map(&derived.s);
         if link.part >= computed.results.len() {
             // Nothing to show from the source now (a signal gone, no sine left): the last result stays.
@@ -6732,8 +6893,9 @@ impl Editor {
             });
             return;
         }
-        let res = computed.results.swap_remove(link.part);
+        let res = computed.results[link.part].clone();
         let mut spec = kritzel_core::chart_link::follow_spec(&old_spec, &res.spec);
+        spec.link = Some(link.clone());
         if let Some(l) = &mut spec.link {
             l.fp = fp;
         }
@@ -6748,7 +6910,7 @@ impl Editor {
         let Some(axes) = Axes::of(&chart) else {
             return;
         };
-        let mut shapes = self.result_shapes(res.content, &axes, &computed);
+        let mut shapes = self.result_shapes(res.content, &axes, computed);
         let old_refs: Vec<&DocShape> = old_shapes.iter().collect();
         kritzel_core::chart_link::restyle(&old_refs, &mut shapes);
         let old_ids: std::collections::HashSet<String> =
@@ -7536,6 +7698,8 @@ fn entry_error(kind: Field) -> &'static str {
         Field::Equation => "Formel prüfen – kein sichtbarer Graph",
         Field::Period => "T muss positiv sein und zum Puls passen",
         Field::Height => "Amplitude ungleich null eingeben",
+        Field::Interval => "Positives Tₛ für 1 bis 400 Werte wählen",
+        Field::Order => "Ganze Zahl von 1 bis 32 wählen",
         Field::Anchor => "Wert auf der Zeitachse wählen",
         Field::Transfer => "Formel prüfen",
     }
@@ -7973,6 +8137,7 @@ fn bode_marks(shape: &mut DocShape, axes: &Axes, pts: &[[f64; 2]]) {
 /// background (selected, hovered) before the text. Returns the row's rectangle and its click response.
 #[allow(clippy::too_many_arguments)]
 fn formula_row(
+    glyphs: &diagram::Glyphs,
     ui: &mut egui::Ui,
     word: Option<&str>,
     formula: &str,
@@ -8049,6 +8214,7 @@ fn formula_row(
             &laid,
             scale,
             ink,
+            glyphs,
         );
     }
     (r, resp)
@@ -8272,6 +8438,164 @@ mod tests {
             d: None,
             extra: Default::default(),
         })
+    }
+
+    #[test]
+    fn chart_intent_two_lines_with_a_common_intercept_are_not_corrections() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        for end in [1.5, -0.5] {
+            assert!(ed.try_signal(&stroke_through(&axes, &[[0., 0.5], [5.5, end]])));
+        }
+        assert_eq!(ed.chart_cache()[0].signals.len(), 2);
+    }
+
+    #[test]
+    fn chart_intent_palm_cannot_take_a_pen_drag_and_cancel_restores_the_fill() {
+        let (mut ed, id) = editor_with_chart();
+        let a = chart_axes(&ed, &id);
+        ed.add_signal(signal::Preset::Constant);
+        assert!(ed.try_signal(&zigzag(&a, 0.2, 0.8, 0.2, 0.7)));
+        ed.sel = vec![id.clone()];
+        let before = ed.elements().to_vec();
+        let undo = ed.undo.len();
+        let [x, y] = Editor::axis_ends(&a)[0].1;
+        assert!(ed.begin_signal_drag(Source::Stift, x as f32, y as f32));
+        ed.move_signal_drag(Source::Stift, (x + 100.) as f32, y as f32);
+        let grown = chart_axes(&ed, &id).x_range();
+        assert!(grown.1 > a.x_range().1);
+        ed.finish_signal_drag(Source::Touch, 0., 0.);
+        assert_eq!(chart_axes(&ed, &id).x_range(), grown);
+        ed.cancel_signal_drag();
+        assert_eq!(ed.elements(), before);
+        assert_eq!(ed.undo.len(), undo);
+    }
+
+    #[test]
+    fn chart_intent_constant_preset_and_conversion_preserve_visible_height() {
+        let (mut ed, _) = editor_with_chart();
+        ed.add_signal(signal::Preset::Constant);
+        let (_, s, a) = ed.selected_signal().unwrap();
+        assert_eq!(
+            (s.form, s.height, s.base, s.from, s.to),
+            (Form::Line, 0., 1., None, None)
+        );
+        let wave = signal::Preset::Standard(Form::Sine).apply(s, &a);
+        assert_eq!((wave.base, wave.height), (0., 1.));
+        assert_eq!(signal::Preset::Constant.apply(wave, &a).base, 1.);
+    }
+
+    #[test]
+    fn chart_intent_lasso_and_touch_do_not_grab_hidden_handles() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        ed.sel.clear();
+        let p = Editor::axis_ends(&axes)[0].1;
+        for src in [Source::Touch, Source::Stift] {
+            if src == Source::Stift {
+                ed.tool = Tool::Lasso;
+            }
+            assert!(!ed.begin_signal_drag(src, p[0] as f32, p[1] as f32));
+        }
+    }
+
+    #[test]
+    fn chart_intent_round_lasso_takes_axes_curve_and_fill() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        let mut line = pulse(Form::Line, 0., 1.);
+        line.base = 1.;
+        let curve = put_signal(&mut ed, &axes, line, "constant", -1);
+        assert!(ed.try_signal(&zigzag(&axes, 0.2, 0.8, 0.2, 0.7)));
+        let area = areas(&ed)[0].id.clone();
+        let g = axes.geo();
+        let poly: Vec<_> = (0..80)
+            .flat_map(|i| {
+                let a = i as f64 * std::f64::consts::TAU / 80.;
+                [
+                    g.x + g.w * (0.5 + 0.64 * a.cos()),
+                    g.y + g.h * (0.5 + 0.64 * a.sin()),
+                ]
+            })
+            .collect();
+        let mut corner = pulse(Form::Line, 0., 0.1);
+        corner.base = 1.98;
+        corner.t0 = 5.8;
+        corner.from = Some(5.8);
+        corner.to = Some(6.);
+        let last = put_signal(&mut ed, &axes, corner, "corner", -1);
+        let scene = kritzel_core::selection::Scene::new(ed.elements().to_vec());
+        let ids = scene.lasso(&poly, Default::default());
+        for expected in [&id, &curve, &area, &last] {
+            assert!(
+                ids.contains(&expected.as_str()),
+                "{expected} missing from {ids:?}"
+            );
+        }
+        assert!(scene.bounds(&[curve]).is_some());
+        let strict = kritzel_core::selection::SelectionOptions {
+            lasso: kritzel_core::selection::LassoMode::Whole,
+            ..Default::default()
+        };
+        assert!(!scene.lasso(&poly, strict).contains(&id.as_str()));
+    }
+
+    #[test]
+    fn chart_intent_pasted_area_follows_only_the_pasted_curve() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        let mut line = pulse(Form::Line, 0., 1.);
+        line.base = 1.;
+        put_signal(&mut ed, &axes, line, "original", -1);
+        assert!(ed.try_signal(&zigzag(&axes, 0.2, 0.8, 0.2, 0.7)));
+        let page = ed.page_ref().id.clone();
+        let clip =
+            kritzel_core::clipboard::Clipboard::capture(&ed.file, &page, std::slice::from_ref(&id))
+                .unwrap();
+        clip.paste(&mut ed.file, &page, (270., 580.), "copy")
+            .unwrap();
+        ed.invalidate_shapes();
+        let fill = areas(&ed)
+            .into_iter()
+            .find(|a| a.id.starts_with("copy-"))
+            .unwrap();
+        let meta = &fill.extra["area"];
+        let copied = meta["chart"].as_str().unwrap();
+        assert_ne!(copied, id);
+        let curve = meta["up"].as_str().unwrap();
+        assert_ne!(curve, "original");
+        change_source_signal(&mut ed, curve, |s| s.base = 1.5);
+        ed.refit_chart_areas(copied);
+        let integral = |chart: &str| {
+            areas(&ed)
+                .iter()
+                .find(|a| a.extra["area"]["chart"] == chart)
+                .unwrap()
+                .extra["area"]["A"]
+                .as_f64()
+                .unwrap()
+        };
+        assert!((integral(&id) - 7.).abs() < 0.01);
+        assert!((integral(copied) - 10.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn chart_intent_constant_fill_follows_axis_and_undo() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        assert!(ed.try_signal(&stroke_through(&axes, &[[0., 1.], [5., 1.]])));
+        assert!(ed.try_signal(&zigzag(&axes, 0.2, 0.8, 0.2, 0.7)));
+        let integral = |ed: &Editor| areas(ed)[0].extra["area"]["A"].as_f64().unwrap();
+        let initial = integral(&ed);
+        ed.sel = vec![id.clone()];
+        let [x, y] = Editor::axis_ends(&axes)[0].1;
+        let to = (x + 2. * axes.scale()[0]) as f32;
+        assert!(ed.begin_signal_drag(Source::Stift, x as f32, y as f32));
+        ed.move_signal_drag(Source::Stift, to, y as f32);
+        ed.finish_signal_drag(Source::Stift, to, y as f32);
+        assert!((integral(&ed) - 9.).abs() < 0.01, "{}", integral(&ed));
+        ed.do_undo();
+        assert_eq!(integral(&ed), initial);
     }
 
     #[test]
@@ -9684,7 +10008,7 @@ mod tests {
             Some("sin(pi*t)")
         );
         ed.sel = vec![id];
-        ed.add_signal(Form::Sine);
+        ed.add_signal(signal::Preset::Standard(Form::Sine));
         let key = ed.sel[0].clone();
         assert!(ed.save_entry(&entry(key.clone(), Field::Anchor, "1,5")));
         ed.apply_touch_command(Command::Recolor { color: -7654321 });
@@ -10661,6 +10985,28 @@ mod tests {
         let sums = chart_formulas(&mut ed, &charts[0].0);
         let names: Vec<&str> = sums.iter().map(|f| f.1.as_str()).collect();
         assert_eq!(names, vec!["S₉(t)", "S₁(t)", "x₁(t)"]);
+        ed.sel = vec![charts[1].0.clone()];
+        for (n, valid) in [("2.5", false), ("33", false), ("5", true)] {
+            ed.enter_value(&charts[1].0, Field::Order, n.into());
+            let entry = ed.signal.entry.take().unwrap();
+            assert_eq!(ed.save_entry(&entry), valid);
+        }
+        assert_eq!(chart_formulas(&mut ed, &charts[0].0)[0].1, "S₅(t)");
+        for (chart, _) in &charts {
+            assert_eq!(
+                chart_axes(&ed, chart)
+                    .geo()
+                    .spec
+                    .link
+                    .as_ref()
+                    .unwrap()
+                    .parameter
+                    .as_ref()
+                    .unwrap()
+                    .as_f64(),
+                Some(5.)
+            );
+        }
         let row = |ed: &mut Editor| {
             let first = chart_formulas(ed, &charts[0].0)[0].0.clone();
             let shape = ed
@@ -10731,6 +11077,30 @@ mod tests {
         );
         change_source_signal(&mut ed, &id, |s| s.period = Some(4.0));
         ed.follow_links(&egui::Context::default());
+        assert_eq!(names(&mut ed)[1], "Alias: f = 0,0625");
+        ed.sel = vec![charts[0].0.clone()];
+        for (ts, valid) in [("0", false), ("0,0001", false), ("1/2", true)] {
+            ed.enter_value(&charts[0].0, Field::Interval, ts.into());
+            let entry = ed.signal.entry.take().unwrap();
+            assert_eq!(ed.save_entry(&entry), valid);
+        }
+        assert_eq!(names(&mut ed), vec!["x₁(k·T_s)", "x₁(t)"]);
+        for (chart, _) in &charts {
+            assert_eq!(
+                chart_axes(&ed, chart)
+                    .geo()
+                    .spec
+                    .link
+                    .as_ref()
+                    .unwrap()
+                    .parameter
+                    .as_ref()
+                    .unwrap()
+                    .as_f64(),
+                Some(0.5)
+            );
+        }
+        ed.do_undo();
         assert_eq!(names(&mut ed)[1], "Alias: f = 0,0625");
     }
 
@@ -11612,7 +11982,7 @@ mod tests {
     fn example_notebook_signals() {
         let meta: kritzel_core::DocMeta = serde_json::from_value(serde_json::json!({
             "id": "beispiel-signale", "title": "Beispiel Signale", "folder": "",
-            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}, {"id":"p5","w":595,"h":842}, {"id":"p6","w":595,"h":842}, {"id":"p7","w":595,"h":842}, {"id":"p8","w":595,"h":842}, {"id":"p9","w":595,"h":842}, {"id":"p10","w":595,"h":842}, {"id":"p11","w":595,"h":842}, {"id":"p12","w":595,"h":842}, {"id":"p13","w":595,"h":842}, {"id":"p14","w":595,"h":842}, {"id":"p15","w":595,"h":842}]
+            "pages": [{"id": "p1", "w": 595, "h": 842}, {"id": "p2", "w": 595, "h": 842}, {"id":"p3","w":595,"h":842}, {"id":"p4","w":595,"h":842}, {"id":"p5","w":595,"h":842}, {"id":"p6","w":595,"h":842}, {"id":"p7","w":595,"h":842}, {"id":"p8","w":595,"h":842}, {"id":"p9","w":595,"h":842}, {"id":"p10","w":595,"h":842}, {"id":"p11","w":595,"h":842}, {"id":"p12","w":595,"h":842}, {"id":"p13","w":595,"h":842}, {"id":"p14","w":595,"h":842}, {"id":"p15","w":595,"h":842},{"id":"p16","w":595,"h":842}]
         }))
         .unwrap();
         let mut ed = Editor::new(KritzelFile::new(meta), None);
@@ -12357,6 +12727,35 @@ mod tests {
         );
         let made = ed.sel[0].clone();
         ed.set_formula_panel(&made, true);
+        ed.sel.clear();
+        ed.go(15);
+        ed.elements_mut().push(text(
+            "title16",
+            "Fläche unter einer Konstanten",
+            40.,
+            28.,
+            18.,
+        ));
+        ed.elements_mut().push(text("hint20","Ziehe die rechte Pfeilspitze weiter. Die Fläche wächst mit und das Integral ändert sich.\nTippe zweimal auf die Gerade und schalte „Durchgehend“ aus. Die Fläche endet jetzt bei 5.\nUmrunde die Grafik mit dem Lasso, um sie als Ganzes zu verschieben.",40.,56.,10.));
+        let level = Signal {
+            form: Form::Line,
+            base: 1.5,
+            height: 0.,
+            t0: 0.,
+            width: 5.,
+            period: None,
+            from: None,
+            to: None,
+        };
+        add(&mut ed, (40., 140.), false, &[(level, blue)]);
+        ed.invalidate_shapes();
+        let axes = chart_axes(&ed, "ks-140");
+        let mut fill = zigzag(&axes, 0.3, 0.9, 0.2, 0.7);
+        if let Element::Stroke(stroke) = &mut fill {
+            stroke.c = blue;
+        }
+        assert!(ed.try_signal(&fill));
+        ed.set_formula_panel("ks-140", true);
         ed.sel.clear();
         ed.go(0);
         let dir =

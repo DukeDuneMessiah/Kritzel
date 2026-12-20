@@ -104,6 +104,15 @@ fn runs_back(pts: &[Point], w: f64) -> bool {
     back > 0.25 * w.max(MIN_SIZE)
 }
 
+/// Lines sharing an intercept may describe two sides of a region. Only
+/// replace a line if both ends of the new stroke follow the old line.
+pub fn retraces_line(old: &Signal, new: &Signal, axes: &Axes, zoom: f64) -> bool {
+    let tolerance = (5. / (axes.scale()[1] * zoom.max(0.05))).min(axes.step_y() * 0.2);
+    [new.t0, new.t0 + new.width]
+        .iter()
+        .all(|&t| (old.value(t, true) - new.value(t, true)).abs() <= tolerance)
+}
+
 /// A straight helper line drawn to read a value off a curve rather than a signal (user test 2026-12-19, "always
 /// what the user means"): a vertical line from the time axis that ends on a curve and has no arrow head, a segment
 /// that runs from an axis or a curve to a curve (the dashed lines of textbooks to t₁ or to the amplitude, a tangent
@@ -928,8 +937,19 @@ fn straight_line(c: &Ctx) -> Option<Signal> {
     } else {
         c.pts.to_vec()
     };
-    let a = pts[0];
-    let b = pts[pts.len() - 1];
+    let mut a = pts[0];
+    let mut b = pts[pts.len() - 1];
+    // A brief hook at lift-off can tilt the entire chord. Only smooth the two
+    // tips when the interior stays in a narrow horizontal band.
+    if pts.len() >= 12 && b[0] - a[0] >= 48. {
+        let inner = &pts[2..pts.len() - 2];
+        let (lo, hi) = bounds(inner);
+        let level = (lo[1] + hi[1]) * 0.5;
+        if hi[1] - lo[1] <= 5. && pts.iter().all(|p| (p[1] - level).abs() <= 8.) {
+            a[1] = level;
+            b[1] = level;
+        }
+    }
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let chord = dx.hypot(dy);
     if dx < MIN_SIZE * 0.7 || chord < MIN_SIZE {
@@ -958,7 +978,7 @@ fn straight_line(c: &Ctx) -> Option<Signal> {
         return None;
     }
     // Every point must lie close to the straight chord.
-    let tol = (0.065 * chord).clamp(4.5, 12.0);
+    let tol = (0.065 * chord).clamp(if dy == 0. && dx >= 48. { 8. } else { 4.5 }, 12.0);
     let max_dev = pts
         .iter()
         .map(|p| crate::geom::seg_dist(p[0], p[1], a[0], a[1], b[0], b[1]))
@@ -994,7 +1014,10 @@ fn straight_line(c: &Ctx) -> Option<Signal> {
     };
     let (x0, x1) = c.axes.x_range();
     let cover = (b[0] - a[0]) / c.k[0] / (x1 - x0);
-    let (from, to) = if cover >= 0.75 {
+    // A level drawn from the origin across most of the positive side is often just
+    // short of the last tick. Preserve shorter strokes and interior segments.
+    let long_level = va == vb && cover >= 0.70 && (t_a == 0.0 || t_b == 0.0);
+    let (from, to) = if cover >= 0.75 || long_level {
         (None, None)
     } else {
         (Some(t_a), Some(t_b))
@@ -1237,6 +1260,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pulse.to, Some(1.));
+    }
+
+    #[test]
+    fn chart_intent_constant_with_lift_hook_in_either_direction() {
+        let a = axes();
+        for ends in [[[0., 1.], [1.5, 1.]], [[1.5, 1.], [0., 1.]]] {
+            let mut ink = stroke(&a, &ends, 0.5);
+            let last = ink.len() - 2;
+            ink[last] += 7.;
+            let s = recognize(&ink, &a, 1.).unwrap();
+            assert_eq!(
+                (s.form, s.height, s.base, s.to),
+                (Form::Line, 0., 1., Some(1.5))
+            );
+        }
     }
 
     #[test]

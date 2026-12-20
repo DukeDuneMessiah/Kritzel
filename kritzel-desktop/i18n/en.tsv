@@ -3576,3 +3576,14 @@ Stabilitätsgrenze: instabil ab	Stability limit: unstable from
 Stabilitätsgrenze: stabil ab	Stability limit: stable from
 Mit K = 1 (wie eingegeben) stabil	With K = 1 (as typed) stable
 Mit K = 1 (wie eingegeben) instabil	With K = 1 (as typed) unstable
+Eigene Zeichen	Custom characters
+Eigene Zeichen …	Custom characters…
+Handschrift für Achsen und Formeln	Handwriting for axes and formulas
+Deine Zeichen sind gespeichert. Du kannst jedes einzeln ersetzen.	Your characters are saved. You can replace them individually.
+Ziffern, Buchstaben und mathematische Zeichen selbst schreiben.	Write your own digits, letters and math symbols.
+Öffne zuerst ein Heft, um eigene Zeichen aufzunehmen.	Open a notebook first to record your own characters.
+Nyquist-Grenze	Nyquist limit
+Positives Tₛ für 1 bis 400 Werte wählen	Choose a positive sampling interval for 1 to 400 samples
+Ganze Zahl von 1 bis 32 wählen	Choose an integer from 1 to 32
+Ordnung der Partialsumme	Partial sum order
+Abtastintervall in Achseneinheiten	Sampling interval in axis units

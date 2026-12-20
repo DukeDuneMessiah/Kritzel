@@ -13,8 +13,23 @@ const DEFAULT_COLOR: i64 = 0xFF1A1A1Au32 as i32 as i64;
 const POLE_COLOR: i64 = 0xFFCB3A31u32 as i32 as i64;
 const ZERO_COLOR: i64 = 0xFF1769AAu32 as i32 as i64;
 const UNIT_CIRCLE_COLOR: i64 = 0xFF6B7280u32 as i32 as i64;
-/// All characters to be recorded: first the digits, then minus and comma.
+/// Original recording page. Existing glyphJson entries stay valid.
 pub const CHARS: &str = "0123456789-,";
+/// Short pages keep the writing field within reach on a tablet.
+pub const GLYPH_PAGES: &[&str] = &[
+    CHARS,
+    "jJtxyzkfsnωπ",
+    "αβγδεζηθικλμ",
+    "νξοπρστυφχψω",
+    "ΓΔΘΛΞΠΣΦΨΩ",
+    "∫∮∑∏√∞∂∇±×÷",
+    "∬∭∯∰∈∉≠≤≥≈∝",
+    "+=/()[]|<>°·",
+    "abcdefghijklm",
+    "nopqrstuvwxyz",
+    "ABCDEFGHIJKLM",
+    "NOPQRSTUVWXYZ",
+];
 const GAP: f64 = 0.16;
 
 /// High-level category of a chart, used by adaptive toolbars and domain transforms.
@@ -1039,8 +1054,8 @@ impl Glyphs {
         Value::Object(root).to_string()
     }
 
-    /// Converts the strokes of an input field (`p` as x, y, pressure) into a normalized character. Digits are
-    /// normalized to their own height; minus and comma need the average digit height `ref_h`.
+    /// Normalize letters and digits to their own height. Punctuation and
+    /// horizontal operators use the average digit height `ref_h`.
     pub fn normalize(c: char, strokes: &[Vec<f64>], ref_h: f64) -> Option<Glyph> {
         let (mut l, mut t, mut r, mut b, mut n) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN, 0);
         for s in strokes {
@@ -1055,8 +1070,8 @@ impl Glyphs {
         if n == 0 || ![l, t, r, b].iter().all(|v| v.is_finite()) {
             return None;
         }
-        let is_digit = c.is_ascii_digit();
-        let scale = if is_digit {
+        let full_height = !matches!(c, '-' | ',' | '·' | '°' | '=');
+        let scale = if full_height {
             if b - t < 8.0 {
                 return None;
             }
@@ -1076,9 +1091,9 @@ impl Glyphs {
                     .0
                     .iter()
                     .flat_map(|p| {
-                        let y = if is_digit {
+                        let y = if full_height || c == '°' {
                             (p[1] - t) * scale
-                        } else if c == '-' {
+                        } else if c != ',' {
                             (p[1] - cy) * scale + 0.55
                         } else {
                             (p[1] - t) * scale + 0.80
@@ -1854,8 +1869,9 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             _ => ("|A(jΩ)| in dB", "φ(jΩ) in °", "Ω"),
         };
         let title = if sp.bode == 2 { phase } else { mag };
-        let w = title_width(title, size);
+        let w = g.width(title, size);
         emit_title(
+            g,
             o,
             title,
             (d.x + size * 1.3, py + (ph + w) / 2.0),
@@ -1863,8 +1879,9 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             lw,
             true,
         );
-        let w = title_width(axis, size * 1.1);
+        let w = g.width(axis, size * 1.1);
         emit_title(
+            g,
             o,
             axis,
             (px + (pw - w) / 2.0, py + ph + size * 3.4),
@@ -3009,27 +3026,26 @@ fn title_glyph(c: char) -> Option<(f64, Lines)> {
     })
 }
 
-fn title_width(text: &str, size: f64) -> f64 {
-    let mut w = 0.0;
-    for (i, c) in text.chars().enumerate() {
-        if i > 0 {
-            w += GAP * size;
-        }
-        w += title_glyph(c).map_or(0.5, |g| g.0) * size;
-    }
-    w
-}
-
 /// Writes a title from `at` (left end of the baseline); `up` runs it from the bottom upward.
-fn emit_title(o: &mut Out, text: &str, at: (f64, f64), size: f64, lw: f64, up: bool) {
+fn emit_title(
+    glyphs: &Glyphs,
+    o: &mut Out,
+    text: &str,
+    at: (f64, f64),
+    size: f64,
+    lw: f64,
+    up: bool,
+) {
     let mut cx = 0.0;
     for c in text.chars() {
-        let g = title_glyph(c);
-        if let Some((_, strokes)) = g {
-            for st in strokes {
+        let g = glyphs.glyph(c);
+        if let Some(glyph) = &g {
+            for st in &glyph.strokes {
                 let pts: Vec<f64> = st
+                    .as_chunks::<2>()
+                    .0
                     .iter()
-                    .flat_map(|&(x, y)| {
+                    .flat_map(|&[x, y]| {
                         let (u, v) = (cx + x * size, (y - 1.0) * size);
                         if up {
                             [at.0 + v, at.1 - u, 0.5]
@@ -3041,7 +3057,7 @@ fn emit_title(o: &mut Out, text: &str, at: (f64, f64), size: f64, lw: f64, up: b
                 o.push(o.color, lw, pts);
             }
         }
-        cx += g.map_or(0.5, |g| g.0) * size + GAP * size;
+        cx += g.map_or(0.5, |g| g.width) * size + GAP * size;
     }
 }
 

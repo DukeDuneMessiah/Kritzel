@@ -331,7 +331,7 @@ pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
         MoreItem::DiagramValues => ("mi_MyLocation", "Werte ablesen"),
         MoreItem::DiagramTidy => ("mi_AutoFixHigh", "Linien glätten"),
         MoreItem::DiagramCurve => ("mi_Gesture", "Kurve ziehen"),
-        MoreItem::DiagramDigits => ("mi_Draw", "Eigene Ziffern …"),
+        MoreItem::DiagramDigits => ("mi_Draw", "Eigene Zeichen …"),
     }
 }
 

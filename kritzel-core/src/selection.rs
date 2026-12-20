@@ -238,6 +238,9 @@ impl Scene {
                                 }
                                 "ELLIPSE" => s.p.len() == 6,
                                 k if geom::is_math_shape(k) => s.p.len() == 6,
+                                crate::signal::KIND => {
+                                    s.p.len() >= 4 && s.p.len().is_multiple_of(2)
+                                }
                                 "POLY" => s.p.len() >= 6 && s.p.len().is_multiple_of(2),
                                 k if crate::curve_shapes::is_curve(k) => {
                                     s.p.len() >= 4 && s.p.len().is_multiple_of(2)
@@ -506,7 +509,9 @@ impl Scene {
         if poly.len() < 6 || !poly.len().is_multiple_of(2) || poly.iter().any(|v| !v.is_finite()) {
             return vec![];
         }
-        self.elements
+        let mut enclosed = Vec::new();
+        let mut ids: Vec<_> = self
+            .elements
             .iter()
             .enumerate()
             .filter_map(|(i, e)| {
@@ -528,7 +533,21 @@ impl Scene {
                         && match options.lasso {
                             LassoMode::Whole => inside == points.len(),
                             LassoMode::Half => inside * 2 >= points.len(),
-                            LassoMode::Partly => inside > 0 || path_crosses(&points, poly),
+                            LassoMode::Partly => {
+                                inside > 0
+                                    || match e {
+                                        Element::Shape(s) if s.k == crate::signal::KIND => {
+                                            crate::signal::paths(s).is_some_and(|paths| {
+                                                paths.iter().any(|run| {
+                                                    let path: Vec<_> =
+                                                        run.iter().map(|p| (p[0], p[1])).collect();
+                                                    path_crosses(&path, poly)
+                                                })
+                                            })
+                                        }
+                                        _ => path_crosses(&points, poly),
+                                    }
+                            }
                         }
                 } else {
                     let b = self.cache[i].bounds?;
@@ -538,14 +557,51 @@ impl Scene {
                         mode => mode,
                     };
                     frame_in_lasso(b, poly, mode)
+                        || (options.lasso == LassoMode::Half
+                            && matches!(e, Element::Diagram(d)
+                            if crate::signal::Axes::of(d).is_some_and(|axes| {
+                                // Ignore invisible margins, but require both axes, not just the origin.
+                                let [x,y] = axes.page(axes.origin());
+                                geom::in_poly(x,y,poly) && crate::chart_grips::axis_ends(&axes)
+                                    .iter().all(|(_,p)| geom::in_poly(p[0],p[1],poly))
+                            })))
                 };
                 if selected {
+                    if options.lasso == LassoMode::Half {
+                        if let Element::Diagram(d) = e {
+                            enclosed.push(d);
+                        }
+                    }
                     e.id()
                 } else {
                     None
                 }
             })
-            .collect()
+            .collect();
+        // A tightly rounded loop can miss the signal in a corner, even when
+        // it surrounds both axes. Include chart data, never nearby free ink.
+        if !enclosed.is_empty() {
+            let mut seen: std::collections::HashSet<_> = ids.iter().copied().collect();
+            for e in &self.elements {
+                let Element::Shape(shape) = e else { continue };
+                if e.locked() || seen.contains(shape.id.as_str()) {
+                    continue;
+                }
+                let area = shape
+                    .extra
+                    .get("area")
+                    .and_then(|v| v.get("chart"))
+                    .and_then(|v| v.as_str());
+                if enclosed.iter().any(|d| {
+                    area == Some(d.id.as_str())
+                        || (shape.k == crate::signal::KIND && diagram_contains(d, e))
+                }) {
+                    seen.insert(&shape.id);
+                    ids.push(&shape.id);
+                }
+            }
+        }
+        ids
     }
 }
 

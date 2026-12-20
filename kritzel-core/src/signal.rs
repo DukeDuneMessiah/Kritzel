@@ -3131,6 +3131,90 @@ pub struct Pictogram {
     pub axis_y: f64,
 }
 
+/// A level is a line with zero slope in the document. Its own tile avoids
+/// making the user drag a slope exactly to zero with the pen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Standard(Form),
+    Constant,
+}
+
+impl Preset {
+    pub fn of(s: Signal) -> Self {
+        if s.form == Form::Line && s.height.abs() < 1e-9 {
+            Self::Constant
+        } else {
+            Self::Standard(s.form)
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Constant => "Konstante",
+            Self::Standard(f) => f.label(),
+        }
+    }
+    pub fn inserted(self, axes: &Axes) -> Signal {
+        let form = match self {
+            Self::Standard(f) => f,
+            Self::Constant => Form::Line,
+        };
+        let step = axes.step_x();
+        let (x0, x1) = axes.x_range();
+        let t0 = ((x0 + (x1 - x0) / 4.0) / step).round() * step;
+        let mut sig = Signal::new(form, t0.max(x0), step);
+        sig.height = axes.step_y();
+        if self == Self::Constant {
+            sig.width = (x1 - x0) * 0.5;
+            sig.base = axes.step_y();
+            sig.height = 0.;
+            return self.apply(sig, axes);
+        }
+        if form == Form::Rect || form == Form::Triangle {
+            sig.from = Some(x0.max(t0 - step));
+            sig.to = Some((t0 + sig.width + step).min(x1));
+        }
+        sig
+    }
+
+    pub fn apply(self, s: Signal, axes: &Axes) -> Signal {
+        let (lo, hi) = axes.y_range();
+        let step = axes.step_y().min((hi - lo) / 2.);
+        match self {
+            Self::Constant => {
+                let value = if s.form == Form::Line {
+                    s.base + 0.5 * s.height
+                } else {
+                    s.base + s.height
+                };
+                let base = if value > lo && value < hi {
+                    value
+                } else if lo < step && step < hi {
+                    step
+                } else {
+                    0.5 * (lo + hi)
+                };
+                Signal {
+                    form: Form::Line,
+                    height: 0.,
+                    period: None,
+                    base,
+                    ..s
+                }
+            }
+            Self::Standard(form) if Self::of(s) == Self::Constant => {
+                let height = if s.base.abs() > 1e-9 { s.base } else { step };
+                Signal {
+                    height,
+                    base: 0.,
+                    ..s
+                }
+                .with_form(form)
+            }
+            Self::Standard(form) => s.with_form(form),
+        }
+    }
+}
+
 pub fn pictogram(form: Form) -> Pictogram {
     let (lo, hi) = (-0.5, 3.5);
     let mut sig = Signal::new(form, 0.5, 1.0);
