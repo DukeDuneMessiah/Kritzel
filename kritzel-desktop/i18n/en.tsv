@@ -3587,3 +3587,65 @@ Positives Tₛ für 1 bis 400 Werte wählen	Choose a positive sampling interval 
 Ganze Zahl von 1 bis 32 wählen	Choose an integer from 1 to 32
 Ordnung der Partialsumme	Partial sum order
 Abtastintervall in Achseneinheiten	Sampling interval in axis units
+Volumen über einem Kreissektor	Volume over a circular sector
+Oberflächenintegral	Surface integral
+Flächeninhalt mit Normalenvektor	Surface area with normal vector
+Kugelintegral	Spherical integral
+Kugelstück vom Nordpol bis θ	Spherical patch from the north pole to θ
+Randintegral	Line integral
+Umlauf entlang des Sektorrands	Circulation around the sector boundary
+3D-Integral daneben einfügen	Insert an adjacent 3D integral
+Leeres Diagramm in 3D-Integral umwandeln	Convert empty chart to a 3D integral
+Integraltyp wechseln	Switch integral type
+Kegel	Cone
+Paraboloid	Paraboloid
+Höhenfunktion wählen	Choose height function
+Umlaufsinn umkehren	Reverse direction
+Hilfen	Guides
+Achsen und Flächenelement zeigen	Show axes and area element
+Draufsicht	Top view
+Sektor von oben betrachten	View sector from above
+3D-Ansicht	3D view
+Blickwinkel zurücksetzen	Reset viewing angle
+Drehen	Rotate
+Ansicht frei drehen	Orbit freely
+Öffnungswinkel ändern	Change sector angle
+Radius ändern	Change radius
+Polwinkel ändern	Change polar angle
+Höhe ändern	Change height
+Aktiven Wert schrittweise ändern	Step through active value
+Innen drehen, am Rand verschieben	Drag inside to rotate, at the edge to move
+Im Bild nach links oder rechts ziehen	Drag left or right in the plot
+Im Bild nach oben oder unten ziehen	Drag up or down in the plot
+Messpunkt ausserhalb der Achsen oder Messreihe voll	Measurement outside axis limits or series full
+Messklammer einblenden oder entfernen, Enden im Bild ziehen	Toggle time bracket and drag its ends in the chart
+Zeiger rechnen	Phasor math
+Messpunkte	Measurements
+Komplexer Punkt	Complex point
+Zeiger polar	Polar phasor
+Impedanz einer RLC-Reihenschaltung	Series RLC impedance
+Drehstrom in Stern oder Dreieck	Three-phase star or delta
+Messung in beide Diagramme	Add measurement to both charts
+Messung in dieses Diagramm	Add measurement to this chart
+PID-Regler als H(s)	PID controller as H(s)
+Zustandsraum mit zwei Zuständen als H(s)	Two-state space model as H(s)
+Letzten Punkt entfernen	Remove last point
+Dreieck zeigen	Show delta
+Stern zeigen	Show star
+Letzte zwei Zeiger A und B	Last two phasors A and B
+Werte in dieser Reihenfolge mit ; trennen	Enter values in this order, separated by ;
+Werte und Einheiten prüfen	Check values and units
+Linear rekonstruieren	Reconstruct linearly
+Werte halten	Zero-order hold
+Zwischen den Messwerten auf t/Tₛ	Between measured values on t/Tₛ
+Signale addieren	Add signals
+Faltung schrittweise ansehen	Step through convolution
+Bode mit anderem Diagramm	Bode with another chart
+Integral im Ausschnitt	Integral in visible window
+Verschiebung eingeben	Enter shift
+Verschiebung der gespiegelten Kurve	Shift of the mirrored curve
+Gespiegelte Kurve verschieben	Move the mirrored curve
+Fluss	Flux
+Zwischen Fläche und Fluss wechseln	Switch between area and flux
+Normale umkehren	Reverse normal
+Winkel übernehmen	Set angle

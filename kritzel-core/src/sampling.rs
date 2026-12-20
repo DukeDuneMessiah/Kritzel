@@ -225,6 +225,118 @@ pub fn sample_interval(
     ])
 }
 
+/// Reconstruct only between known samples. The horizontal axis is normalized to the sampling interval.
+pub fn reconstruct(shape: &Shape, linear: bool) -> Option<TransformResult> {
+    let mut samples = crate::signal::discrete_stems(shape);
+    if !(2..=4096).contains(&samples.len()) {
+        return None;
+    }
+    samples.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut pts = vec![samples[0]];
+    for pair in samples.windows(2) {
+        let [x, y] = pair[0];
+        let [u, v] = pair[1];
+        if u <= x {
+            return None;
+        }
+        if !linear {
+            pts.push([u, y]);
+        }
+        pts.push([u, v]);
+    }
+    let mut spec = Spec::signal();
+    spec.x = fine_axis(samples[0][0], samples.last()?[0]);
+    spec.x_name = "t/Tₛ".into();
+    spec.y = fine_axis(
+        samples.iter().map(|q| q[1]).fold(0., f64::min),
+        samples.iter().map(|q| q[1]).fold(0., f64::max).max(1e-9),
+    );
+    Some(TransformResult {
+        spec,
+        content: TransformedContent::Sampled {
+            pts,
+            label: if linear { "x_lin(t)" } else { "x_ZOH(t)" }.into(),
+        },
+    })
+}
+
+/// Pointwise sum or a graphical convolution step over the visible window.
+/// The product integral is a midpoint estimate over this window, never the unbounded result.
+pub fn overlay(a: &Shape, b: &Shape, axes: &Axes, shift: Option<f64>) -> Option<TransformResult> {
+    let (lo, hi) = axes.x_range();
+    let t = shift.unwrap_or_default();
+    let x = part(a, Signal::of(a)?, (lo, hi));
+    let y = part(
+        b,
+        Signal::of(b)?,
+        if shift.is_some() {
+            (t - hi, t - lo)
+        } else {
+            (lo, hi)
+        },
+    );
+    if !x.has_curve() || !y.has_curve() {
+        return None;
+    }
+    let mut left = Curve::new(Vec::new(), "a(τ)");
+    left.tone = Tone::Neutral;
+    let mut right = Curve::new(Vec::new(), format!("b({} − τ)", format_three(t)));
+    right.tone = Tone::Warning;
+    right.dashed = true;
+    let mut result = Curve::new(
+        Vec::new(),
+        if shift.is_some() {
+            "a(τ)·b(t − τ)"
+        } else {
+            "a(t) + b(t)"
+        },
+    );
+    let (mut min, mut max) = (0_f64, 0_f64);
+    let dt = (hi - lo) / 800.;
+    let mut area = 0.;
+    for i in 0..=800 {
+        let u = lo + dt * f64::from(i);
+        let (l, r) = (x.value(u), y.value(if shift.is_some() { t - u } else { u }));
+        let value = if shift.is_some() {
+            left.pts.push([u, l]);
+            right.pts.push([u, r]);
+            min = min.min(l).min(r);
+            max = max.max(l).max(r);
+            if i < 800 {
+                area += dt * x.value(u + dt / 2.) * y.value(t - u - dt / 2.);
+            }
+            l * r
+        } else {
+            l + r
+        };
+        if !value.is_finite() || !area.is_finite() {
+            return None;
+        }
+        min = min.min(value);
+        max = max.max(value);
+        result.pts.push([u, value]);
+    }
+    let mut spec = Spec::signal();
+    spec.x = axes.geo().spec.x;
+    spec.x_name = axes.geo().spec.x_name.clone();
+    spec.y = fine_axis(min, max.max(min + 1e-9));
+    let curves = if shift.is_some() {
+        spec.x_name = "τ".into();
+        spec.formulas = true;
+        result.rows.push((
+            "Integral im Ausschnitt".into(),
+            format!("∫ ≈ {}", format_three(area)),
+        ));
+        vec![left, right, result]
+    } else {
+        vec![result]
+    };
+    Some(TransformResult {
+        spec,
+        content: TransformedContent::Curves(curves),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +355,22 @@ mod tests {
             to: None,
         }
         .shape(&axes, "s".into(), "BALLPOINT", 0, 2.0)
+    }
+
+    #[test]
+    fn reconstruction_holds_or_interpolates_between_samples() {
+        let mut seq = sine(1.);
+        let axes = Axes::of(&chart()).unwrap();
+        Signal::set_discrete(&mut seq, &axes, &[[0., 1.], [1., 3.]], None);
+        for linear in [true, false] {
+            let TransformedContent::Sampled { pts, .. } =
+                reconstruct(&seq, linear).unwrap().content
+            else {
+                panic!()
+            };
+            assert_eq!(pts.len(), if linear { 2 } else { 3 });
+            assert_eq!(pts[1], if linear { [1., 3.] } else { [1., 1.] });
+        }
     }
 
     #[test]

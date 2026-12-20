@@ -3,6 +3,12 @@
 //! (height, width, period, shift, range) with the values shown while dragging, drag the axis ends to make the axes
 //! longer. No dialogs; the computation is in the core (`kritzel_core::signal`, `kritzel_core::signal_recognition`).
 use super::*;
+#[path = "editor_signal/integrals.rs"]
+mod integrals;
+#[path = "editor_signal/study.rs"]
+mod study;
+use diagram::integral::{Adjust, Plot};
+use diagram::study::Input as StudyInput;
 use kritzel_core::chart_grips::{self, ChartGrip};
 use kritzel_core::diagram::{self, Spec};
 use kritzel_core::model::{Diagram, Shape as DocShape};
@@ -33,6 +39,8 @@ pub(super) struct SignalState {
     /// Made once per change, not per frame (phasors of non-sines need a short DFT).
     suggestions: Option<(String, u64, Vec<signal_domain::Suggestion>)>,
     drag: Option<Drag>,
+    integral_tool: Option<(String, Adjust)>,
+    integral_bounds: Vec<(String, geom::Bounds)>,
     /// Last signal contact in axis units. Hover never moves an already selected set of handles.
     contact: Option<(String, f64)>,
     hover_t: Option<f64>,
@@ -101,6 +109,8 @@ enum AxisField {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Field {
+    Shift,
+    Study(StudyInput),
     Interval,
     Order,
     Equation,
@@ -235,7 +245,25 @@ struct PairOffer {
 }
 
 /// A handle being dragged.
+struct PlotDrag {
+    chart: Diagram,
+    initial: Plot,
+    mode: Adjust,
+    grab: [f64; 2],
+    stepped: bool,
+}
+
+struct BracketDrag {
+    chart: Diagram,
+    axes: Axes,
+    index: usize,
+    grab: [f64; 2],
+    stepped: bool,
+    current: f64,
+}
 enum Drag {
+    Bracket(Box<BracketDrag>),
+    Plot(Box<PlotDrag>),
     Signal(Box<SignalDrag>),
     Axis(Box<AxisDrag>),
     PoleZero(Box<PoleZeroDrag>),
@@ -276,6 +304,15 @@ struct PoleZeroDrag {
 
 #[derive(Clone, PartialEq, Eq)]
 enum TransformMode {
+    Overlay {
+        a: String,
+        b: String,
+        slide: bool,
+    },
+    Recover {
+        id: String,
+        linear: bool,
+    },
     ZPlaneToImpulse,
     ZPlaneToFreq,
     ZPlaneToBode,
@@ -324,6 +361,20 @@ impl TransformMode {
     /// The key of the transform in a chart's link (`chart_link::Link::mode`).
     fn key(&self) -> &'static str {
         match self {
+            TransformMode::Overlay { slide, .. } => {
+                if *slide {
+                    "slide"
+                } else {
+                    "sum"
+                }
+            }
+            TransformMode::Recover { linear, .. } => {
+                if *linear {
+                    "linear"
+                } else {
+                    "hold"
+                }
+            }
             TransformMode::ZPlaneToImpulse => "z-impulse",
             TransformMode::ZPlaneToFreq => "z-freq",
             TransformMode::ZPlaneToBode => "z-bode",
@@ -349,6 +400,18 @@ impl TransformMode {
     /// The transform a chart's link names.
     fn from_link(link: &kritzel_core::chart_link::Link) -> Option<TransformMode> {
         Some(match link.mode.as_str() {
+            "slide" | "sum" => {
+                let (a, b) = link.pair.clone()?;
+                TransformMode::Overlay {
+                    a,
+                    b,
+                    slide: link.mode == "slide",
+                }
+            }
+            "linear" | "hold" => TransformMode::Recover {
+                id: link.ids.first()?.clone(),
+                linear: link.mode == "linear",
+            },
             "z-impulse" => TransformMode::ZPlaneToImpulse,
             "z-freq" => TransformMode::ZPlaneToFreq,
             "z-bode" => TransformMode::ZPlaneToBode,
@@ -455,9 +518,20 @@ impl Editor {
             .is_some_and(|(id, generation, _)| *id == page && *generation == self.shapes_gen);
         if !fresh {
             let elements = self.elements();
+            let mut integral_bounds = Vec::new();
             let mut charts: Vec<ChartInfo> = elements
                 .iter()
                 .filter_map(|e| match e {
+                    Element::Diagram(d)
+                        if d.s.contains_key("integral3d")
+                            && !e.locked()
+                            && d.rot.unwrap_or_default() == 0. =>
+                    {
+                        if let Some(bounds) = geom::element_bounds(e) {
+                            integral_bounds.push((d.id.clone(), bounds));
+                        }
+                        None
+                    }
                     Element::Diagram(d) if !e.locked() => Axes::of(d).map(|axes| ChartInfo {
                         axes,
                         signals: Vec::new(),
@@ -495,6 +569,7 @@ impl Editor {
                     }
                 }
             }
+            self.signal.integral_bounds = integral_bounds;
             self.signal.charts = Some((page, self.shapes_gen, charts));
         }
         self.signal
@@ -1423,7 +1498,7 @@ impl Editor {
     /// curve by accident; "first the whole, then the part", as with charts in office programs). The bar's
     /// "▦ Diagramm" segment goes back up.
     pub(super) fn chart_pick(&mut self, p: [f64; 2], pixels: f64) -> Option<String> {
-        let (hit, chart) = self.chart_hit(p, pixels)?;
+        let (hit, chart) = self.chart_hit(p, pixels).or_else(|| self.integral_hit(p))?;
         Some(if hit == chart || self.inside_chart(&chart) {
             hit
         } else {
@@ -1973,11 +2048,33 @@ impl Editor {
         // An implicit selection (e.g. just inserted) is not consent to edit with a finger.
         // An unselected chart must also leave the start of a lasso loop alone.
         if (src == Source::Touch && !self.explicit_pinch_selection())
-            || (self.tool == Tool::Lasso && !self.chart_selection())
+            || (self.tool == Tool::Lasso
+                && !self.chart_selection()
+                && self.selected_integral().is_none())
         {
             return false;
         }
         self.signal.source = Some(src);
+        if let Some((chart, initial)) = self.selected_integral() {
+            let pad = 10. / f64::from(self.zoom);
+            let grab = [f64::from(x), f64::from(y)];
+            if grab[0] <= chart.x + pad
+                || grab[0] >= chart.x + chart.w - pad
+                || grab[1] <= chart.y + pad
+                || grab[1] >= chart.y + chart.h - pad
+            {
+                return false;
+            }
+            let mode = self.plot_mode(&chart.id, initial);
+            self.signal.drag = Some(Drag::Plot(Box::new(PlotDrag {
+                chart,
+                initial,
+                mode,
+                grab,
+                stepped: false,
+            })));
+            return true;
+        }
         let (x, y) = (f64::from(x), f64::from(y));
         let reach = self.reach(src);
         // A curve is selected: the move and size handles of its chart, drawn beside the frame, still win over the
@@ -2054,6 +2151,27 @@ impl Editor {
             return true;
         }
         if let Some((chart, axes)) = self.selected_coordinate_system() {
+            if let Some(pair) = axes.geo().spec.bracket_handles()
+                && let Some((index, _)) = pair
+                    .iter()
+                    .enumerate()
+                    .map(|(i, q)| {
+                        let [a, b] = axes.page(*q);
+                        (i, (a - x).hypot(b - y))
+                    })
+                    .filter(|(_, dist)| *dist <= reach)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                self.signal.drag = Some(Drag::Bracket(Box::new(BracketDrag {
+                    chart,
+                    axes,
+                    index,
+                    grab: [x, y],
+                    stepped: false,
+                    current: pair[index][0],
+                })));
+                return true;
+            }
             if let Some((is_pole, index)) = Self::pole_zero_at(&axes, x, y, reach) {
                 self.start_pole_zero_grab(chart, axes, is_pole, index, [x, y]);
                 return true;
@@ -2439,6 +2557,8 @@ impl Editor {
         // Do not snap anything on a tap. Pen jitter and a palm cancelling a second pointer are common.
         let (start, stepped) = match &drag {
             Drag::Signal(d) => (d.axes.page(d.grab), d.stepped),
+            Drag::Bracket(d) => (d.grab, d.stepped),
+            Drag::Plot(d) => (d.grab, d.stepped),
             Drag::Axis(d) => (d.grab, d.stepped),
             Drag::PoleZero(d) => (d.grab, d.stepped),
             Drag::Phasor(d) => (d.grab, d.stepped),
@@ -2497,6 +2617,42 @@ impl Editor {
                     self.invalidate_shapes();
                 }
                 Drag::Signal(d)
+            }
+            Drag::Bracket(mut d) => {
+                let (lo, hi) = d.axes.x_range();
+                let mut pair = d.axes.geo().spec.bracket_handles().unwrap().map(|q| q[0]);
+                let next =
+                    (pair[d.index] + d.axes.axis([x, y])[0] - d.axes.axis(d.grab)[0]).clamp(lo, hi);
+                if next != d.current {
+                    if !d.stepped {
+                        self.snapshot();
+                        d.stepped = true;
+                    }
+                    d.current = next;
+                    pair[d.index] = next;
+                    self.edit_chart_quietly(&d.chart.id, |s| s.study.bracket = Some(pair));
+                    self.selection_scene = None;
+                    self.invalidate_shapes();
+                }
+                Drag::Bracket(d)
+            }
+            Drag::Plot(mut d) => {
+                let p = d.initial.dragged(
+                    d.mode,
+                    (x - d.grab[0]) / d.chart.w,
+                    (y - d.grab[1]) / d.chart.h,
+                );
+                if self
+                    .selected_integral()
+                    .is_some_and(|(c, current)| c.id == d.chart.id && current != p)
+                {
+                    if !d.stepped {
+                        self.snapshot();
+                        d.stepped = true;
+                    }
+                    self.write_plot(&d.chart.id, p);
+                }
+                Drag::Plot(d)
             }
             Drag::Axis(mut d) => {
                 d.at = [x, y];
@@ -2752,6 +2908,8 @@ impl Editor {
                     .chain(d.riders.into_iter().map(|(_, e)| e))
                     .collect(),
             ),
+            Some(Drag::Bracket(d)) => (d.stepped, vec![Element::Diagram(d.chart)]),
+            Some(Drag::Plot(d)) => (d.stepped, vec![Element::Diagram(d.chart)]),
             Some(Drag::PoleZero(d)) => (d.stepped, vec![Element::Diagram(d.chart)]),
             Some(Drag::Phasor(d)) => (
                 d.stepped,
@@ -2791,7 +2949,9 @@ impl Editor {
                     _ => C::ResizeVertical,
                 });
             }
-            Some(Drag::PoleZero(_) | Drag::Phasor(_)) => return Some(C::Grabbing),
+            Some(Drag::Bracket(_) | Drag::Plot(_) | Drag::PoleZero(_) | Drag::Phasor(_)) => {
+                return Some(C::Grabbing);
+            }
             None => None,
         };
         let role = match role {
@@ -2860,6 +3020,7 @@ impl Editor {
         // Helper lines while drawing into a coordinate system or dragging one of its handles (user wish 2026-12-14).
         let busy = match dragging {
             Some(Drag::Signal(d)) => Some(d.axes.id().to_owned()),
+            Some(Drag::Bracket(_) | Drag::Plot(_)) => None,
             Some(Drag::Axis(d)) => Some(d.id.clone()),
             Some(Drag::PoleZero(d)) => Some(d.chart_id.clone()),
             Some(Drag::Phasor(d)) => Some(d.plane.clone()),
@@ -3543,7 +3704,10 @@ impl Editor {
         if self.read_only || self.sel.as_slice() != [entry.id.as_str()] {
             return false;
         }
-        if matches!(entry.kind, Field::Interval | Field::Order) {
+        if let Field::Study(input) = entry.kind {
+            return self.study_input(input, &entry.text);
+        }
+        if matches!(entry.kind, Field::Interval | Field::Order | Field::Shift) {
             return self.set_result_parameter(entry);
         }
         if entry.kind == Field::Transfer {
@@ -3664,9 +3828,11 @@ impl Editor {
             self.signal.entry = Some(e);
             return false;
         }
-        let equation = matches!(e.kind, Field::Equation | Field::Transfer);
+        let equation = matches!(e.kind, Field::Study(_) | Field::Equation | Field::Transfer);
         let var = self.transfer_var().unwrap_or('s');
         let name = match e.kind {
+            Field::Shift => "t",
+            Field::Study(input) => input.fields(),
             Field::Equation => "f(x)",
             Field::Period => "T",
             Field::Height => "A",
@@ -3796,7 +3962,14 @@ impl Editor {
             &["1", "2", "3", "·", "/", "✓"],
             &[",", "0", tvar, inverse, "10^", "π"],
         ];
+        let data: [&[&'static str]; 4] = [
+            &["7", "8", "9", "⌫"],
+            &["4", "5", "6", "−"],
+            &["1", "2", "3", ";"],
+            &[",", "0", "/", "✓"],
+        ];
         let rows: &[&[&'static str]] = match kind {
+            Field::Study(_) => &data,
             Field::Equation => &formula,
             Field::Transfer => &transfer,
             _ => &numbers,
@@ -3980,6 +4153,7 @@ impl Editor {
     pub(super) fn signal_hint(&self) -> Option<&'static str> {
         if let Some(e) = &self.signal.entry {
             return Some(match e.kind {
+                Field::Study(_) => "Werte in dieser Reihenfolge mit ; trennen",
                 Field::Transfer => {
                     "Tippe die Formel mit den Tasten unten oder mit der Tastatur, dann bestätigen"
                 }
@@ -4279,7 +4453,10 @@ impl Editor {
             .find(|c| c.axes.id() == chart.id)
             .map(|c| c.signals.clone())
             .unwrap_or_default();
-        let has_content = !signals.is_empty() || !spec.poles.is_empty() || !spec.zeros.is_empty();
+        let has_content = spec.study != Default::default()
+            || !signals.is_empty()
+            || !spec.poles.is_empty()
+            || !spec.zeros.is_empty();
 
         enum Pick {
             Kind(Kind),
@@ -4319,6 +4496,14 @@ impl Editor {
             }
         });
 
+        self.study_controls(ui, lk, th, &chart, &spec, kind);
+        self.integral_insert(
+            ui,
+            lk,
+            th,
+            &chart,
+            has_content || spec.link.is_some() || spec != Spec::signal(),
+        );
         if action(
             ui,
             "ƒ(x) Formeln",
@@ -4330,6 +4515,12 @@ impl Editor {
         // Made from another chart: it follows that one; show it or freeze this result.
         if let Some(link) = &spec.link {
             let parameter = match link.mode.as_str() {
+                "slide" => Some((
+                    Field::Shift,
+                    "t",
+                    "Verschiebung der gespiegelten Kurve",
+                    "0",
+                )),
                 "fourier" => Some((Field::Order, "N", "Ordnung der Partialsumme", "9")),
                 "sample" | "sample-alias" => Some((
                     Field::Interval,
@@ -4360,6 +4551,27 @@ impl Editor {
                             kritzel_core::locale::decimal(&number)
                         },
                     );
+                }
+            }
+            if link.mode == "slide" {
+                let t = link
+                    .parameter
+                    .as_ref()
+                    .and_then(|n| n.as_f64())
+                    .unwrap_or_default();
+                for (dir, label) in [(-1., "←"), (1., "→")] {
+                    if action(ui, label, false, "Gespiegelte Kurve verschieben") {
+                        let next = t + dir * spec.x.step / 4.;
+                        self.set_result_parameter(&Entry {
+                            id: chart.id.clone(),
+                            kind: Field::Shift,
+                            text: next.to_string(),
+                            focus: false,
+                            error: false,
+                            reason: None,
+                            panel: None,
+                        });
+                    }
                 }
             }
             self.link_button(ui, lk, th, &chart.id, link);
@@ -5663,6 +5875,7 @@ impl Editor {
             let mut next = chart.clone();
             let mut sp = res.spec.clone();
             sp.look_like(&spec);
+            sp.study = spec.study.clone();
             sp.tf = typed;
             sp.write_into(&mut next.s);
             let Some(new_axes) = Axes::of(&next) else {
@@ -5918,6 +6131,10 @@ impl Editor {
                 }
                 if matches!(kind, Kind::Time | Kind::Function | Kind::Sequence) {
                     let letter = if kind == Kind::Function { "f" } else { "x" };
+                    if let Some(mode) = self.extra_transforms(ui, th, signals, kind) {
+                        out = Some(mode);
+                        ui.close();
+                    }
                     if let Some(mode) = combine_rows(ui, th, signals, single, letter, kind) {
                         out = Some(mode);
                         ui.close();
@@ -6097,12 +6314,23 @@ impl Editor {
         };
         let source_axes = Axes::of(&source_chart)?;
         let sp = source_axes.geo().spec.clone();
-        let all: Vec<DocShape> = self
+        let mut all: Vec<DocShape> = self
             .chart_cache()
             .iter()
             .find(|c| c.axes.id() == chart_id)
             .map(|c| c.signals.clone())
             .unwrap_or_default();
+        if let TransformMode::TransferBode { output, .. } = mode
+            && !all.iter().any(|s| s.id == *output)
+        {
+            let y = self
+                .chart_cache()
+                .iter()
+                .filter(|c| study::compatible(&source_axes, &c.axes))
+                .flat_map(|c| &c.signals)
+                .find(|s| s.id == *output)?;
+            all.push(y.clone());
+        }
         let signals: Vec<DocShape> = all
             .iter()
             .filter(|s| only.is_empty() || only.contains(&s.id))
@@ -6129,6 +6357,19 @@ impl Editor {
             .filter(|_| !sp.unit_circle)
             .or_else(|| kritzel_core::transfer::Transfer::from_roots('s', &sp.poles, &sp.zeros));
         let results: Vec<TransformResult> = match mode {
+            TransformMode::Overlay { a, b, slide } => kritzel_core::sampling::overlay(
+                by_id(a)?,
+                by_id(b)?,
+                &source_axes,
+                slide.then_some(parameter.unwrap_or(0.)),
+            )
+            .into_iter()
+            .collect(),
+            TransformMode::Recover { id, linear } => {
+                kritzel_core::sampling::reconstruct(by_id(id)?, *linear)
+                    .into_iter()
+                    .collect()
+            }
             TransformMode::ZPlaneToImpulse => vec![signal_transform::zplane_to_impulse_response(
                 &sp.poles,
                 &sp.zeros,
@@ -6439,7 +6680,13 @@ impl Editor {
             return;
         }
         let source_chart = computed.source.clone();
-        let link = self.new_link(chart_id, &mode, only.as_deref());
+        let mut link = self.new_link(chart_id, &mode, only.as_deref());
+        if let Some(l) = &mut link
+            && computed.results.len() == 2
+            && computed.results.iter().all(|res| res.spec.bode != 0)
+        {
+            l.group = Some(format!("bode-{}-{}", now_ms(), self.next_id));
+        }
 
         // Sizes of the new charts, stacked (Bode: magnitude above phase).
         let results = &computed.results;
@@ -6468,7 +6715,10 @@ impl Editor {
             _ => (w, heights),
         };
         let h: f64 = heights.iter().sum::<f64>() + gap * (heights.len() as f64 - 1.0);
-        let (x, mut y) = self.result_spot(&source_chart, (w, h));
+        let (x, mut y, scale) = self.result_spot(&source_chart, (w, h));
+        let w = w * scale;
+        let gap = gap * scale;
+        let heights = heights.into_iter().map(|h| h * scale);
 
         let mut created: Vec<Element> = Vec::new();
         let mut first_chart = None;
@@ -6529,7 +6779,7 @@ impl Editor {
 
     /// Where a result chart of `size` made from `source` goes: beside it in the window, never on another chart
     /// (`diagram::place_beside`).
-    fn result_spot(&self, source: &Diagram, size: (f64, f64)) -> (f64, f64) {
+    fn result_spot(&self, source: &Diagram, size: (f64, f64)) -> (f64, f64, f64) {
         let page = self.page_ref();
         let limits = (!self.is_endless_page()).then_some((page.w, page.h));
         let others: Vec<geom::Bounds> = self
@@ -6543,7 +6793,7 @@ impl Editor {
             r: source.x + source.w,
             b: source.y + source.h,
         };
-        diagram::place_beside(bounds, size, self.visible_page_area(), limits, &others)
+        diagram::fit_result(bounds, size, self.visible_page_area(), limits, &others)
     }
 
     /// The bar button of a chart that follows another one: "↔ x(t)"; its menu selects the source or freezes the
@@ -6675,12 +6925,14 @@ impl Editor {
                 Some((input.clone(), output.clone())),
             ),
             TransformMode::Phasors { ids, pair } => (ids.clone(), pair.clone()),
-            TransformMode::Convolve { a, b } | TransformMode::Correlate { a, b } => {
+            TransformMode::Overlay { a, b, .. }
+            | TransformMode::Convolve { a, b }
+            | TransformMode::Correlate { a, b } => {
                 (vec![a.clone(), b.clone()], Some((a.clone(), b.clone())))
             }
-            TransformMode::FourierSeries { id } | TransformMode::Sample { id, .. } => {
-                (vec![id.clone()], None)
-            }
+            TransformMode::Recover { id, .. }
+            | TransformMode::FourierSeries { id }
+            | TransformMode::Sample { id, .. } => (vec![id.clone()], None),
             _ => (only.map(str::to_owned).into_iter().collect(), None),
         };
         // Phasors of every sine of the chart: a sine drawn in later joins them.
@@ -6719,16 +6971,26 @@ impl Editor {
 
     /// The fingerprint of what a link reads from its source chart now (`None` when the source is not on the page).
     fn link_fingerprint(&mut self, link: &kritzel_core::chart_link::Link) -> Option<u64> {
-        let chart = self
-            .chart_cache()
-            .iter()
-            .find(|c| c.axes.id() == link.src)?;
+        let charts = self.chart_cache();
+        let chart = charts.iter().find(|c| c.axes.id() == link.src)?;
         let wanted = |id: &str| {
             link.ids.is_empty()
                 || link.ids.iter().any(|i| i == id)
                 || link.pair.as_ref().is_some_and(|(a, b)| a == id || b == id)
         };
-        let signals: Vec<&DocShape> = chart.signals.iter().filter(|s| wanted(&s.id)).collect();
+        let mut signals: Vec<&DocShape> = chart.signals.iter().filter(|s| wanted(&s.id)).collect();
+        if link.mode == "bode2"
+            && let Some((_, output)) = &link.pair
+            && !signals.iter().any(|s| s.id == *output)
+        {
+            signals.push(
+                charts
+                    .iter()
+                    .filter(|c| study::compatible(&chart.axes, &c.axes))
+                    .flat_map(|c| &c.signals)
+                    .find(|s| s.id == *output)?,
+            );
+        }
         Some(kritzel_core::chart_link::fingerprint(
             &chart.axes.geo().spec,
             &signals,
@@ -6815,7 +7077,7 @@ impl Editor {
                 return false;
             };
             if !v.is_finite()
-                || v <= 0.
+                || (entry.kind != Field::Shift && v <= 0.)
                 || (entry.kind == Field::Order && (v.fract() != 0. || v > 32.))
             {
                 return false;
@@ -7695,6 +7957,8 @@ fn axis_rows(
 
 fn entry_error(kind: Field) -> &'static str {
     match kind {
+        Field::Shift => "Verschiebung eingeben",
+        Field::Study(_) => "Werte und Einheiten prüfen",
         Field::Equation => "Formel prüfen – kein sichtbarer Graph",
         Field::Period => "T muss positiv sein und zum Puls passen",
         Field::Height => "Amplitude ungleich null eingeben",
@@ -11930,6 +12194,281 @@ mod tests {
         render(&mut ed, "signal-ux-11-flaeche-ausmalen", 620.);
     }
 
+    #[test]
+    fn study_linked_operations_and_separate_bode_sources() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let a = put_signal(&mut ed, &axes, pulse(Form::Rect, 1., 1.), "a", -65536);
+        let b = put_signal(&mut ed, &axes, pulse(Form::Rect, 2., 1.), "b", -65536);
+        for slide in [false, true] {
+            let mode = TransformMode::Overlay {
+                a: a.clone(),
+                b: b.clone(),
+                slide,
+            };
+            let link = ed.new_link(&chart, &mode, None).unwrap();
+            let read = TransformMode::from_link(&link).unwrap();
+            let result = ed.compute_transform(&chart, &read, &[], Some(1.)).unwrap();
+            let TransformedContent::Curves(curves) = &result.results[0].content else {
+                panic!()
+            };
+            assert_eq!(curves.len(), if slide { 3 } else { 1 });
+            assert!(
+                curves
+                    .last()
+                    .unwrap()
+                    .pts
+                    .iter()
+                    .any(|p| p[1] == if slide { 2. } else { 3. })
+            );
+        }
+        ed.insert_coordinate_system(Some((0., 500.)));
+        let other = ed.sel[0].clone();
+        let ax = chart_axes(&ed, &other);
+        let y = put_signal(&mut ed, &ax, pulse(Form::Exp, 1., 1.), "out", -65536);
+        let mode = TransformMode::TransferBode {
+            input: a,
+            output: y,
+        };
+        let link = ed.new_link(&chart, &mode, None).unwrap();
+        assert_eq!(
+            ed.compute_transform(&chart, &mode, &[], None)
+                .unwrap()
+                .results
+                .len(),
+            2
+        );
+        change_source_signal(&mut ed, "out", |s| s.height = 2.);
+        assert_ne!(ed.link_fingerprint(&link), Some(link.fp));
+    }
+
+    #[test]
+    fn study_time_bracket_moves_one_end_in_axis_units() {
+        let (mut ed, id) = editor_with_chart();
+        ed.change_coordinate_system(|s, _| s.study.bracket = Some([1., 3.]));
+        let a = chart_axes(&ed, &id);
+        let pt = a.geo().spec.bracket_handles().unwrap()[1];
+        let [x, y] = a.page(pt);
+        let end = a.page([4., pt[1]]);
+        assert!(ed.begin_signal_drag(Source::Maus, x as f32, y as f32));
+        ed.finish_signal_drag(Source::Maus, end[0] as f32, y as f32);
+        let [a, b] = chart_axes(&ed, &id).geo().spec.study.bracket.unwrap();
+        assert!((a - 1.).abs() < 1e-5 && (b - 4.).abs() < 1e-5);
+        ed.do_undo();
+        assert_eq!(
+            chart_axes(&ed, &id).geo().spec.study.bracket,
+            Some([1., 3.])
+        );
+    }
+
+    #[test]
+    fn study_control_and_points_are_independent() {
+        let (mut ed, id) = chart_of_kind(Kind::Complex);
+        assert!(ed.study_input(StudyInput::Point, "0,5; 1/4"));
+        assert!(ed.study_input(StudyInput::Pid, "1;2;0"));
+        let a = chart_axes(&ed, &id);
+        assert_eq!(a.geo().spec.study.points, vec![[0.5, 0.25]]);
+        assert_eq!(a.geo().spec.poles.len(), 1);
+        assert!(ed.study_input(StudyInput::State, "0;1;-2;-3;0;1;1;0;0"));
+        assert_eq!(chart_axes(&ed, &id).geo().spec.poles.len(), 2);
+        assert!(!ed.study_input(StudyInput::Series, "-1;2;0;50"));
+    }
+
+    #[test]
+    fn study_bode_pair_measures_both_parts_atomically_and_follows() {
+        let (mut ed, chart) = editor_with_chart();
+        let axes = chart_axes(&ed, &chart);
+        let input = put_signal(&mut ed, &axes, pulse(Form::Dirac, 1., 1.), "x", -16776961);
+        let output = put_signal(&mut ed, &axes, pulse(Form::Exp, 1., 1.), "y", -65536);
+        ed.transform_chart(&chart, TransformMode::TransferBode { input, output }, None);
+        let parts = |ed: &Editor| {
+            ed.elements()
+                .iter()
+                .filter_map(|e| match e {
+                    Element::Diagram(d) if d.id != chart => {
+                        Some((d.id.clone(), Spec::from_map(&d.s)))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let both = parts(&ed);
+        let mag = &both[0].1;
+        let phase = &both[1].1;
+        ed.sel = vec![both[1].0.clone()];
+        let before = ed.undo.len();
+        assert!(!ed.study_input(StudyInput::Pair, "0;-1;30"));
+        let m = (mag.y.min + mag.y.max) / 2.;
+        let a = (phase.y.min + phase.y.max) / 2.;
+        let f = 10_f64.powf((mag.x.min + mag.x.max) / 2.);
+        assert!(
+            ed.study_input(StudyInput::Pair, &format!("{f};{m};{a}")),
+            "{:?}",
+            ed.signal.reason
+        );
+        assert_eq!(ed.undo.len(), before + 1);
+        change_source_signal(&mut ed, "y", |s| s.height *= 1.1);
+        ed.follow_links(&egui::Context::default());
+        let after = parts(&ed);
+        for (i, v) in [m, a].into_iter().enumerate() {
+            let pt = after[i].1.study.points[0];
+            assert!((pt[0] - f).abs() < 1e-6 && (pt[1] - v).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn integral_interaction_is_owned_reversible_and_has_a_dead_zone() {
+        let (mut ed, id) = editor_with_chart();
+        ed.write_plot(&id, Plot::default());
+        let undo = ed.undo.len();
+        let (d, p) = ed.selected_integral().unwrap();
+        let (x, y) = ((d.x + d.w / 2.) as f32, (d.y + d.h / 2.) as f32);
+        assert!(ed.selected_coordinate_system().is_none());
+        assert_eq!(ed.signal_tap_target(x.into(), y.into()), Some(id.clone()));
+        assert!(!ed.begin_signal_drag(Source::Touch, x, y));
+        assert!(!ed.begin_signal_drag(Source::Stift, d.x as f32, y));
+        assert!(ed.begin_signal_drag(Source::Stift, x, y));
+        ed.move_signal_drag(Source::Touch, x + 80., y);
+        ed.move_signal_drag(Source::Stift, x + 0.1, y);
+        assert_eq!(ed.undo.len(), undo);
+        ed.move_signal_drag(Source::Stift, x + 54., y + 40.);
+        assert_ne!(ed.selected_integral().unwrap().1, p);
+        ed.cancel_signal_drag();
+        ed.sel = vec![d.id.clone()];
+        assert_eq!(ed.selected_integral().unwrap().1, p);
+        assert_eq!(ed.undo.len(), undo);
+        ed.signal.integral_tool = Some((id, Adjust::Sweep));
+        assert!(ed.begin_signal_drag(Source::Maus, x, y));
+        ed.move_signal_drag(Source::Maus, x - 100., y);
+        ed.finish_signal_drag(Source::Maus, x - 200., y);
+        assert_eq!(ed.undo.len(), undo + 1);
+        assert!(ed.selected_integral().unwrap().1.value() < p.value());
+        ed.do_undo();
+        ed.sel = vec![d.id.clone()];
+        assert_eq!(ed.selected_integral().unwrap().1, p);
+    }
+
+    #[test]
+    #[ignore = "regenerates the example notebook"]
+    fn example_notebook_integrals() {
+        use diagram::integral::Integral;
+        let meta = serde_json::from_value(serde_json::json!({
+            "id":"example-integrals","title":"Integrale in 3D","folder":"",
+            "pages":[{"id":"p1","w":595,"h":842},{"id":"p2","w":595,"h":842}]
+        }))
+        .unwrap();
+        let mut ed = Editor::new(KritzelFile::new(meta), None);
+        ed.elements_mut()
+            .push(text("title", "Integrale in 3D", 34., 28., 21.));
+        ed.elements_mut().push(text("help","Bild antippen und drehen. φ, R, h oder θ wählen und im Bild ziehen.\nVergleiche Volumen und Oberfläche bei gleichem Radius und gleicher Höhe.",34.,62.,11.));
+        for (i, (kind, title, hint)) in [
+            (
+                Integral::Double,
+                "01   Doppelintegral",
+                "Höhe über der Grundfläche\nV = 3π bei R = h = 2 und φ = 270°",
+            ),
+            (
+                Integral::Surface,
+                "02   Oberflächenintegral",
+                "Orange zeigt ein Flächenstück\nmit seiner Normalen.",
+            ),
+            (
+                Integral::Sphere,
+                "03   Kugelintegral",
+                "θ vom Nordpol aus vergrössern.\nFür die ganze Kugel gilt A = 4πR².",
+            ),
+            (
+                Integral::Boundary,
+                "04   Randintegral",
+                "Umlaufsinn umkehren. Was passiert\nmit dem Vorzeichen des Integrals?",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = 30. + (i % 2) as f64 * 274.;
+            let y = 120. + (i / 2) as f64 * 337.;
+            let chart = format!("plot{i}");
+            let mut s = serde_json::Map::new();
+            Spec {
+                kind: 1,
+                integral: Some(Plot {
+                    kind,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+            .write_into(&mut s);
+            ed.elements_mut()
+                .push(text(&format!("title{i}"), title, x, y, 13.));
+            ed.elements_mut().push(Element::Diagram(Diagram {
+                id: chart,
+                x,
+                y: y + 29.,
+                w: 252.,
+                h: 221.,
+                rot: None,
+                s,
+                extra: Default::default(),
+            }));
+            ed.elements_mut()
+                .push(text(&format!("hint{i}"), hint, x, y + 259., 10.));
+        }
+        ed.go(1);
+        ed.elements_mut()
+            .push(text("title2", "Messen und rechnen", 34., 28., 21.));
+        ed.elements_mut().push(text(
+            "time",
+            "Δt messen · Diagramm wählen und die Enden der Klammer ziehen.",
+            34.,
+            78.,
+            12.,
+        ));
+        let mut time = Spec::signal();
+        time.study.bracket = Some([1., 3.]);
+        let mut a = Spec::phasor_plane();
+        a.study.points = StudyInput::ThreePhase.points(&[4., 15.]).unwrap();
+        a.study.connection = Some(diagram::study::Connection::Star);
+        let mut b = a.clone();
+        b.study.connection = Some(diagram::study::Connection::Delta);
+        ed.elements_mut().push(text(
+            "power",
+            "Zeiger rechnen · Stern und Dreieck bei gleichen Phasenspannungen",
+            34.,
+            376.,
+            12.,
+        ));
+        ed.elements_mut().push(text("control","Im Menü „Zeiger rechnen“ kannst du auch Impedanzen berechnen.\nFür PID und Zustandsraum wähle die komplexe Ebene und gib die Koeffizienten ein.",34.,716.,11.));
+        for (id, spec, x, y, w, h) in [
+            ("time-chart", time, 90., 120., 415., 210.),
+            ("star", a, 28., 410., 255., 255.),
+            ("delta", b, 308., 410., 255., 255.),
+        ] {
+            let mut s = serde_json::Map::new();
+            spec.write_into(&mut s);
+            ed.elements_mut().push(Element::Diagram(Diagram {
+                id: id.into(),
+                x,
+                y,
+                w,
+                h,
+                rot: None,
+                s,
+                extra: Default::default(),
+            }));
+        }
+        let axes = chart_axes(&ed, "time-chart");
+        let sig = signal::Preset::Standard(Form::Sine).inserted(&axes);
+        put_signal(&mut ed, &axes, sig, "wave", -16776961);
+        ed.go(0);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../claude/beispiele/signale/Integrale in 3D.kritzel");
+        crate::host::save_notebook(&ed.file, &path).unwrap();
+        let mut ed = Editor::new(crate::host::read_notebook(&path).unwrap(), None);
+        ed.sel = vec!["plot2".into()];
+        assert_eq!(ed.selected_integral().unwrap().1.kind, Integral::Sphere);
+    }
+
     /// Pictures of the signal example notebook's pages as the app shows them (charts, curves and formula boxes):
     /// `cargo test -p kritzel-desktop --lib example_signals_snapshot -- --ignored --test-threads=1`, written to
     /// `target/onenote-qa/signale-<page>.png`. `KRITZEL_PAGES=11,12` picks pages (1-based), default: all.
@@ -11937,8 +12476,13 @@ mod tests {
     #[ignore = "renders on the GPU"]
     fn example_signals_snapshot() {
         use crate::qa_render;
+        let name = if std::env::var_os("KRITZEL_INTEGRALS").is_some() {
+            "Integrale in 3D"
+        } else {
+            "Beispiel Signale"
+        };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../claude/beispiele/signale/Beispiel Signale.kritzel");
+            .join(format!("../claude/beispiele/signale/{name}.kritzel"));
         let file = crate::host::read_notebook(&path).unwrap();
         let pages: Vec<usize> = std::env::var("KRITZEL_PAGES")
             .ok()
@@ -11951,6 +12495,9 @@ mod tests {
         let (w, h) = (1024.0, 1088.0);
         for page in pages {
             ed.go(page - 1);
+            if let Ok(id) = std::env::var("KRITZEL_SELECTED_CHART") {
+                ed.sel = vec![id];
+            }
             let mut output = None;
             for frame in 0..6 {
                 ed.zoom = 1.22;
@@ -11969,6 +12516,7 @@ mod tests {
                         false,
                         true,
                     );
+                    ed.selection_bar_ui(ui, &Theme::LIGHT);
                 }));
             }
             qa_render::save(&ctx, output.unwrap(), w, h, &format!("signale-{page}"));

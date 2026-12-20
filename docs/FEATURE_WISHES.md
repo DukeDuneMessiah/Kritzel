@@ -1217,3 +1217,12 @@ finger guard, constant recognition and preset, area refitting and copy reference
 Bode input filtering, adjustable sampling interval and partial sum order, handwriting groups and adaptive pen guides.
 Remaining tasks include the 3D work above, a draggable Δt bracket, complex point input, phasor arithmetic and
 impedances, star/delta diagrams, PID blocks, state space and measured Bode points.
+
+## 2026-12-20 · Interactive 3D and remaining signal tasks
+
+Plan and checks in COORDINATE_SYSTEMS.md section 9. Added parameterized teaching models for double, surface,
+spherical and boundary integrals, signed flux and circulation. Added the Δt bracket, complex measurements,
+phasor operations, series RLC and parallel impedances, balanced star/delta vectors, PID and a two-state SISO
+transfer function, grouped Bode measurements, cross-chart Bode, two reconstruction choices, signal sum,
+a sliding convolution product and smaller result placement. General fields and surfaces, physical wiring
+schematics, a controller block editor, higher-dimensional state spaces and fully occupied pages remain open.

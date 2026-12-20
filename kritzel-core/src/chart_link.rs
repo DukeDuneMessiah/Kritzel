@@ -189,6 +189,7 @@ pub fn follow_spec(old: &Spec, new: &Spec) -> Spec {
         formulas_at: old.formulas_at,
         formulas_hidden: old.formulas_hidden.clone(),
         phasor: old.phasor || new.phasor,
+        study: old.study.clone(),
         link: old.link.clone(),
         ..new.clone()
     }

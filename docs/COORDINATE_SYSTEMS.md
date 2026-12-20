@@ -676,16 +676,10 @@ characteristic polynomial. Nothing runs per frame or while writing; the menu onl
    handles, axis handles, adaptive selection bar, 1-click domain transforms, modernized axes card, resync.
 5. Wave → coordinate system, example notebook, translations, docs, measurements.
 
-## 7. Not yet
+## 7. Remaining limits
 
-- Typing a transfer function `H(s) = 1/(1 + s)` straight into a Bode chart (complex evaluation of the formula).
-- Inverse sampling with a chosen reconstruction.
-- Bode of a pair of signals in two different charts (today both lie in one chart).
-- The sum of signals, a graphical convolution that slides the mirrored operand (the result is there, section 3.16).
-- Phasor arithmetic and impedances, PID blocks.
-- When a fixed page has no room for a result chart, it lands on other content (section 3.16); growing the page or a
-  smaller result would be better.
-
+Section 9 covers the signal tools that were open in this section. General state-space models, arbitrary
+3D integrands and guaranteed collision-free placement on full pages still need work.
 
 ## 8. Coordinate system interaction checks (2026-12-20)
 
@@ -703,4 +697,57 @@ characteristic polynomial. Nothing runs per frame or while writing; the menu onl
 
 Headless checks use the chart_intent tests, the signal editor tests, the digit recording tests and the signal example
 generator. Device checks still needed include palm contact during a real stylus stroke, small-screen keyboard placement
-and contrast on textured paper. Visualizing oriented surface and boundary integrals remains future work.
+and contrast on textured paper.
+
+## 9. Interactive integration and measurements (2026-12-20)
+
+### Interaction checks
+
+1. Insert a coordinate system and open **∬ 3D**. A plain empty signal chart becomes the model. With signals,
+   links, measurements or other chart settings the editor inserts a separate chart. One undo restores the page.
+2. Select the diagram. Drag inside to orbit or use the edge to move it. Choose φ, R, h or θ to control that
+   parameter with a drag. The hint gives the direction. The step buttons and angle presets also work by tap.
+   Return to the orbit tool or reset the camera without resetting the bounds. The top view projects the sector.
+3. Switch models without changing the sector or camera. Check the highlighted element, height or normal and
+   the direction of the boundary arrows. Hide guides to inspect the mesh. Front and back grid lines differ
+   in contrast. The wireframe is deliberately transparent, including the far side of a sphere.
+4. The selected diagram owns a gesture after the existing pointer checks. A tap leaves the model untouched.
+   A second input source cannot steer the first. A finger needs explicit selection. Cancellation restores
+   the diagram. The complete drag is one undo step.
+5. Reopen the example notebook. The value and formula are selection controls. The projected diagram itself
+   consists of ordinary chart strokes and is available to the existing drawing and export paths.
+
+### Mathematical models
+
+Angles are entered in degrees and evaluated in radians. The base sector covers 0 ≤ r ≤ R, 0 ≤ φ ≤ α.
+The height z is h, h(1 − r/R) or h(1 − r²/R²). The parameter ranges are R from 0.25 to 10, h from 0 to 10,
+α from 5° to 360° and polar extent β from 5° to 180°. The value comes from the model, independent of mesh density.
+
+| Model | Integral and check |
+| --- | --- |
+| Double | Integrate z r dr dφ. For the paraboloid, V = h R² α / 4. |
+| Surface | Integrate √(1 + (dz/dr)²) r dr dφ. Flux of (0,0,1) through the upward surface is R² α / 2. |
+| Sphere | From the north pole to θ = β, area is R² α (1 − cos β). For F = (x,y,z), outward flux equals R times area. |
+| Boundary | For F = (−y/2,x/2,0), counterclockwise circulation is R² α / 2. The radial segments contribute zero. Compare with the surface flux of curl F. |
+
+Reversing the normal or boundary changes the sign of the oriented integral. Area stays positive.
+These are teaching models with fixed fields. General parameterizations, arbitrary integrands and free boundary
+paths remain open.
+
+### Measurements and signal experiments
+
+- A time chart has a Δt bracket. Drag either cap. Both times are stored in axis units.
+- On complex and phasor axes, add Cartesian or polar vectors or an RLC series impedance. The last two
+  points are A and B for addition, difference, product, quotient and parallel impedance. The balanced
+  three-phase model toggles between phase and line-to-line vectors. Measurements never become poles.
+- Use semicolons between numeric fields, including on the tablet keypad. PID uses Kp + Ki/s + Kd s.
+  For a continuous two-state, single-input, single-output system, enter A in row order, B, C and D.
+  The editor passes D + C(sI − A)⁻¹B to the existing transfer-function tools as an editable rational expression.
+- Enter a positive frequency in the units on the Bode axis. A new grouped pair accepts frequency, dB and
+  phase in one edit. Both points must fit. Legacy panels without a shared group take individual measurements.
+  Two separate time charts with the same time name and bounds can supply the input and output of H.
+- On a sequence, choose linear interpolation or zero-order hold between stored samples in normalized time.
+  For two continuous curves, sum them or step through a mirrored product using the arrows or the signed t field.
+  The product area is an 800-cell midpoint estimate over the displayed window. Use the existing convolution
+  command for the full result. Results on crowded fixed pages retry smaller layouts down to 55% of normal size.
+  A completely full page can still force an overlap.

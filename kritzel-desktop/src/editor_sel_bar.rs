@@ -426,6 +426,15 @@ impl Editor {
         let mut layout = selection_bar::layout(Subject::Objects(
             Summary::of(self.elements(), &self.sel).with_tapes(tapes),
         ));
+        if self.selected_integral().is_some() {
+            layout.specific.clear();
+            layout.more.retain(|e| {
+                !matches!(
+                    e.item,
+                    MoreItem::DiagramValues | MoreItem::DiagramTidy | MoreItem::DiagramCurve
+                )
+            });
+        }
         if self.view_locked {
             without_comments(&mut layout);
         }
@@ -589,7 +598,8 @@ impl Editor {
         let (palette, page_scale) = (self.palette.clone(), self.page_scale());
         let link_id = ui.scope_id().with("sel_text_link");
         let mut text_actions = super::text_toolbar::Actions::default();
-        let chart_bar = self.chart_selection();
+        let integral = self.selected_integral();
+        let chart_bar = integral.is_some() || self.chart_selection();
         let area = egui::Area::new(ui.scope_id().with(("sel_bar", &self.file.meta.id)))
             .order(egui::Order::Foreground)
             .fixed_pos(bar.min)
@@ -604,7 +614,11 @@ impl Editor {
                             ui.spacing_mut().item_spacing.y = 4.0;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                self.signal_scope_header(ui, lk, th);
+                                if let Some((_, p)) = &integral {
+                                    self.integral_result(ui, lk, *p);
+                                } else {
+                                    self.signal_scope_header(ui, lk, th);
+                                }
                                 separator(ui, lk);
                                 for entry in layout.common {
                                     if common_button(ui, &mut self.text_icons, entry, lk) {
@@ -617,6 +631,10 @@ impl Editor {
                                     action = Some(Err(item));
                                 }
                             });
+                            if let Some((chart, p)) = &integral {
+                                self.integral_controls(ui, lk, th, chart, *p, max_w.min(620.));
+                                return;
+                            }
                             ui.horizontal_wrapped(|ui| {
                                 ui.set_max_width(max_w.min(620.0));
                                 ui.spacing_mut().item_spacing.x = 2.0;

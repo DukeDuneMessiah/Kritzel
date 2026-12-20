@@ -153,6 +153,11 @@ Workflow for a new feature:
     Linked sampling and Fourier results (2026-12-20) optionally store a shared result id in `s.ln.group` and a
     numeric `s.ln.param` (sampling interval in axis units or partial sum order). Without these keys each chart
     uses its original automatic settings. Old readers show the stored curves until they recompute the result.
+    New Bode pairs share a group for measured points. The optional `s.study` holds measurements, a time
+    bracket and the star/delta connection. XYZ diagrams may carry `s.integral3d` with the model, shape,
+    bounds, camera, guides and orientation. Older readers show plain XYZ axes. The shared diagram builder
+    projects the model into cached strokes. Linked `sum`, `slide`, `linear` and `hold` results store their curves
+    like other transforms. A slide uses `s.ln.param` for the signed shift.
     Time axes may be named `t/ms` or `t/s`.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.

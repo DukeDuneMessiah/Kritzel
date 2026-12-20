@@ -2,6 +2,8 @@
 //! `Glyphs.kt` (`Glyphs`, `DiagramBuilder`). A chart becomes ordinary strokes (axes, grid, digits)
 //! that the host draws like handwriting. The host holds the cache; the pure geometry is here.
 
+pub mod integral;
+pub mod study;
 use crate::model::{Diagram, Stroke};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -48,6 +50,8 @@ pub enum ChartRole {
 pub struct Spec {
     /// 0 = xy, 1 = xyz.
     pub kind: i64,
+    pub study: study::Study,
+    pub integral: Option<integral::Plot>,
     pub x: Axis,
     pub y: Axis,
     pub z: Axis,
@@ -126,6 +130,8 @@ impl Default for Spec {
         };
         Spec {
             kind: 0,
+            study: Default::default(),
+            integral: None,
             x: a(1.0),
             y: a(1.0),
             z: a(2.0),
@@ -486,6 +492,15 @@ impl Spec {
         };
         Spec {
             kind: int("k", 0),
+            study: s
+                .get("study")
+                .and_then(|v| serde_json::from_value::<study::Study>(v.clone()).ok())
+                .unwrap_or_default(),
+            integral: s
+                .get("integral3d")
+                .filter(|_| int("k", 0) == 1)
+                .and_then(|v| serde_json::from_value::<integral::Plot>(v.clone()).ok())
+                .map(integral::Plot::bounded),
             x: Axis {
                 min: num("x0", 0.0),
                 max: num("x1", 10.0),
@@ -562,6 +577,16 @@ impl Spec {
 
     /// Writes the settings into `s`; unknown keys are kept.
     pub fn write_into(&self, s: &mut Map<String, Value>) {
+        if self.study == study::Study::default() {
+            s.remove("study");
+        } else {
+            s.insert("study".into(), json!(self.study));
+        }
+        if let Some(plot) = self.integral.filter(|_| self.kind == 1) {
+            s.insert("integral3d".into(), json!(plot.bounded()));
+        } else {
+            s.remove("integral3d");
+        }
         let pairs = [
             ("k", json!(self.kind)),
             ("x0", json!(self.x.min)),
@@ -1485,6 +1510,38 @@ pub fn place_beside(
     right
 }
 
+/// Try a smaller result on a crowded fixed page before falling back to the original position.
+pub fn fit_result(
+    source: crate::geom::Bounds,
+    size: (f64, f64),
+    visible: Option<crate::geom::Bounds>,
+    page: Option<(f64, f64)>,
+    others: &[crate::geom::Bounds],
+) -> (f64, f64, f64) {
+    let first = place_beside(source, size, visible, page, others);
+    if let Some((pw, ph)) = page {
+        for scale in [1., 0.85, 0.7, 0.55] {
+            let (w, h) = (size.0 * scale, size.1 * scale);
+            let (x, y) = if scale == 1. {
+                first
+            } else {
+                place_beside(source, (w, h), visible, page, others)
+            };
+            if x >= 0.
+                && y >= 0.
+                && x + w <= pw + 1e-6
+                && y + h <= ph + 1e-6
+                && !others
+                    .iter()
+                    .any(|o| o.l < x + w && o.r > x && o.t < y + h && o.b > y)
+            {
+                return (x, y, scale);
+            }
+        }
+    }
+    (first.0, first.1, 1.)
+}
+
 /// Height of the chart (at width `w`) at which x and y have the same number of points per unit (1 : 1).
 /// Only for x/y charts with equally long, non-logarithmic x and y ranges, otherwise `None`.
 pub fn equal_scale_height(spec: &Spec, w: f64) -> Option<f64> {
@@ -1723,7 +1780,11 @@ pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
     let lw = 0.45f64.max(size * 0.09);
     let axis_w = 0.6f64.max(size * 0.12);
     if sp.kind == 1 {
-        make_xyz(d, glyphs, &mut o, size, lw, axis_w);
+        if let Some(plot) = sp.integral {
+            integral::draw(plot.bounded(), d, glyphs, &mut o);
+        } else {
+            make_xyz(d, glyphs, &mut o, size, lw, axis_w);
+        }
     } else {
         make_xy(d, glyphs, &mut o, size, lw, axis_w);
     }
@@ -1945,6 +2006,9 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         }
     }
 
+    if !sp.study.points.is_empty() || sp.study.bracket.is_some() {
+        study::draw(sp, g, o, size, axis_w, &|[x, y]| [fx(x), fy(y)]);
+    }
     if !bode && !sp.x_log && !sp.y_log {
         // Draw poles (×) and zeros (○) in complex coordinates.
         let r_pole = size * 0.42;
@@ -3212,6 +3276,18 @@ mod tests {
         assert_eq!((x, y), (100.0, 492.0));
         let r = bounds(x, y, x + 300.0, y + 200.0);
         assert!(r.b <= view.b && r.t >= view.t);
+    }
+
+    #[test]
+    fn a_result_can_shrink_into_the_remaining_space() {
+        let source = crate::geom::Bounds {
+            l: 0.,
+            t: 0.,
+            r: 320.,
+            b: 500.,
+        };
+        let (x, y, k) = fit_result(source, (320., 200.), None, Some((580., 500.)), &[source]);
+        assert!(k < 1. && x >= 320. && x + 320. * k <= 580. && y + 200. * k <= 500.);
     }
 
     #[test]
