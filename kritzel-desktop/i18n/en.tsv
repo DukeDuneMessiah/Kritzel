@@ -3133,7 +3133,7 @@ Gleichung bearbeiten	Edit equation
 In Koordinatensystem umwandeln?	Convert to coordinate system?
 Kurze Hinweise	Quick suggestions
 Koordinatensystem vorschlagen	Suggest a coordinate system
-Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten.	Offer conversion for two seconds after drawing a sine, rectangular pulse or pair of axes.
+Nach Sinus, Rechtecksignal oder Achsenkreuz vier Sekunden lang eine Umwandlung anbieten.	Offer conversion for four seconds after drawing a sine, rectangular pulse or pair of axes.
 Winkelbeschriftung vorschlagen	Suggest angle labels
 Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten.	Offer a label for two seconds after holding an angle.
 Phase an dieser Stelle fixieren	Keep the phase fixed at this position
@@ -3618,7 +3618,7 @@ Innen drehen, am Rand verschieben	Drag inside to rotate, at the edge to move
 Im Bild nach links oder rechts ziehen	Drag left or right in the plot
 Im Bild nach oben oder unten ziehen	Drag up or down in the plot
 Messpunkt ausserhalb der Achsen oder Messreihe voll	Measurement outside axis limits or series full
-Messklammer einblenden oder entfernen, Enden im Bild ziehen	Toggle time bracket and drag its ends in the chart
+Messklammer einblenden oder bearbeiten, Enden im Bild ziehen	Show or edit the time bracket and drag its ends in the chart
 Zeiger rechnen	Phasor math
 Messpunkte	Measurements
 Komplexer Punkt	Complex point
@@ -3673,3 +3673,18 @@ Glocke	Bell
 Grenzen eingeben	Enter limits
 Grenzen prüfen. Es gilt a < b und g(x) ≤ h(x).	Check bounds. Use a < b and g(x) ≤ h(x).
 Von a bis b, unten g(x), oben h(x). Beispiel 0 ; 1 ; x² ; x	From a to b, lower g(x), upper h(x). Example 0 ; 1 ; x² ; x
+Zeitintervall Δt	Time interval Δt
+Ziehe die Enden der Messklammer oder gib die Grenzen ein.	Drag the measurement endpoints or enter the limits.
+Wähle zwei aufsteigende Werte innerhalb der Achse.	Choose two increasing values within the axis range.
+Messklammer entfernen	Remove measurement
+Welche Fläche möchtest du füllen?	Which area do you want to fill?
+Die Füllung folgt der Funktion. Bei der ganzen Kurve zählen auch die Abschnitte unter der Achse.	The fill follows the function. The entire curve includes sections below the axis.
+Nur diese Fläche	Just this area
+Alle Flächen des Sinus	All lobes of the sine
+Gesamte Konstante	Entire constant
+Gesamte Gerade	Entire line
+Alle Flächen der Funktion	All areas of the function
+Nur markierter Abschnitt	Marked interval only
+Handschrift behalten	Keep handwriting
+In Diagramm umwandeln?	Convert to a chart?
+Formeln vergrössern oder verkleinern	Resize formulas

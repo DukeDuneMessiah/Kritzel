@@ -2283,6 +2283,7 @@ impl Editor {
                 .block_gallery
                 .as_ref()
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
+            || self.chart_question_open()
             || self.size_dialog.is_some()
             || self.teach.is_some()
             // "Eigene Ziffern" and the coordinate system dialog: the pen writes into the dialog, not on the page
@@ -2296,6 +2297,7 @@ impl Editor {
                 right.alignment.is_some()
                     || right.comment.is_some()
                     || right.media.has_dialog()
+                    || right.chart_question_open()
                     || right.size_dialog.is_some()
                     || right.geometry_dialog.is_some()
             })
@@ -2704,6 +2706,10 @@ impl Editor {
         }
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
+        self.chart_question_ui(ui, th, icons);
+        if let Some(right) = &mut self.split.editor {
+            right.chart_question_ui(ui, th, icons);
+        }
         self.size_dialog_ui(ui, th);
         if let Some(taught) = self.teach_dialog_ui(ui, th) {
             act = Some(taught);
@@ -6195,7 +6201,7 @@ impl Editor {
         self.paint_page(ui, &painter, th, &cx);
         // Highlight commented places below the ink.
         self.paint_comment_anchors(&painter, rect, view);
-        let mut shapes = self.paint_finished(ui, &painter, rect, view);
+        let mut shapes = self.paint_finished(ui, &painter, rect, view, th.bg);
         self.push_live_shapes(&painter, th, view, &mut shapes);
         painter.extend(shapes);
         if endless {

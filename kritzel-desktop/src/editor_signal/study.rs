@@ -250,8 +250,8 @@ impl Editor {
                 || "Δt".into(),
                 |[a, b]| {
                     format!(
-                        "Δt = {:.3} {}",
-                        (a[0] - b[0]).abs(),
+                        "Δt = {} {}",
+                        signal::format_value((a[0] - b[0]).abs()),
                         signal_domain::time_unit(&s.x_name).unwrap_or("")
                     )
                 },
@@ -262,15 +262,18 @@ impl Editor {
                 egui::RichText::new(label),
                 pair.is_some(),
                 lk,
-                "Messklammer einblenden oder entfernen, Enden im Bild ziehen",
+                "Messklammer einblenden oder bearbeiten, Enden im Bild ziehen",
             )
             .clicked()
             {
-                self.change_coordinate_system(|s, _| {
-                    s.study.bracket = pair
-                        .is_none()
-                        .then(|| [0.3, 0.7].map(|t| s.x.min + t * (s.x.max - s.x.min)))
-                });
+                if pair.is_some() {
+                    self.edit_bracket(d.id.clone());
+                } else {
+                    self.change_coordinate_system(|s, _| {
+                        s.study.bracket =
+                            Some([0.3, 0.7].map(|t| s.x.min + t * (s.x.max - s.x.min)));
+                    });
+                }
             }
             return;
         }

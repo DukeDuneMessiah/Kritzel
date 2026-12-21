@@ -1103,6 +1103,9 @@ pub fn apply(
         }
         result.push(e);
     }
+    if matches!(command, Command::Delete) {
+        crate::signal_region::prune_areas(&mut result);
+    }
     Ok(result)
 }
 

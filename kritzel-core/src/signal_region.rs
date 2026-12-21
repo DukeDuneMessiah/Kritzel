@@ -82,16 +82,22 @@ pub fn is_scribble(pts: &[Point]) -> bool {
         .sum();
     let count_turns = |axis: usize| -> usize {
         let mut turns = 0;
-        let mut last = 0.0_f64;
-        for w in pts.windows(2) {
-            let d = w[1][axis] - w[0][axis];
-            if d.abs() < diag * 0.02 {
-                continue;
+        // Measure the excursion since the last extremum. At high sample
+        // rates each individual delta can be smaller than the noise floor.
+        let mut extreme = pts[0][axis];
+        let mut direction = 0;
+        for p in &pts[1..] {
+            let d = p[axis] - extreme;
+            let next = if d > 0. { 1 } else { -1 };
+            if next == direction {
+                extreme = p[axis];
+            } else if d.abs() >= diag * 0.055 {
+                if direction != 0 {
+                    turns += 1;
+                }
+                extreme = p[axis];
+                direction = next;
             }
-            if last * d < 0.0 {
-                turns += 1;
-            }
-            last = d;
         }
         turns
     };
@@ -857,6 +863,58 @@ pub fn write_area_meta(shape: &mut Shape, axes: &Axes, region: &Region) {
     shape.extra.insert("area".into(), Value::Object(obj));
 }
 
+/// IDs of the boundaries actually used by this face, including secondary
+/// curves at intersections. An empty ID is the horizontal axis.
+pub fn boundaries(info: &Value) -> impl Iterator<Item = &str> {
+    ["up", "lo"]
+        .into_iter()
+        .filter_map(|k| info.get(k))
+        .chain(
+            ["ups", "los"]
+                .into_iter()
+                .filter_map(|k| info.get(k)?.as_array())
+                .flatten(),
+        )
+        .filter_map(Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+/// Run as part of the deletion itself, so undo restores both the source
+/// and its fills. Ordinary bucket fills have no chart metadata.
+pub fn prune_areas(elements: &mut Vec<Element>) -> bool {
+    let mut required = std::collections::HashSet::new();
+    for e in elements.iter() {
+        let Element::Shape(s) = e else {
+            continue;
+        };
+        let Some(area) = s.extra.get("area") else {
+            continue;
+        };
+        if let Some(chart) = area.get("chart").and_then(Value::as_str) {
+            required.insert(chart.to_owned());
+            required.extend(boundaries(area).map(str::to_owned));
+        }
+    }
+    if required.is_empty() {
+        return false;
+    }
+    for e in elements.iter() {
+        if let Some(id) = e.id() {
+            required.remove(id);
+        }
+    }
+    if required.is_empty() {
+        return false;
+    }
+    let before = elements.len();
+    elements.retain(|e| {
+        !matches!(e,Element::Shape(s) if s.extra.get("area").is_some_and(|area|
+        area.get("chart").and_then(Value::as_str).is_some_and(|chart|
+            required.contains(chart) || boundaries(area).any(|id| required.contains(id)))))
+    });
+    before != elements.len()
+}
+
 /// Recomputes every filled area belonging to `chart_id` after a signal or the chart's axes changed.
 /// Returns whether any area shape was updated. Zero work when the chart has no filled areas.
 pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
@@ -905,16 +963,9 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
         });
         // Only the curves the area was drawn between (and the t axis): a curve drawn into the chart later does not
         // cut it (user test 2026-12-18: a third curve turned ∫(x₁ − x₂) into ∫(x₁ − max(x₂, x₃))).
-        let mut own: Vec<String> = [up.clone(), lo.clone()].into_iter().flatten().collect();
-        for key in ["ups", "los"] {
-            if let Some(list) = info.get(key).and_then(Value::as_array) {
-                own.extend(list.iter().filter_map(|v| v.as_str().map(str::to_owned)));
-            }
-        }
-        own.retain(|id| !id.is_empty());
-        let (curves, bounds) =
-            curves_and_bounds(elements, &axes, None, &|id| own.iter().any(|o| o == id));
-        if let Some(next) = refit(
+        let own: Vec<_> = boundaries(info).collect();
+        let (curves, bounds) = curves_and_bounds(elements, &axes, None, &|id| own.contains(&id));
+        let next = refit(
             a,
             b,
             seed,
@@ -923,14 +974,22 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
             &curves,
             &bounds,
             (x0, x1),
-        ) {
-            updates.push((index, next));
-        }
+        );
+        updates.push((index, next));
     }
     let mut changed = false;
     for (index, next) in updates {
         if let Element::Shape(shape) = &mut elements[index] {
             let old_points = std::mem::take(&mut shape.p);
+            // The face can vanish temporarily (zero amplitude or a clipped domain).
+            // Retain its references for the next drag, never its stale geometry or value.
+            let Some(next) = next else {
+                changed |= !old_points.is_empty();
+                if let Some(obj) = shape.extra.get_mut("area").and_then(Value::as_object_mut) {
+                    changed |= obj.remove("A").is_some();
+                }
+                continue;
+            };
             let old_info = shape.extra.remove("area");
             write_area_meta(shape, &axes, &next);
             changed |= shape.p != old_points || old_info.as_ref() != shape.extra.get("area");
@@ -973,6 +1032,19 @@ mod tests {
             })
             .collect();
         assert!(is_scribble(&tall_peak));
+        let dense: Vec<_> = tall_peak
+            .windows(2)
+            .flat_map(|w| {
+                (0..100).map(move |i| {
+                    let u = i as f64 / 100.;
+                    [
+                        w[0][0] * (1. - u) + w[1][0] * u,
+                        w[0][1] * (1. - u) + w[1][1] * u,
+                    ]
+                })
+            })
+            .collect();
+        assert!(is_scribble(&dense));
         // A clean circle is not a scribble.
         let circle: Vec<Point> = (0..=40)
             .map(|i| {

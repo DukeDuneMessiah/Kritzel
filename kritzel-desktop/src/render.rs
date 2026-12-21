@@ -1,6 +1,8 @@
 //! Draw a page (template, elements) - shared by the editor and the library thumbnails.
 //! Prototype: belongs in `kritzel-engine` later (ARCHITECTURE.md, section 2).
 
+#[path = "render/chart.rs"]
+pub(crate) mod chart;
 use crate::ink;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Shape, Stroke};
 use kritzel_core::geom;
@@ -1631,7 +1633,14 @@ fn element_base(
                 if s.k == kritzel_core::signal::KIND {
                     let polys = kritzel_core::signal::area_polygons(s);
                     if !polys.is_empty() {
-                        let fill = ink::color(s.c, &s.pen).gamma_multiply(0.18);
+                        let fill = s
+                            .extra
+                            .get("shadeColor")
+                            .and_then(serde_json::Value::as_i64)
+                            .map_or_else(
+                                || ink::color(s.c, &s.pen).gamma_multiply(0.18),
+                                |c| ink::color(c | 0xff000000, "").gamma_multiply(0.34),
+                            );
                         for poly in polys {
                             if let Some(m) = fill_signal_band(&poly, fill, &to_screen) {
                                 v.push(m);

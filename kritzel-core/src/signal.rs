@@ -206,6 +206,24 @@ impl Signal {
         signal
     }
 
+    /// Keep the existing x range and frame. Expand only the necessary side
+    /// of the value axis and thin the ticks for a large change in magnitude.
+    pub fn include_level(spec: &mut crate::diagram::Spec, level: f64) {
+        let y = &mut spec.y;
+        if !level.is_finite() || (y.min..=y.max).contains(&level) {
+            return;
+        }
+        let span = y.max.max(level) - y.min.min(level);
+        let step = crate::signal_transform::fine_step(span).max(y.step);
+        if level > y.max {
+            y.max = (level / step + 0.15).ceil() * step;
+        }
+        if level < y.min {
+            y.min = (level / step - 0.15).floor() * step;
+        }
+        y.step = step;
+    }
+
     /// The numbers of a signal shape.
     pub fn of(shape: &Shape) -> Option<Self> {
         if shape.k != KIND {
@@ -1284,13 +1302,13 @@ impl Signal {
                 let p = self.period.unwrap_or(2.0).max(1e-6);
                 // Detect cosine alignment: sin(2π(t - t0)/T) = ±cos(2π(t)/T) when t0 ≈ ±T/4 (mod T).
                 let rem = (self.t0 / p).rem_euclid(1.0);
-                let (fn_name, amp, shift) = if (rem - 0.75).abs() < 0.04 {
+                let (fn_name, amp, shift) = if (rem - 0.75).abs() < 1e-7 {
                     ("cos", self.height, 0.0)
-                } else if (rem - 0.25).abs() < 0.04 {
+                } else if (rem - 0.25).abs() < 1e-7 {
                     ("cos", -self.height, 0.0)
-                } else if (rem - 0.5).abs() < 0.04 {
+                } else if (rem - 0.5).abs() < 1e-7 {
                     ("sin", -self.height, 0.0)
-                } else if rem < 0.04 || rem > 0.96 {
+                } else if !(1e-7..=1.0 - 1e-7).contains(&rem) {
                     ("sin", self.height, 0.0)
                 } else {
                     ("sin", self.height, self.t0)
@@ -1448,13 +1466,13 @@ impl Signal {
             Form::Sine => {
                 let p = self.period.unwrap_or(2.0).max(1e-6);
                 let rem = (self.t0 / p).rem_euclid(1.0);
-                let (fn_name, amp, sh) = if (rem - 0.75).abs() < 0.04 {
+                let (fn_name, amp, sh) = if (rem - 0.75).abs() < 1e-7 {
                     ("cos", self.height, 0.0)
-                } else if (rem - 0.25).abs() < 0.04 {
+                } else if (rem - 0.25).abs() < 1e-7 {
                     ("cos", -self.height, 0.0)
-                } else if (rem - 0.5).abs() < 0.04 {
+                } else if (rem - 0.5).abs() < 1e-7 {
                     ("sin", -self.height, 0.0)
-                } else if rem < 0.04 || rem > 0.96 {
+                } else if !(1e-7..=1.0 - 1e-7).contains(&rem) {
                     ("sin", self.height, 0.0)
                 } else {
                     ("sin", self.height, self.t0)
@@ -1519,6 +1537,14 @@ impl Signal {
         Some(format_amp_base(body, self.height, self.base))
     }
 
+    /// Interval shared by shading and the integral label, also after trimming a curve.
+    pub fn visible_span(&self, axes: &Axes, span: Option<(f64, f64)>) -> (f64, f64) {
+        let (x0, x1) = axes.x_range();
+        let (lo, hi) = self.range(axes);
+        let (a, b) = span.unwrap_or((x0, x1));
+        (lo.max(x0).max(a.min(b)), hi.min(x1).min(a.max(b)))
+    }
+
     /// Numerical signed integral `∫ y(t) dt` over `span` (or the visible range on `axes`).
     pub fn integral_area(
         &self,
@@ -1526,18 +1552,20 @@ impl Signal {
         shape: Option<&Shape>,
         span: Option<(f64, f64)>,
     ) -> Option<f64> {
-        let (x0, x1) = axes.x_range();
-        let (lo, hi) = match span {
-            Some((a, b)) => (a.min(b).max(x0), a.max(b).min(x1)),
-            None => {
-                let (a, b) = self.range(axes);
-                (a.max(x0), b.min(x1))
-            }
-        };
+        let (lo, hi) = self.visible_span(axes, span);
         if hi <= lo {
             return None;
         }
         match self.form {
+            // The sampling density of the displayed polyline must not change the integral.
+            Form::Sine => {
+                let omega = TAU / self.period.unwrap_or(1.);
+                let phase = |t: f64| omega * (t - self.t0);
+                Some(
+                    self.base * (hi - lo)
+                        + self.height * (phase(lo).cos() - phase(hi).cos()) / omega,
+                )
+            }
             Form::Dirac => {
                 let n = self
                     .starts(lo, hi)
@@ -2621,6 +2649,16 @@ pub fn shade_span(shape: &Shape) -> Option<(f64, f64)> {
     Some((a.min(b), a.max(b)))
 }
 
+/// Restore the source-dependent fill on a retraced or regenerated curve.
+pub fn inherit_shade(old: &Shape, next: &mut Shape, axes: &Axes) {
+    if shade(old) != Shade::None {
+        set_shade(next, axes, shade(old), shade_span(old));
+        if let Some(color) = old.extra.get("shadeColor") {
+            next.extra.insert("shadeColor".into(), color.clone());
+        }
+    }
+}
+
 /// Sets area shading mode and optional sub-interval on a signal shape, updating its baseline geometry.
 pub fn set_shade(shape: &mut Shape, axes: &Axes, mode: Shade, span: Option<(f64, f64)>) {
     match mode.key() {
@@ -2629,6 +2667,7 @@ pub fn set_shade(shape: &mut Shape, axes: &Axes, mode: Shade, span: Option<(f64,
         }
         None => {
             shape.extra.remove("shade");
+            shape.extra.remove("shadeColor");
         }
     }
     match (mode, span) {
@@ -3866,6 +3905,18 @@ pub(crate) mod tests {
         let expr = crate::plot_expression::Expression::parse(&expr_str).unwrap();
         assert!((expr.value(0.5) - 2.0).abs() < 1e-6);
 
+        let shifted = Signal {
+            t0: 0.06,
+            base: 1.,
+            ..sine
+        };
+        let expr = crate::plot_expression::Expression::parse(&shifted.editable_expr("t").unwrap())
+            .unwrap();
+        assert!((expr.value(0.) - shifted.value(0., true)).abs() < 1e-6);
+        let integral = shifted
+            .integral_area(&axes(), None, Some((0.06, 1.06)))
+            .unwrap();
+        assert!((integral - 1. - 4. / std::f64::consts::PI).abs() < 1e-10);
         let cosine = Signal { t0: -0.5, ..sine };
         assert_eq!(cosine.formula("t"), "2·cos(π·t)");
     }

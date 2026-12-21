@@ -81,6 +81,15 @@ impl Expression {
         (parser.rest.trim().is_empty() && parser.ops.len() <= 64).then_some(Self(parser.ops))
     }
 
+    /// Structural check: sampling at a few equal points would misclassify periodic functions.
+    pub fn constant(&self) -> Option<f64> {
+        if self.0.iter().any(|op| matches!(op, Op::X | Op::Y)) {
+            return None;
+        }
+        let v = self.value(0.);
+        v.is_finite().then_some(v)
+    }
+
     pub fn value(&self, x: f64) -> f64 {
         self.at(x, 0.)
     }

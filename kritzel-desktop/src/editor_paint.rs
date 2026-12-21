@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
 struct FinishedView {
+    outside: Color32,
     page: usize,
     scrolling: bool,
     origin: Pos2,
@@ -277,11 +278,13 @@ impl Editor {
         painter: &egui::Painter,
         rect: Rect,
         view: View,
+        outside: Color32,
     ) -> Vec<Shape> {
         let ppp = ui.ctx().pixels_per_point();
         let content = ui.ctx().content_rect().size() * ppp;
         let size = [content.x.round() as u32, content.y.round() as u32];
         let mut finished_view = FinishedView {
+            outside,
             page: self.page,
             scrolling: self.scroll_mode(),
             origin: view.origin,
@@ -384,6 +387,9 @@ impl Editor {
         let mut under_prefix = None;
         // Keep shapes ready for one window height above and below the window (continuous; no gaps when
         // zooming out). When flipping pages, only the current page.
+        let endless = self
+            .is_endless_page()
+            .then(|| (self.endless_paper_rect(rect), self.endless_config().paper));
         for (j, page_view) in self.drawn_pages(rect, view, rect.height()) {
             let to_screen = move |x, y| page_view.to_screen(x, y);
             let page_id = self.file.meta.pages[j].id.clone();
@@ -403,9 +409,53 @@ impl Editor {
                 )
                 .intersects(rect)
             });
+            let page = &self.file.meta.pages[j];
+            let (sheet, paper) = endless.unwrap_or_else(|| {
+                (
+                    Rect::from_min_size(
+                        to_screen(0., 0.),
+                        vec2(page.w as f32, page.h as f32) * zoom,
+                    ),
+                    kritzel_core::page_template::paper(page),
+                )
+            });
+            let pdf = page.extra.contains_key("src");
+            let mut backdrop = render::chart::Backdrop {
+                sheet,
+                paper: self.paper_shown(if pdf {
+                    Color32::WHITE
+                } else {
+                    paper_fill(paper)
+                }),
+                outside: finished_view.outside,
+                textured: pdf,
+            };
             let cache_view = (page_view.origin.x, page_view.origin.y, zoom);
             let mut under_ink = UnderInk::default();
+            let mut opaque_plots = Vec::new();
             for e in els {
+                if let Element::Diagram(d) = e
+                    && !d
+                        .s
+                        .get("tr")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false)
+                {
+                    opaque_plots.push(Rect::from_min_size(
+                        to_screen(d.x as f32, d.y as f32),
+                        vec2(d.w as f32, d.h as f32) * zoom,
+                    ));
+                }
+                if matches!(e, Element::Image(_)) {
+                    backdrop.textured = true;
+                }
+                let draw = |element: &Element| {
+                    backdrop.adapt(
+                        element,
+                        &opaque_plots,
+                        render::element(element, zoom, &to_screen, painter, &self.textures),
+                    )
+                };
                 // Also for skipped elements, so that images count for the following markers.
                 let below = under_ink.is_under(e);
                 if !self.show_comments && matches!(e, Element::Comment(_)) {
@@ -423,17 +473,15 @@ impl Editor {
                     continue;
                 }
                 if j == self.page
-                    && let Some(tf) = preview.filter(|_| drag.is_none())
+                    && let Some(tf) = preview.filter(|_| {
+                        drag.is_none()
+                            || matches!(e, Element::Diagram(_))
+                            || matches!(e,Element::Shape(s) if s.k==kritzel_core::signal::KIND || s.extra.contains_key("area"))
+                    })
                     && self.preview_moves(id)
                 {
                     if let Ok(element) = kritzel_core::selection::transform(e, tf) {
-                        finished.push(render::element(
-                            &element,
-                            zoom,
-                            &to_screen,
-                            painter,
-                            &self.textures,
-                        ));
+                        finished.push(draw(&element));
                     }
                     continue;
                 }
@@ -499,6 +547,12 @@ impl Editor {
                 let e = renumbered.as_ref().unwrap_or(e);
                 let number = match e {
                     Element::Comment(c) => c.n.to_bits(),
+                    Element::Diagram(_) => backdrop.key(),
+                    Element::Shape(s)
+                        if s.k == kritzel_core::signal::KIND || s.extra.contains_key("area") =>
+                    {
+                        backdrop.key()
+                    }
                     _ => 0,
                 };
                 if !self
@@ -506,7 +560,7 @@ impl Editor {
                     .get(id)
                     .is_some_and(|c| c.view == cache_view && c.number == number)
                 {
-                    let shape = render::element(e, zoom, &to_screen, painter, &self.textures);
+                    let shape = draw(e);
                     self.page_layer_gen += 1;
                     self.cache.insert(
                         id.to_string(),
@@ -521,7 +575,7 @@ impl Editor {
                     // Text galleys point into egui's font atlas, which can be cleared at any time
                     // (scaling, atlas 80 % full). Therefore re-lay them out every frame (egui caches the galleys
                     // itself); unchanged = no new generation, the page texture is not redrawn.
-                    let shape = render::element(e, zoom, &to_screen, painter, &self.textures);
+                    let shape = draw(e);
                     if let Some(c) = self.cache.get_mut(id) {
                         c.shape = shape;
                     }
@@ -1602,7 +1656,11 @@ mod tests {
                 },
                 |ui| {
                     let painter = ui.painter().clone();
-                    assert!(editor.paint_finished(ui, &painter, rect, view).is_empty());
+                    assert!(
+                        editor
+                            .paint_finished(ui, &painter, rect, view, Theme::LIGHT.bg)
+                            .is_empty()
+                    );
                 },
             );
             let gpu = render::GPU.get().unwrap();

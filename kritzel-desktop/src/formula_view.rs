@@ -61,7 +61,7 @@ pub fn paint(
     glyphs: &Glyphs,
 ) {
     let at = |x: f32, y: f32| pos2(origin.x + x * scale, origin.y + y * scale);
-    let custom = |c: char| glyphs.recorded().get(&if c == '−' { '-' } else { c });
+    let custom = |c: char| glyphs.formula_glyph(if c == '−' { '-' } else { c });
     let write = |c: char, start: Pos2, w: f32, h: f32, stroke: Stroke| {
         let Some(g) = custom(c) else { return false };
         let sx = (w / (g.width as f32).max(0.01)).min(h * 1.4);
@@ -94,8 +94,7 @@ pub fn paint(
                     .and_then(|r| r.row.glyphs.first().map(|g| r.pos.y + g.pos.y))
                     .unwrap_or(size * scale * 0.8);
                 let p = at(*x, *y);
-                if !glyphs.recorded().is_empty()
-                    && text.chars().any(|c| custom(c).is_some())
+                if text.chars().any(|c| custom(c).is_some())
                     && let Some(row) = galley.rows.first()
                 {
                     // Keep adjacent typeset letters together and reuse their original baseline.

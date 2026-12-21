@@ -402,10 +402,14 @@ impl Editor {
             self.next_id += 1;
             shape.set_id(format!("f{}-{}", now_ms(), self.next_id));
         }
-        if shapes.len() >= 3 && self.held_pulse(&shapes, &mut ink, now) {
+        if shapes.len() >= 3
+            && (!self.schematic_mode || self.held_in_chart(&shapes))
+            && self.held_pulse(&shapes, &mut ink, now)
+        {
             return;
         }
         let wires = self.schematic_mode
+            && !self.held_in_chart(&shapes)
             && shapes
                 .iter()
                 .all(|e| matches!(e, Element::Shape(s) if s.k == "LINE"));
@@ -428,6 +432,7 @@ impl Editor {
                 });
             }
             self.append_element(shapes.remove(0));
+            self.offer_held_line();
         } else {
             let elements = self.elements_mut();
             let before = elements.len();

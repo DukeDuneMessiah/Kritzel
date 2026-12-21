@@ -105,6 +105,8 @@ pub struct Spec {
     /// Where the formula box sits, as an offset in page points from the chart's top right corner (key `fpa`); absent:
     /// right beside it. Moving the chart takes the box along.
     pub formulas_at: Option<[f64; 2]>,
+    /// Preferred legend width and maximum list height in display points.
+    pub formulas_size: Option<[f64; 2]>,
     /// Rows of the formula box shown only while the chart is being worked on (key `fph`): signal ids, or
     /// `<id>#area` for a signal's integral. The others stay visible like a legend.
     pub formulas_hidden: Vec<String>,
@@ -162,6 +164,7 @@ impl Default for Spec {
             tf: String::new(),
             formulas: false,
             formulas_at: None,
+            formulas_size: None,
             formulas_hidden: Vec::new(),
             phasor: false,
             link: None,
@@ -556,6 +559,12 @@ impl Spec {
                         .collect()
                 })
                 .unwrap_or_default(),
+            formulas_size: s.get("fpsize").and_then(Value::as_array).and_then(|a| {
+                let w = a.first()?.as_f64()?;
+                let h = a.get(1)?.as_f64()?;
+                (w.is_finite() && h.is_finite())
+                    .then_some([w.clamp(225., 820.), h.clamp(72., 800.)])
+            }),
             formulas_at: s.get("fpa").and_then(Value::as_array).and_then(|a| {
                 let x = a.first()?.as_f64()?;
                 let y = a.get(1)?.as_f64()?;
@@ -663,6 +672,11 @@ impl Spec {
             s.remove("fph");
         } else {
             s.insert("fph".into(), serde_json::json!(self.formulas_hidden));
+        }
+        if let Some(size) = self.formulas_size {
+            s.insert("fpsize".into(), serde_json::json!(size));
+        } else {
+            s.remove("fpsize");
         }
         match self.formulas_at {
             Some([x, y]) => {
@@ -997,6 +1011,21 @@ impl Glyphs {
     /// Start a local edit without disturbing the other characters or the saved set on cancel.
     pub fn recorded(&self) -> &BTreeMap<char, Glyph> {
         &self.map
+    }
+
+    /// Formula labels use the same handwriting as the axes. Build the
+    /// fallback strokes once and prefer the user's glyph for each character.
+    pub fn formula_glyph(&self, c: char) -> Option<&Glyph> {
+        static DEFAULTS: std::sync::LazyLock<BTreeMap<char, Glyph>> =
+            std::sync::LazyLock::new(|| {
+                let g = Glyphs::default();
+                GLYPH_PAGES
+                    .iter()
+                    .flat_map(|s| s.chars())
+                    .filter_map(|c| Some((c, g.glyph(c)?.into_owned())))
+                    .collect()
+            });
+        self.map.get(&c).or_else(|| DEFAULTS.get(&c))
     }
 
     /// All ten digits are present.
@@ -2271,6 +2300,10 @@ type Lines = &'static [&'static [(f64, f64)]];
 /// Single-stroke handwriting for the titles: digit height 1, y = 0 top edge, y = 1 baseline.
 fn title_glyph(c: char) -> Option<(f64, Lines)> {
     Some(match c {
+        'Δ' => (
+            0.82,
+            &[&[(0.03, 0.98), (0.40, 0.04), (0.79, 0.98), (0.03, 0.98)]],
+        ),
         // Greek letters and operators of the signal names (2026-12-20): τ of a correlation, σ, κ, · and ∗.
         'τ' => (
             0.5,

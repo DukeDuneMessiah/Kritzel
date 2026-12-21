@@ -143,9 +143,17 @@ pub(super) fn draw(
         for t in [x, u] {
             o.line(t, y - size * 0.38, t, y + size * 0.38, w * 2., Some(blue));
         }
-        let label = super::fmt((b[0] - a[0]).abs(), 0.001);
+        let value = crate::signal::format_value((b[0] - a[0]).abs());
+        let label = format!("Δt = {value}");
         let h = size * 0.82;
+        let label = if g.width(&label, h) < (x - u).abs() {
+            label
+        } else {
+            value
+        };
         if g.width(&label, h) < (x - u).abs() {
+            let color = o.color;
+            o.color = blue;
             g.emit(
                 o,
                 &label,
@@ -154,6 +162,7 @@ pub(super) fn draw(
                 h,
                 w * 0.8,
             );
+            o.color = color;
         }
     }
     let pts = &sp.study.points;

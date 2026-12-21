@@ -787,3 +787,27 @@ General parametric surfaces, freely specified vector fields and unrestricted 3D 
 During a selection preview the transformed frame is the only selection overlay. Complex planes have no
 selection tint. A link between two separated frames uses a normalized ray in each direction and skips
 overlapping frames. The headless tests cover a long ray, coincident centers, and resizing s and z planes.
+
+## 11. Drawing intent, fill ownership and formula notes
+
+Chart suggestions remain available alongside schematic tools. Components and actual wires are excluded.
+A held line keeps its geometric endpoints unless the user chooses a signal. A free straight stroke is tested
+for drift before fitting a periodic curve. The measurement label and its bracket open the same limits editor.
+
+A recognized face is the preview for the scope question. Keeping handwriting rolls back recognition.
+A single face references its boundary IDs. Marking the same face again changes its appearance.
+Whole-curve shading and interval shading belong to the signal itself. Their visible limits also bound the
+signed integral. A zero-height face is dormant until its boundaries separate. Deleting a boundary prunes
+dependent faces in the same undo operation. Sine integrals use the analytic antiderivative.
+
+The formula tab retains its hit area across the gap beside the chart. Tap a quiet legend to show controls.
+The chart stores the legend offset and optional width and maximum row-list height in `fpsize`.
+An entry independent of the variable creates a horizontal line. If necessary the vertical axis grows in
+the same edit. Formula lettering uses saved glyphs first and built-in handwriting where available.
+
+The finished layer adapts transparent chart meshes to paper and workspace colors independently.
+Triangles crossing the page boundary are split at the edge. Images and PDFs use an opposing outline
+without reading pixels back from the GPU. The original document colors and exported geometry stay intact.
+
+Run the desktop library tests matching `intent_` and the core signal tests. Page 17 of the signal
+example shows the scope choices, time measurement, signed area and formula legend.

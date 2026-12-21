@@ -1237,3 +1237,16 @@ schematics, a controller block editor, higher-dimensional state spaces and fully
 
 Implemented in COORDINATE_SYSTEMS.md section 10. Follow-up work includes parametric surfaces, custom vector
 fields and physical stylus checks. The current mesh and integral are bounded numerical approximations.
+
+## 2026-12-21 · Chart interaction audit
+
+1. Check pen proposals with circuit tools enabled and distinguish actual components, free axes and waves.
+   Compare drift, lift hooks and held lines against genuine periodic signals at several zoom levels.
+2. Exercise the full fill lifecycle, including re-marking a face, switching scope, crossing a curve with
+   scratch-out enabled, changing sign, deleting the source, undo and reopening the notebook.
+3. Enter a constant beyond the visible scale. Move from the chart to its formula tab, edit a formula,
+   resize the legend and check the saved size. Make the time measurement directly editable.
+4. Compare the chart across a page boundary, on light and dark paper, with an opaque backing and over images.
+
+Shared editor and model changes are documented in COORDINATE_SYSTEMS.md section 11.
+Freehand equation transcription and physical pen checks on each platform remain open.

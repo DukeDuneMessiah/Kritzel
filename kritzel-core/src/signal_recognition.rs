@@ -2,7 +2,7 @@
 //! and it is taken over"). Runs once when the pen lifts inside a chart, never per frame.
 //!
 //! The stroke is read in the chart's own units, scaled to screen points (so angles look as the user saw them, value
-//! upward). A vertical line from the time axis is a Dirac impulse. A clean sine is asked first (it is told apart from
+//! upward). A vertical line from the time axis is a Dirac impulse. A straight fit precedes a clean sine (told apart from
 //! triangles by their sharp tips). Everything else is simplified to a few straight pieces, each level (H), vertical
 //! (jump up U / down D) or sloped (rising u / falling d), and the sequence is matched: `H?UH` step, `H?UHDH?`
 //! rectangle, `UHDHU…` square wave, `H?udH?` triangle, `udud…` triangle wave, `uDuD…` sawtooth, `H?u` ramp, `H?U`
@@ -70,9 +70,9 @@ pub fn recognize(points: &[f64], axes: &Axes, zoom: f64) -> Option<Signal> {
             if runs_back(&pts, w) {
                 return None;
             }
-            let signal = sine(&ctx, true)
+            let signal = straight_line(&ctx)
+                .or_else(|| sine(&ctx, true))
                 .or_else(|| pieces(&ctx))
-                .or_else(|| straight_line(&ctx))
                 .or_else(|| sine(&ctx, false))?;
             // A row of small arches ("mmm", "uuu") is a word, not a wave: a curve needs a height of its own,
             // otherwise snapping would invent one.
@@ -983,8 +983,23 @@ fn straight_line(c: &Ctx) -> Option<Signal> {
         .iter()
         .map(|p| crate::geom::seg_dist(p[0], p[1], a[0], a[1], b[0], b[1]))
         .fold(0.0_f64, f64::max);
+    // At high zoom a long, nearly straight stroke routinely exceeds the pixel cap.
+    // Fit the interior independently of the tips. A narrow residual band and a
+    // small path excess keep corners and real oscillations out of the line fit.
     if max_dev > tol {
-        return None;
+        if chord < 160. || path_len > chord * 1.08 || max_dev > chord * 0.065 {
+            return None;
+        }
+        let residual = |p: &Point| ((p[1] - a[1]) * dx - (p[0] - a[0]) * dy) / chord;
+        let mean = pts.iter().map(residual).sum::<f64>() / pts.len() as f64;
+        let variance = pts
+            .iter()
+            .map(|p| (residual(p) - mean).powi(2))
+            .sum::<f64>()
+            / pts.len() as f64;
+        if variance.sqrt() > chord * 0.019 {
+            return None;
+        }
     }
     let t_a = c.t(a[0]);
     let t_b = c.t(b[0]);
@@ -1260,6 +1275,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pulse.to, Some(1.));
+    }
+
+    #[test]
+    fn long_pen_drift_is_not_a_periodic_signal_even_when_zoomed_in() {
+        let a = axes();
+        for zoom in [1., 3., 6.] {
+            for slope in [0., 0.24] {
+                let ink = curve(&a, |x| 0.5 + slope * x + 0.08 * (x * 1.6).sin(), -0.8, 5.5);
+                let line = recognize(&ink, &a, zoom).unwrap();
+                assert_eq!(line.form, Form::Line);
+                assert_eq!(line.height == 0., slope == 0.);
+            }
+            let wave = curve(&a, |x| 0.5 + 0.45 * (x * 2.8).sin(), -0.8, 5.5);
+            assert_eq!(recognize(&wave, &a, zoom).unwrap().form, Form::Sine);
+        }
     }
 
     #[test]

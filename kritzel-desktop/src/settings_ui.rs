@@ -2594,7 +2594,7 @@ fn render_section(
                 c.switch(
                     &mut s.chart_suggestions,
                     "Koordinatensystem vorschlagen",
-                    Some("Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten."),
+                    Some("Nach Sinus, Rechtecksignal oder Achsenkreuz vier Sekunden lang eine Umwandlung anbieten."),
                 );
                 c.switch(
                     &mut s.angle_suggestions,

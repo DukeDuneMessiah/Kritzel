@@ -1098,33 +1098,6 @@ impl Editor {
         if l.len() == 3 {
             l.extend_from_within(0..3);
         }
-        // Scribble-to-erase (GitHub #2(3)): a tight zigzag over existing ink/shapes erases them in one undo step
-        // and offers the "Handschrift behalten" chip to restore the stroke if triggered unintentionally.
-        if self.scribble_erase
-            && !self.no_wire
-            && !self.hl()
-            && !matches!(
-                tip_result,
-                kritzel_core::tip_gestures::TapResult::Pending { .. }
-            )
-        {
-            let hit = kritzel_core::scribble_erase::targets_with(
-                &l,
-                self.elements(),
-                self.erase_filter,
-                self.scribble_erase_turns,
-            );
-            if !hit.is_empty() {
-                self.snapshot();
-                let els = self.elements_mut();
-                for idx in hit.into_iter().rev() {
-                    els.remove(idx);
-                }
-                self.invalidate_shapes();
-                self.offer_ink(l);
-                return;
-            }
-        }
         self.next_id += 1;
         let mut el = Element::Stroke(kritzel_core::model::Stroke {
             id: format!("s{}-{}", now_ms(), self.next_id),
@@ -1135,6 +1108,41 @@ impl Editor {
             d: (dash != 0).then_some(self.pen_dash),
             extra: Default::default(),
         });
+        // Scribble-to-erase (GitHub #2(3)): a tight zigzag over existing ink/shapes erases them in one undo step
+        // and offers the "Handschrift behalten" chip to restore the stroke if triggered unintentionally.
+        if let Element::Stroke(stroke) = &el
+            && self.scribble_erase
+            && !self.no_wire
+            && !self.hl()
+            && !matches!(
+                tip_result,
+                kritzel_core::tip_gestures::TapResult::Pending { .. }
+            )
+        {
+            let hit = kritzel_core::scribble_erase::targets_with(
+                &stroke.p,
+                self.elements(),
+                self.erase_filter,
+                self.scribble_erase_turns,
+            );
+            if !hit.is_empty() {
+                // A fill often crosses its own boundary. Resolve enclosed
+                // chart faces before letting a scratch-out delete the curve.
+                if hit.iter().any(|&i|matches!(&self.elements()[i],Element::Shape(s) if s.k==kritzel_core::signal::KIND || s.extra.contains_key("area")))
+                    && self.try_chart_fill_before_erase(&el,stroke) { return; }
+                self.snapshot();
+                let els = self.elements_mut();
+                for idx in hit.into_iter().rev() {
+                    els.remove(idx);
+                }
+                kritzel_core::signal_region::prune_areas(els);
+                self.invalidate_shapes();
+                if let Element::Stroke(stroke) = el {
+                    self.offer_ink(stroke.p);
+                }
+                return;
+            }
+        }
         if let Element::Stroke(stroke) = &mut el
             && self.hl()
             && self.marker_merge
