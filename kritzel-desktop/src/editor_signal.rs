@@ -3,6 +3,8 @@
 //! (height, width, period, shift, range) with the values shown while dragging, drag the axis ends to make the axes
 //! longer. No dialogs; the computation is in the core (`kritzel_core::signal`, `kritzel_core::signal_recognition`).
 use super::*;
+#[path = "editor_signal/domain.rs"]
+mod domain;
 #[path = "editor_signal/integrals.rs"]
 mod integrals;
 #[path = "editor_signal/study.rs"]
@@ -16,6 +18,20 @@ use kritzel_core::signal::{self, Axes, Form, Role, Shade, Signal};
 use kritzel_core::signal_domain::{self, Kind, Transform};
 use kritzel_core::signal_recognition;
 use kritzel_core::signal_transform::{self, TransformResult, TransformedContent};
+
+/// A ray needs a unit vector. Overlapping frames have no outside gap to connect.
+fn chart_connector(a: Rect, b: Rect) -> Option<[Pos2; 2]> {
+    if a.intersects(b) {
+        return None;
+    }
+    let d = (b.center() - a.center()).normalized();
+    d.is_normalized().then(|| {
+        [
+            a.intersects_ray_from_center(d),
+            b.intersects_ray_from_center(-d),
+        ]
+    })
+}
 
 /// Reach of a handle, in screen points: pen and mouse are precise, a finger gets more (48 dp targets on the tablet).
 const REACH_PEN: f64 = 12.0;
@@ -39,6 +55,7 @@ pub(super) struct SignalState {
     /// Made once per change, not per frame (phasors of non-sines need a short DFT).
     suggestions: Option<(String, u64, Vec<signal_domain::Suggestion>)>,
     drag: Option<Drag>,
+    domain: Option<domain::Pad>,
     integral_tool: Option<(String, Adjust)>,
     integral_bounds: Vec<(String, geom::Bounds)>,
     /// Last signal contact in axis units. Hover never moves an already selected set of handles.
@@ -109,6 +126,8 @@ enum AxisField {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Field {
+    Bounds,
+    Surface,
     Shift,
     Study(StudyInput),
     Interval,
@@ -262,6 +281,7 @@ struct BracketDrag {
     current: f64,
 }
 enum Drag {
+    Trace(Box<domain::Trace>),
     Bracket(Box<BracketDrag>),
     Plot(Box<PlotDrag>),
     Signal(Box<SignalDrag>),
@@ -652,6 +672,11 @@ impl Editor {
     /// Every frame: the coordinate system under the hovering pen or mouse comes into focus. Constant work (the
     /// charts are cached); without a hover (finger) the focus stays where the last press was.
     pub(super) fn update_signal_focus(&mut self, ui: &Ui, view: View) {
+        if self.signal.domain.is_some()
+            && !matches!(self.sel.as_slice(),[id] if self.editing_domain(id))
+        {
+            self.signal.domain = None;
+        }
         if self.signal.drag.is_some() || self.read_only || self.no_charts() {
             return;
         }
@@ -2065,6 +2090,17 @@ impl Editor {
             {
                 return false;
             }
+            if self
+                .signal
+                .entry
+                .as_ref()
+                .is_some_and(|e| matches!(e.kind, Field::Surface | Field::Bounds))
+            {
+                return false;
+            }
+            if self.editing_domain(&chart.id) {
+                return self.begin_trace(&chart, src, grab);
+            }
             let mode = self.plot_mode(&chart.id, initial);
             self.signal.drag = Some(Drag::Plot(Box::new(PlotDrag {
                 chart,
@@ -2556,6 +2592,7 @@ impl Editor {
         let (x, y) = (f64::from(x), f64::from(y));
         // Do not snap anything on a tap. Pen jitter and a palm cancelling a second pointer are common.
         let (start, stepped) = match &drag {
+            Drag::Trace(_) => ([x, y], true),
             Drag::Signal(d) => (d.axes.page(d.grab), d.stepped),
             Drag::Bracket(d) => (d.grab, d.stepped),
             Drag::Plot(d) => (d.grab, d.stepped),
@@ -2636,16 +2673,19 @@ impl Editor {
                 }
                 Drag::Bracket(d)
             }
+            Drag::Trace(mut d) => {
+                d.push([x, y]);
+                Drag::Trace(d)
+            }
             Drag::Plot(mut d) => {
                 let p = d.initial.dragged(
                     d.mode,
                     (x - d.grab[0]) / d.chart.w,
                     (y - d.grab[1]) / d.chart.h,
                 );
-                if self
-                    .selected_integral()
-                    .is_some_and(|(c, current)| c.id == d.chart.id && current != p)
-                {
+                if self.selected_integral().is_some_and(|(c, current)| {
+                    c.id == d.chart.id && current != p && domain::region(&c).value(p).is_some()
+                }) {
                     if !d.stepped {
                         self.snapshot();
                         d.stepped = true;
@@ -2864,6 +2904,10 @@ impl Editor {
         let Some(drag) = self.signal.drag.take() else {
             return true;
         };
+        if let Drag::Trace(trace) = drag {
+            self.finish_trace(*trace);
+            return true;
+        }
         if let Drag::Axis(d) = &drag
             && !d.stepped
         {
@@ -2909,6 +2953,7 @@ impl Editor {
                     .collect(),
             ),
             Some(Drag::Bracket(d)) => (d.stepped, vec![Element::Diagram(d.chart)]),
+            Some(Drag::Trace(_)) => return,
             Some(Drag::Plot(d)) => (d.stepped, vec![Element::Diagram(d.chart)]),
             Some(Drag::PoleZero(d)) => (d.stepped, vec![Element::Diagram(d.chart)]),
             Some(Drag::Phasor(d)) => (
@@ -2949,7 +2994,13 @@ impl Editor {
                     _ => C::ResizeVertical,
                 });
             }
-            Some(Drag::Bracket(_) | Drag::Plot(_) | Drag::PoleZero(_) | Drag::Phasor(_)) => {
+            Some(
+                Drag::Trace(_)
+                | Drag::Bracket(_)
+                | Drag::Plot(_)
+                | Drag::PoleZero(_)
+                | Drag::Phasor(_),
+            ) => {
                 return Some(C::Grabbing);
             }
             None => None,
@@ -3015,12 +3066,17 @@ impl Editor {
     /// near the pointer (faint, grabbable without selecting), the faint copy that makes a pulse periodic, helper lines
     /// while drawing or dragging, and while dragging the value and guide lines to the axes.
     pub(super) fn paint_signal_ui(&self, painter: &egui::Painter, th: &Theme, view: View) {
+        // Selection preview already paints the transformed frame. Never leave the original
+        // tint, pole rings or link connector behind during a resize, pinch or move.
+        if self.selection_preview().is_some() || self.paint_domain(painter, th, view) {
+            return;
+        }
         let to_screen = |p: [f64; 2]| view.to_screen(p[0] as f32, p[1] as f32);
         let dragging = self.signal.drag.as_ref();
         // Helper lines while drawing into a coordinate system or dragging one of its handles (user wish 2026-12-14).
         let busy = match dragging {
             Some(Drag::Signal(d)) => Some(d.axes.id().to_owned()),
-            Some(Drag::Bracket(_) | Drag::Plot(_)) => None,
+            Some(Drag::Trace(_) | Drag::Bracket(_) | Drag::Plot(_)) => None,
             Some(Drag::Axis(d)) => Some(d.id.clone()),
             Some(Drag::PoleZero(d)) => Some(d.chart_id.clone()),
             Some(Drag::Phasor(d)) => Some(d.plane.clone()),
@@ -3334,7 +3390,9 @@ impl Editor {
                 to_screen(axes.page([x0, y0])),
                 to_screen(axes.page([x1, y1])),
             );
-            painter.rect_filled(area, 4.0, th.acc.gamma_multiply(0.06));
+            if !chart_grips::keeps_proportions(&axes) {
+                painter.rect_filled(area, 4.0, th.acc.gamma_multiply(0.06));
+            }
             paint_chart_grips(
                 self.grip_paper(),
                 painter,
@@ -3342,11 +3400,7 @@ impl Editor {
                 &to_screen,
                 &axes,
                 1.0 / f64::from(view.zoom.max(0.05)),
-                if self.selection_preview().is_some() {
-                    GripLook::Hidden
-                } else {
-                    GripLook::Full
-                },
+                GripLook::Full,
             );
             let sp = &axes.geo().spec;
             // A chart that follows another one: its source framed, a dashed line between them.
@@ -3369,10 +3423,9 @@ impl Editor {
                     to_screen([own.x, own.y]),
                     to_screen([own.x + own.w, own.y + own.h]),
                 );
-                let (a, b) = (frame.center(), own_frame.center());
-                let from = frame.intersects_ray_from_center(b - a);
-                let to = own_frame.intersects_ray_from_center(a - b);
-                painter.extend(Shape::dashed_line(&[from, to], stroke, 5.0, 4.0));
+                if let Some(connector) = chart_connector(frame, own_frame) {
+                    painter.extend(Shape::dashed_line(&connector, stroke, 5., 4.));
+                }
             }
             for (_, tip) in self.steerable_tips(axes.id()) {
                 handle(to_screen(tip), false, false, false);
@@ -3704,6 +3757,12 @@ impl Editor {
         if self.read_only || self.sel.as_slice() != [entry.id.as_str()] {
             return false;
         }
+        if entry.kind == Field::Bounds {
+            return self.save_limits(&entry.text);
+        }
+        if entry.kind == Field::Surface {
+            return self.save_surface(&entry.text);
+        }
         if let Field::Study(input) = entry.kind {
             return self.study_input(input, &entry.text);
         }
@@ -3828,9 +3887,14 @@ impl Editor {
             self.signal.entry = Some(e);
             return false;
         }
-        let equation = matches!(e.kind, Field::Study(_) | Field::Equation | Field::Transfer);
+        let equation = matches!(
+            e.kind,
+            Field::Surface | Field::Bounds | Field::Study(_) | Field::Equation | Field::Transfer
+        );
         let var = self.transfer_var().unwrap_or('s');
         let name = match e.kind {
+            Field::Bounds => "a ; b ; g(x) ; h(x)",
+            Field::Surface => "z = ",
             Field::Shift => "t",
             Field::Study(input) => input.fields(),
             Field::Equation => "f(x)",
@@ -3852,6 +3916,8 @@ impl Editor {
             th,
             &mut e.text,
             match e.kind {
+                Field::Bounds => "0 ; 1 ; x² ; x",
+                Field::Surface => "sin(x)·cos(y)",
                 Field::Interval => "auto",
                 Field::Order => "9",
                 Field::Equation => "2·sin(π·t)",
@@ -3968,7 +4034,22 @@ impl Editor {
             &["1", "2", "3", ";"],
             &[",", "0", "/", "✓"],
         ];
+        let surface: [&[&'static str]; 5] = [
+            &["7", "8", "9", "(", ")", "⌫"],
+            &["4", "5", "6", "+", "−", "^"],
+            &["1", "2", "3", "·", "/", "✓"],
+            &[
+                ",",
+                "0",
+                "x",
+                if kind == Field::Bounds { ";" } else { "y" },
+                "π",
+                "e",
+            ],
+            &["sin", "cos", "exp", "sqrt", "ln", "abs"],
+        ];
         let rows: &[&[&'static str]] = match kind {
+            Field::Bounds | Field::Surface => &surface,
             Field::Study(_) => &data,
             Field::Equation => &formula,
             Field::Transfer => &transfer,
@@ -4029,7 +4110,7 @@ impl Editor {
                 e.reason = self.signal.reason.take();
             }
             "−" => e.text.push('-'),
-            "sin" | "cos" | "exp" | "rect" | "tri" | "step" => {
+            "sqrt" | "ln" | "abs" | "sin" | "cos" | "exp" | "rect" | "tri" | "step" => {
                 e.text.push_str(pressed);
                 e.text.push('(');
             }
@@ -7957,6 +8038,8 @@ fn axis_rows(
 
 fn entry_error(kind: Field) -> &'static str {
     match kind {
+        Field::Bounds => "Grenzen prüfen. Es gilt a < b und g(x) ≤ h(x).",
+        Field::Surface => "Formel mit x und y prüfen",
         Field::Shift => "Verschiebung eingeben",
         Field::Study(_) => "Werte und Einheiten prüfen",
         Field::Equation => "Formel prüfen – kein sichtbarer Graph",
@@ -8530,8 +8613,6 @@ enum GripLook {
     Full,
     /// This handle is being dragged: it alone is filled.
     Dragging(ChartGrip),
-    /// While the selection moves or stretches.
-    Hidden,
 }
 
 /// The handles of a coordinate system (`kritzel_core::chart_grips`), each drawn as what it does: a four-way arrow to
@@ -8548,9 +8629,6 @@ fn paint_chart_grips(
     px: f64,
     look: GripLook,
 ) {
-    if look == GripLook::Hidden {
-        return;
-    }
     let tablet = cfg!(target_os = "android");
     let alpha = if look == GripLook::Faint { 0.8 } else { 1.0 };
     let accent = accent_on(th.acc, paper);
@@ -12317,6 +12395,95 @@ mod tests {
     }
 
     #[test]
+    fn region_stylus_draws_once_and_cancel_preserves_the_previous_plot() {
+        let (mut ed, id) = editor_with_chart();
+        let p = Plot::default();
+        ed.write_plot(&id, p);
+        assert!(ed.save_surface("x² + y²"));
+        let (d, _) = ed.selected_integral().unwrap();
+        let x = (d.x + d.w / 2.) as f32;
+        let y = (d.y + d.h / 2.) as f32;
+        let undo = ed.undo.len();
+        ed.signal.domain = Some(domain::Pad::new(&d, p));
+        assert!(!ed.begin_signal_drag(Source::Touch, x, y));
+        assert!(ed.begin_signal_drag(Source::Stift, x - 30., y - 30.));
+        ed.move_signal_drag(Source::Stift, x + 30., y - 30.);
+        ed.cancel_signal_drag();
+        assert_eq!(ed.undo.len(), undo);
+        for close in [false, true] {
+            assert!(ed.begin_signal_drag(Source::Stift, x - 30., y - 30.));
+            ed.move_signal_drag(Source::Stift, x + 30., y - 30.);
+            ed.move_signal_drag(Source::Touch, x - 40., y + 50.);
+            ed.move_signal_drag(Source::Stift, x + 30., y + 30.);
+            ed.move_signal_drag(Source::Stift, x - 30., y + 30.);
+            ed.finish_signal_drag(
+                Source::Stift,
+                x - 30.,
+                if close { y - 30. } else { y + 30. },
+            );
+            assert_eq!(ed.undo.len(), undo + usize::from(close));
+        }
+        let (next, _) = ed.selected_integral().unwrap();
+        assert_eq!(domain::region(&next).contours[0].len(), 4);
+        assert!(!ed.editing_domain(&id));
+        assert!(!ed.save_surface("sqrt(-1)"));
+        assert_eq!(ed.selected_integral().unwrap().0, next);
+        ed.do_undo();
+        ed.sel = vec![id];
+        assert_eq!(ed.selected_integral().unwrap().0, d);
+    }
+
+    #[test]
+    fn region_complex_resize_has_no_stationary_chart_overlay() {
+        for kind in [Kind::Complex, Kind::ZPlane] {
+            let (mut ed, id) = chart_of_kind(kind);
+            let axes = chart_axes(&ed, &id);
+            let p = grip_point(&ed, &axes, ChartGrip::Resize);
+            assert!(ed.begin_signal_drag(Source::Stift, p[0] as f32, p[1] as f32));
+            let (x, y) = (p[0] as f32 + 80., p[1] as f32 + 80.);
+            assert!(ed.move_sel_scale(x, y));
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(1100., 920.));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| {
+                    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                        egui::Order::Foreground,
+                        egui::Id::unique("chart"),
+                    ));
+                    ed.paint_signal_ui(&painter, &Theme::LIGHT, ed.view(rect));
+                },
+            );
+            output.textures_delta.clear();
+            assert!(
+                !output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(s.shape, Shape::Circle(_) | Shape::Rect(_)))
+            );
+            assert!(ed.finish_sel_scale(x, y));
+            let now = chart_axes(&ed, &id);
+            assert!(now.geo().w > axes.geo().w);
+            assert!((now.geo().w / axes.geo().w - now.geo().h / axes.geo().h).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn chart_connector_is_safe_at_large_distances_and_coincident_centers() {
+        let a = Rect::from_center_size(pos2(32., 32.), vec2(64., 64.));
+        let b = a.translate(vec2(1247.4261, 0.));
+        assert_eq!(
+            chart_connector(a, b),
+            Some([a.right_center(), b.left_center()])
+        );
+        assert_eq!(chart_connector(a, a), None);
+        assert_eq!(chart_connector(a, a.translate(vec2(3., 4.))), None);
+    }
+
+    #[test]
     fn integral_interaction_is_owned_reversible_and_has_a_dead_zone() {
         let (mut ed, id) = editor_with_chart();
         ed.write_plot(&id, Plot::default());
@@ -12354,7 +12521,7 @@ mod tests {
         use diagram::integral::Integral;
         let meta = serde_json::from_value(serde_json::json!({
             "id":"example-integrals","title":"Integrale in 3D","folder":"",
-            "pages":[{"id":"p1","w":595,"h":842},{"id":"p2","w":595,"h":842}]
+            "pages":[{"id":"p1","w":595,"h":842},{"id":"p2","w":595,"h":842},{"id":"p3","w":595,"h":842}]
         }))
         .unwrap();
         let mut ed = Editor::new(KritzelFile::new(meta), None);
@@ -12460,6 +12627,87 @@ mod tests {
         let axes = chart_axes(&ed, "time-chart");
         let sig = signal::Preset::Standard(Form::Sine).inserted(&axes);
         put_signal(&mut ed, &axes, sig, "wave", -16776961);
+        ed.go(2);
+        ed.elements_mut().push(text(
+            "custom-title",
+            "Eigene Funktionen und Gebiete",
+            32.,
+            24.,
+            20.,
+        ));
+        ed.elements_mut().push(text("custom-help","Grafik antippen und mit „Gebiet zeichnen“ einen neuen Rand ziehen.\nMit „Loch oder Insel“ kannst du einen zweiten Umriss ergänzen.",32.,62.,11.));
+        let mut saddle = diagram::region::Region::default()
+            .with_loop(vec![[-2., -2.], [2., -2.], [2., 2.], [-2., 2.]], false)
+            .unwrap();
+        saddle.formula = "(x²-y²)/2".into();
+        let mut bell = saddle
+            .with_loop(
+                vec![
+                    [-2., -2.],
+                    [2., -2.],
+                    [2., 0.],
+                    [1., 0.],
+                    [1., 2.],
+                    [-2., 2.],
+                ],
+                false,
+            )
+            .unwrap()
+            .with_loop(
+                vec![[-1.4, -0.9], [-0.5, -0.9], [-0.5, 0.], [-1.4, 0.]],
+                true,
+            )
+            .unwrap();
+        bell.formula = "2exp(-x²-y²)".into();
+        for (i, (region, kind, title)) in [
+            (
+                saddle,
+                Integral::Surface,
+                "Sattelfläche   ·   z = (x² − y²) / 2",
+            ),
+            (
+                bell.clone(),
+                Integral::Double,
+                "Glocke   ·   z = 2 exp(−x² − y²)",
+            ),
+            (
+                bell,
+                Integral::Boundary,
+                "Rand mit Loch   ·   Umlaufsinn umkehren",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 108. + i as f64 * 236.;
+            let mut s = serde_json::Map::new();
+            let p = Plot {
+                kind,
+                elevation: 36.,
+                ..Default::default()
+            };
+            assert!(region.value(p).is_some());
+            Spec {
+                kind: 1,
+                integral: Some(p),
+                region,
+                transparent: true,
+                ..Default::default()
+            }
+            .write_into(&mut s);
+            ed.elements_mut()
+                .push(text(&format!("custom-label{i}"), title, 32., y, 12.));
+            ed.elements_mut().push(Element::Diagram(Diagram {
+                id: format!("free{i}"),
+                x: 100.,
+                y: y + 16.,
+                w: 390.,
+                h: 212.,
+                rot: None,
+                s,
+                extra: Default::default(),
+            }));
+        }
         ed.go(0);
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../claude/beispiele/signale/Integrale in 3D.kritzel");
@@ -12497,6 +12745,11 @@ mod tests {
             ed.go(page - 1);
             if let Ok(id) = std::env::var("KRITZEL_SELECTED_CHART") {
                 ed.sel = vec![id];
+                if std::env::var_os("KRITZEL_SHOW_DOMAIN").is_some()
+                    && let Some((d, p)) = ed.selected_integral()
+                {
+                    ed.signal.domain = Some(domain::Pad::new(&d, p));
+                }
             }
             let mut output = None;
             for frame in 0..6 {

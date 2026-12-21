@@ -3649,3 +3649,27 @@ Fluss	Flux
 Zwischen Fläche und Fluss wechseln	Switch between area and flux
 Normale umkehren	Reverse normal
 Winkel übernehmen	Set angle
+Umriss am Startpunkt schliessen	Close the outline at its start
+Umriss prüfen	Check the outline
+Grösseren Umriss zeichnen	Draw a larger outline
+Einfacher zeichnen und keine Ränder kreuzen	Simplify the outline and avoid crossing edges
+Auswahl prüfen	Check selection
+Funktion im Gebiet nicht definiert oder Gebiet zu komplex	Function undefined in the region or region too complex
+Formel mit x und y prüfen	Check the formula in x and y
+Loch oder Insel	Hole or island
+Zum Kreissektor	Restore sector
+Zwei gegenüberliegende Ecken mit dem Stift verbinden	Drag the pen between opposite corners
+Innen ein Loch oder daneben eine Insel zeichnen	Draw a hole inside or a separate island outside
+Neuen Rand mit dem Stift zeichnen und am Startpunkt schliessen	Trace the new boundary with the pen and close it at the start
+Umriss	Outline
+Gebiet prüfen	Check region
+Gebiet zeichnen	Draw region
+Integrationsgebiet in der Draufsicht zeichnen	Draw integration bounds from above
+Eigene Höhenfunktion eingeben	Enter a custom height function
+Vorlagen	Presets
+Sattel	Saddle
+Wellen	Waves
+Glocke	Bell
+Grenzen eingeben	Enter limits
+Grenzen prüfen. Es gilt a < b und g(x) ≤ h(x).	Check bounds. Use a < b and g(x) ≤ h(x).
+Von a bis b, unten g(x), oben h(x). Beispiel 0 ; 1 ; x² ; x	From a to b, lower g(x), upper h(x). Example 0 ; 1 ; x² ; x

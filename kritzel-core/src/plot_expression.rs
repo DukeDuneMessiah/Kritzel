@@ -1,4 +1,4 @@
-//! Bounded, single-variable plot expressions. Parse on edit or axis change only.
+//! Bounded plot expressions in one or two variables. Parse on edit or axis change only.
 //! A fixed stack avoids allocating anything per sample. No script or external functions.
 use std::f64::consts::{E, PI};
 
@@ -8,6 +8,7 @@ type BinaryOp = fn(f64, f64) -> f64;
 enum Op {
     Num(f64),
     X,
+    Y,
     Unary(fn(f64) -> f64),
     Binary(BinaryOp),
 }
@@ -16,6 +17,14 @@ pub struct Expression(Vec<Op>);
 
 impl Expression {
     pub fn parse(input: &str) -> Option<Self> {
+        Self::parse_impl(input, false)
+    }
+
+    pub fn parse_xy(input: &str) -> Option<Self> {
+        Self::parse_impl(input, true)
+    }
+
+    fn parse_impl(input: &str, xy: bool) -> Option<Self> {
         if input.len() > 256 {
             return None;
         }
@@ -25,36 +34,47 @@ impl Expression {
             .replace('π', "(pi)")
             .replace(['ω', 'Ω'], "x")
             .replace('−', "-")
-            .replace(',', ".")
             .replace('²', "^2");
         let body = match text.split_once('=') {
             Some((lhs, rhs))
-                if matches!(
-                    lhs.trim(),
-                    "" | "y"
-                        | "f(x)"
-                        | "f(t)"
-                        | "x(t)"
-                        | "y(t)"
-                        | "u(t)"
-                        | "h(t)"
-                        | "x(f)"
-                        | "h(f)"
-                        | "|x(f)|"
-                        | "|h(f)|"
-                        | "|x(x)|"
-                        | "|h(x)|"
-                        | "x[k]"
-                        | "h[k]"
-                ) =>
+                if xy
+                    && matches!(
+                        lhs.trim(),
+                        "z" | "f(x,y)" | "z(x,y)" | "f(x, y)" | "z(x, y)"
+                    ) =>
+            {
+                rhs
+            }
+            Some((lhs, rhs))
+                if !xy
+                    && matches!(
+                        lhs.trim(),
+                        "" | "y"
+                            | "f(x)"
+                            | "f(t)"
+                            | "x(t)"
+                            | "y(t)"
+                            | "u(t)"
+                            | "h(t)"
+                            | "x(f)"
+                            | "h(f)"
+                            | "|x(f)|"
+                            | "|h(f)|"
+                            | "|x(x)|"
+                            | "|h(x)|"
+                            | "x[k]"
+                            | "h[k]"
+                    ) =>
             {
                 rhs
             }
             Some(_) => return None,
             None => &text,
         };
+        let body = body.replace(',', ".");
         let mut parser = Parser {
-            rest: body,
+            xy,
+            rest: &body,
             ops: Vec::new(),
         };
         parser.expr(0, 0)?;
@@ -62,6 +82,10 @@ impl Expression {
     }
 
     pub fn value(&self, x: f64) -> f64 {
+        self.at(x, 0.)
+    }
+
+    pub fn at(&self, x: f64, y: f64) -> f64 {
         let mut stack = [0.; 64];
         let mut n = 0;
         for &op in &self.0 {
@@ -70,8 +94,8 @@ impl Expression {
                     stack[n] = v;
                     n += 1;
                 }
-                Op::X => {
-                    stack[n] = x;
+                Op::X | Op::Y => {
+                    stack[n] = if matches!(op, Op::X) { x } else { y };
                     n += 1;
                 }
                 Op::Unary(f) => stack[n - 1] = f(stack[n - 1]),
@@ -89,6 +113,7 @@ impl Expression {
 }
 
 struct Parser<'a> {
+    xy: bool,
     rest: &'a str,
     ops: Vec<Op>,
 }
@@ -129,10 +154,17 @@ impl Parser<'_> {
                     .bytes()
                     .take_while(u8::is_ascii_alphabetic)
                     .count();
+                let len = if self.xy && matches!(self.rest.as_bytes().first(), Some(b'x' | b'y')) {
+                    1
+                } else {
+                    len
+                };
                 let name = &self.rest[..len];
                 self.rest = &self.rest[len..];
                 match name {
-                    "x" | "t" | "f" | "k" | "w" => self.ops.push(Op::X),
+                    "x" => self.ops.push(Op::X),
+                    "y" if self.xy => self.ops.push(Op::Y),
+                    "t" | "f" | "k" | "w" if !self.xy => self.ops.push(Op::X),
                     "pi" => self.ops.push(Op::Num(PI)),
                     "e" => self.ops.push(Op::Num(E)),
                     _ => {

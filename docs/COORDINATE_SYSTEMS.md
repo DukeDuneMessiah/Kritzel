@@ -678,8 +678,8 @@ characteristic polynomial. Nothing runs per frame or while writing; the menu onl
 
 ## 7. Remaining limits
 
-Section 9 covers the signal tools that were open in this section. General state-space models, arbitrary
-3D integrands and guaranteed collision-free placement on full pages still need work.
+Sections 9 and 10 cover signal tools and graphs of two variables. General state-space models, arbitrary
+parametric surfaces and guaranteed collision-free placement on full pages still need work.
 
 ## 8. Coordinate system interaction checks (2026-12-20)
 
@@ -731,8 +731,7 @@ The height z is h, h(1 − r/R) or h(1 − r²/R²). The parameter ranges are R 
 | Boundary | For F = (−y/2,x/2,0), counterclockwise circulation is R² α / 2. The radial segments contribute zero. Compare with the surface flux of curl F. |
 
 Reversing the normal or boundary changes the sign of the oriented integral. Area stays positive.
-These are teaching models with fixed fields. General parameterizations, arbitrary integrands and free boundary
-paths remain open.
+The vector fields are fixed. Section 10 extends the height and planar region beyond these presets.
 
 ### Measurements and signal experiments
 
@@ -751,3 +750,40 @@ paths remain open.
   The product area is an 800-cell midpoint estimate over the displayed window. Use the existing convolution
   command for the full result. Results on crowded fixed pages retry smaller layouts down to 55% of normal size.
   A completely full page can still force an overlap.
+
+## 10. Functions of two variables and drawn integration domains
+
+Select a double or surface integral, then **z = f(x,y)**. The existing bounded expression parser has a separate
+two-variable entry point. Try `sin(2x)·cos(2y)` or `(x²-y²)/2`. A negative height contributes negatively to the
+double integral. The surface integral uses the area density √(1 + fₓ² + fᵧ²). The camera does not change the result.
+
+### Pen workflow
+
+1. Select **Gebiet zeichnen** for the top view. Trace the new outer boundary with a pen or mouse, returning to
+   the start ring. For a rectangle, drag from one corner to the opposite one. Snap uses the visible grid.
+   The plus and minus buttons change the extent of the drawing grid.
+2. Select **Loch oder Insel** to add another closed contour. Nesting determines whether it cuts out area or adds
+   it. Boundary circulation follows opposite orientations around holes and islands. To replace the region, draw
+   without that option. **Zum Kreissektor** restores the sector and keeps the formula.
+3. Alternatively, enter `a ; b ; g(x) ; h(x)` under **Grenzen eingeben**. For `0 ; 1 ; x² ; x` the shaded
+   domain lies between y = x² and y = x on [0,1]. The bounds are sampled over 80 intervals and stored as vertices.
+   Choose the domain before entering a function that is undefined on the default sector.
+4. An open or crossing contour is rejected. A trace is a temporary preview until the owning pointer lifts.
+   A completed change is one undo step. A cancelled gesture never changes the stored model.
+
+### Accuracy and limits
+
+The shared core accepts up to 12 simple, mutually nonintersecting contours with 192 vertices in total after
+simplification. The integration rule splits horizontal strips at vertex heights and uses paired intersections
+with two-point Gaussian quadrature on subdivided cells. A free expression on a sector uses polar quadrature.
+Graph derivatives use finite differences. The surface mesh and numerical result are cached independently of
+camera motion. Work is capped at 16,000 integration points. Values are numerical estimates. Narrow features,
+singularities between sample sites and rapid oscillations may be missed. Nonfinite samples and excessive
+complexity cancel the edit. Curves on a sphere still use angular bounds. The free contours are planar.
+General parametric surfaces, freely specified vector fields and unrestricted 3D paths are still open.
+
+### Resize and linked charts
+
+During a selection preview the transformed frame is the only selection overlay. Complex planes have no
+selection tint. A link between two separated frames uses a normalized ray in each direction and skips
+overlapping frames. The headless tests cover a long ray, coincident centers, and resizing s and z planes.

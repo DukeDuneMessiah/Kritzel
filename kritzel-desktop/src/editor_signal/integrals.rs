@@ -1,4 +1,5 @@
 //! Selection controls for the 3D integration models. Keep these separate from 2D signal grips.
+use super::domain::{Pad, region};
 use super::*;
 use crate::i18n::tx;
 use diagram::integral::{Integral, Profile};
@@ -148,17 +149,28 @@ impl Editor {
         }
     }
 
-    pub(in crate::editor) fn integral_result(&self, ui: &mut Ui, lk: sel_bar::Look, p: Plot) {
+    pub(in crate::editor) fn integral_result(
+        &self,
+        ui: &mut Ui,
+        lk: sel_bar::Look,
+        d: &Diagram,
+        p: Plot,
+    ) {
+        let r = region(d);
         let symbol = match p.kind {
+            Integral::Double if r.active(p) => "∬",
             Integral::Double => "V",
             Integral::Surface | Integral::Sphere if p.flux => "Φ",
             Integral::Surface | Integral::Sphere => "A",
             Integral::Boundary => "∮ F·dr",
         };
         ui.label(
-            egui::RichText::new(format!("{symbol} ≈ {:.4}", p.value()))
-                .strong()
-                .color(lk.ink),
+            egui::RichText::new(r.value(p).map_or_else(
+                || tx("Gebiet prüfen"),
+                |value| format!("{symbol} ≈ {value:.4}"),
+            ))
+            .strong()
+            .color(lk.ink),
         );
     }
 
@@ -171,15 +183,60 @@ impl Editor {
         mut p: Plot,
         width: f32,
     ) {
+        ui.set_max_width(width);
+        if self.signal.entry.is_some() {
+            let mut shown = false;
+            ui.horizontal_wrapped(|ui| shown = self.entry_ui(ui, lk, th));
+            if shown {
+                if self
+                    .signal
+                    .entry
+                    .as_ref()
+                    .is_some_and(|e| e.kind == Field::Bounds)
+                {
+                    ui.label(tx(
+                        "Von a bis b, unten g(x), oben h(x). Beispiel 0 ; 1 ; x² ; x",
+                    ));
+                }
+                return;
+            }
+        }
+        if self.domain_controls(ui, lk, d, p) {
+            return;
+        }
+        let mut r = region(d);
+        let original = r.clone();
         let old = p;
         let mut mode = self.plot_mode(&d.id, p);
-        ui.set_max_width(width);
         ui.horizontal_wrapped(|ui| {
             if let Some(kind) = models(ui, lk, th, Some(p.kind), "Integraltyp wechseln") {
                 p.kind = kind;
                 mode = Adjust::Orbit;
             }
+            if p.kind != Integral::Sphere
+                && button(
+                    ui,
+                    lk,
+                    tx("Gebiet zeichnen"),
+                    !r.contours.is_empty(),
+                    "Integrationsgebiet in der Draufsicht zeichnen",
+                )
+                .clicked()
+            {
+                self.signal.domain = Some(Pad::new(d, p));
+            }
             if matches!(p.kind, Integral::Double | Integral::Surface) {
+                if button(
+                    ui,
+                    lk,
+                    "z = f(x,y)".into(),
+                    !r.formula.is_empty(),
+                    "Eigene Höhenfunktion eingeben",
+                )
+                .clicked()
+                {
+                    self.enter_value(&d.id, Field::Surface, r.formula.clone());
+                }
                 let options = [
                     (Profile::Plane, "Ebene", "z = h"),
                     (Profile::Cone, "Kegel", "z = h(1 − r/R)"),
@@ -189,12 +246,40 @@ impl Editor {
                 let resp = button(
                     ui,
                     lk,
-                    format!("{} ▾", tx(name)),
+                    format!(
+                        "{} ▾",
+                        tx(if r.formula.is_empty() {
+                            name
+                        } else {
+                            "Vorlagen"
+                        })
+                    ),
                     false,
                     "Höhenfunktion wählen",
                 );
                 sel_bar::menu(&resp, |ui| {
-                    ui.set_min_width(195.);
+                    ui.set_min_width(225.);
+                    for (name, expr) in [
+                        ("Sattel", "(x²-y²)/2"),
+                        ("Wellen", "sin(2x)·cos(2y)"),
+                        ("Glocke", "2exp(-x²-y²)"),
+                    ] {
+                        if crate::widgets::detail_row(
+                            ui,
+                            th,
+                            name,
+                            expr,
+                            &[],
+                            r.formula == expr,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            r.formula = expr.into();
+                            mode = Adjust::Orbit;
+                            ui.close();
+                        }
+                    }
                     for (profile, name, formula) in options {
                         if crate::widgets::detail_row(
                             ui,
@@ -202,12 +287,14 @@ impl Editor {
                             name,
                             formula,
                             &[],
-                            profile == p.profile,
+                            r.formula.is_empty() && profile == p.profile,
                             true,
                         )
                         .clicked()
                         {
+                            r.formula.clear();
                             p.profile = profile;
+                            mode = Adjust::Orbit;
                             ui.close();
                         }
                     }
@@ -286,16 +373,25 @@ impl Editor {
                 }
             };
             tool(Adjust::Orbit, tx("Drehen"), "Ansicht frei drehen");
-            tool(
-                Adjust::Sweep,
-                format!("φ {:.0}°", p.sweep),
-                "Öffnungswinkel ändern",
-            );
-            tool(
-                Adjust::Radius,
-                format!("R {:.2}", p.radius),
-                "Radius ändern",
-            );
+            if p.kind == Integral::Sphere || r.contours.is_empty() {
+                tool(
+                    Adjust::Sweep,
+                    format!("φ {:.0}°", p.sweep),
+                    "Öffnungswinkel ändern",
+                );
+            }
+            if p.kind == Integral::Sphere
+                || r.contours.is_empty()
+                || (p.kind != Integral::Boundary
+                    && r.formula.is_empty()
+                    && p.profile != Profile::Plane)
+            {
+                tool(
+                    Adjust::Radius,
+                    format!("R {:.2}", p.radius),
+                    "Radius ändern",
+                );
+            }
             match p.kind {
                 Integral::Sphere => tool(
                     Adjust::Polar,
@@ -303,6 +399,7 @@ impl Editor {
                     "Polwinkel ändern",
                 ),
                 Integral::Boundary => (),
+                _ if !r.formula.is_empty() => (),
                 _ => tool(Adjust::Height, format!("h {:.2}", p.height), "Höhe ändern"),
             }
             for (sign, label) in [(-1., "−"), (1., "+")] {
@@ -364,7 +461,16 @@ impl Editor {
             Profile::Cone => "h(1 − r/R)",
             Profile::Paraboloid => "h(1 − r²/R²)",
         };
+        let f = if r.formula.is_empty() {
+            f
+        } else {
+            r.formula.as_str()
+        };
         let formula = match p.kind {
+            Integral::Double if r.active(p) => format!("∬ z dx dy     z = {f}"),
+            Integral::Surface if r.active(p) && !p.flux => {
+                format!("∬ √(1 + zₓ² + zᵧ²) dx dy     z = {f}")
+            }
             Integral::Double => format!("∬ z r dr dφ     z = {f}"),
             Integral::Surface if p.flux => format!("∬ F·n dS     F = (0, 0, 1)     z = {f}"),
             Integral::Sphere if p.flux => "∬ F·n dS     F = (x, y, z)".into(),
@@ -382,9 +488,10 @@ impl Editor {
                 .size(12.)
                 .color(lk.ink),
         );
-        if p != old && !self.read_only {
-            self.snapshot();
-            self.write_plot(&d.id, p);
+        if (p != old || r != original)
+            && let Err(msg) = self.save_region(d, p, r)
+        {
+            self.pending_toast = Some(msg.into());
         }
         if self
             .signal

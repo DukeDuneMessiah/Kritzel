@@ -3,6 +3,7 @@
 //! that the host draws like handwriting. The host holds the cache; the pure geometry is here.
 
 pub mod integral;
+pub mod region;
 pub mod study;
 use crate::model::{Diagram, Stroke};
 use serde_json::{json, Map, Value};
@@ -51,6 +52,7 @@ pub struct Spec {
     /// 0 = xy, 1 = xyz.
     pub kind: i64,
     pub study: study::Study,
+    pub region: region::Region,
     pub integral: Option<integral::Plot>,
     pub x: Axis,
     pub y: Axis,
@@ -131,6 +133,7 @@ impl Default for Spec {
         Spec {
             kind: 0,
             study: Default::default(),
+            region: Default::default(),
             integral: None,
             x: a(1.0),
             y: a(1.0),
@@ -496,6 +499,10 @@ impl Spec {
                 .get("study")
                 .and_then(|v| serde_json::from_value::<study::Study>(v.clone()).ok())
                 .unwrap_or_default(),
+            region: s
+                .get("region3d")
+                .and_then(region::Region::read)
+                .unwrap_or_default(),
             integral: s
                 .get("integral3d")
                 .filter(|_| int("k", 0) == 1)
@@ -581,6 +588,11 @@ impl Spec {
             s.remove("study");
         } else {
             s.insert("study".into(), json!(self.study));
+        }
+        if self.kind == 1 && self.integral.is_some() && self.region != region::Region::default() {
+            s.insert("region3d".into(), json!(self.region));
+        } else {
+            s.remove("region3d");
         }
         if let Some(plot) = self.integral.filter(|_| self.kind == 1) {
             s.insert("integral3d".into(), json!(plot.bounded()));
@@ -1781,7 +1793,11 @@ pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
     let axis_w = 0.6f64.max(size * 0.12);
     if sp.kind == 1 {
         if let Some(plot) = sp.integral {
-            integral::draw(plot.bounded(), d, glyphs, &mut o);
+            if sp.region.active(plot) {
+                region::draw(plot.bounded(), d, glyphs, &mut o);
+            } else {
+                integral::draw(plot.bounded(), d, glyphs, &mut o);
+            }
         } else {
             make_xyz(d, glyphs, &mut o, size, lw, axis_w);
         }

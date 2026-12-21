@@ -1226,3 +1226,14 @@ phasor operations, series RLC and parallel impedances, balanced star/delta vecto
 transfer function, grouped Bode measurements, cross-chart Bode, two reconstruction choices, signal sum,
 a sliding convolution product and smaller result placement. General fields and surfaces, physical wiring
 schematics, a controller block editor, higher-dimensional state spaces and fully occupied pages remain open.
+
+## 2026-12-21 · Free functions, drawn bounds and chart stability
+
+1. Extend shared plot expressions to x and y without changing one-variable equations.
+2. Draw an outer boundary, holes or islands in a temporary top view. Check closure, intersections, cancellation
+   and undo. Support rectangles, snap and numeric limits between curves.
+3. Verify signed volume, surface area, flux and circulation against known examples and inspect the example notebook.
+4. Fix the linked-chart crash and stale tint during resize, then replay the s-plane and z-plane interactions.
+
+Implemented in COORDINATE_SYSTEMS.md section 10. Follow-up work includes parametric surfaces, custom vector
+fields and physical stylus checks. The current mesh and integral are bounded numerical approximations.

@@ -156,7 +156,9 @@ Workflow for a new feature:
     New Bode pairs share a group for measured points. The optional `s.study` holds measurements, a time
     bracket and the star/delta connection. XYZ diagrams may carry `s.integral3d` with the model, shape,
     bounds, camera, guides and orientation. Older readers show plain XYZ axes. The shared diagram builder
-    projects the model into cached strokes. Linked `sum`, `slide`, `linear` and `hold` results store their curves
+    projects the model into cached strokes. Optional `s.region3d` stores a height expression and contours
+    in axis coordinates alongside `integral3d`. A spherical view retains the planar region without applying
+    it. Older readers fall back to the stored sector model. Linked `sum`, `slide`, `linear` and `hold` results store their curves
     like other transforms. A slide uses `s.ln.param` for the signed shift.
     Time axes may be named `t/ms` or `t/s`.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is

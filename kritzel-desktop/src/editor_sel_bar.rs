@@ -614,8 +614,8 @@ impl Editor {
                             ui.spacing_mut().item_spacing.y = 4.0;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                if let Some((_, p)) = &integral {
-                                    self.integral_result(ui, lk, *p);
+                                if let Some((d, p)) = &integral {
+                                    self.integral_result(ui, lk, d, *p);
                                 } else {
                                     self.signal_scope_header(ui, lk, th);
                                 }

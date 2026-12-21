@@ -88,6 +88,11 @@ impl Editor {
         y: f32,
         zoom: f32,
     ) -> bool {
+        if let [id] = self.sel.as_slice()
+            && self.editing_domain(id)
+        {
+            return false;
+        }
         // Only the border moves a selected plot. Its interior remains writable and its signals have their own grips.
         if self.chart_selection() {
             let Some((d, _)) = self.selected_coordinate_system() else {

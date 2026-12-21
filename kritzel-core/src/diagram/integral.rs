@@ -155,7 +155,7 @@ const REAR: i64 = 0xffa1bacdu32 as i32 as i64;
 const BASE: i64 = 0xff719bbbu32 as i32 as i64;
 type P = [f64; 2];
 
-fn arrow(o: &mut Out, a: P, b: P, w: f64, color: i64) {
+pub(super) fn arrow(o: &mut Out, a: P, b: P, w: f64, color: i64) {
     let (x, y) = (b[0] - a[0], b[1] - a[1]);
     let len = x.hypot(y);
     if len < 3. * w {
