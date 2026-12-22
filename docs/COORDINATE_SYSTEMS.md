@@ -118,7 +118,7 @@ wants to drag the axis, so let him; he drew over it, so take it over; he is draw
   sin, cos, tan, sqrt, abs, exp, ln, log (base 10), rect, tri, step and ramp. Angles are in radians. The parser
   limits input to 256 bytes, nesting to 24 and compiled operations to 64. Graphs are sampled at 256–1024 intervals.
   Very fast oscillations or narrow features can be undersampled.
-- A free sine or rectangular pulse, or two consecutive crossing strokes, can become a chart via a two-second
+- A free sine or rectangular pulse, or two consecutive crossing strokes, can become a chart via a four-second
   action. Ignoring it leaves the sketch as drawn. The chart and angle actions can be turned off independently
   under **Kurze Hinweise**. A held wave or sine shape within existing axes uses those axes.
 - Choose **Eigene Ziffern** to record individual digits, minus and comma. Missing characters use the built-in
@@ -800,10 +800,20 @@ Whole-curve shading and interval shading belong to the signal itself. Their visi
 signed integral. A zero-height face is dormant until its boundaries separate. Deleting a boundary prunes
 dependent faces in the same undo operation. Sine integrals use the analytic antiderivative.
 
+For a newly marked sine lobe without vertical dividers or other curves, the area stores the chosen
+extremum in cycles (`wavePeak`). This keeps the same half-wave selected when the period changes,
+even if it leaves the visible range and later returns. An amplitude sign change reverses its side.
+Older marks and regions between curves retain their geometric seed.
+
 The formula tab retains its hit area across the gap beside the chart. Tap a quiet legend to show controls.
 The chart stores the legend offset and optional width and maximum row-list height in `fpsize`.
 An entry independent of the variable creates a horizontal line. If necessary the vertical axis grows in
 the same edit. Formula lettering uses saved glyphs first and built-in handwriting where available.
+
+The pen keypad replaces the selection or inserts at the caret. An invalid submission leaves the
+expression available for corrections. The keypad avoids the active field and moves clear of the chart
+when there is space. The page strip ignores presses through floating controls. Cancelling a
+selection releases the rectangle before the next stroke.
 
 The finished layer adapts transparent chart meshes to paper and workspace colors independently.
 Triangles crossing the page boundary are split at the edge. Images and PDFs use an opposing outline
@@ -811,3 +821,18 @@ without reading pixels back from the GPU. The original document colors and expor
 
 Run the desktop library tests matching `intent_` and the core signal tests. Page 17 of the signal
 example shows the scope choices, time measurement, signed area and formula legend.
+
+### Reproducing interaction checks
+
+The standard desktop tests include the two layouts where either a toolbar obscured the add action or
+a tap on a digit reached the page strip. Replay larger ranges with the following commands. Set the
+first seed and the number of rounds independently to isolate a failing case.
+
+```sh
+KRITZEL_CHART_FIRST=0 KRITZEL_CHART_ROUNDS=2048 cargo test -p kritzel-desktop --lib chart_pen_layout_matrix -- --ignored
+KRITZEL_FUZZ_FIRST=16 KRITZEL_FUZZ_STEPS=192 cargo test -p kritzel-desktop --lib random_input_of_every_kind
+KRITZEL_TEST_PAGE_EDGE=1 KRITZEL_PAGES=4 cargo test -p kritzel-desktop --lib example_signals_snapshot -- --ignored
+```
+
+The last command renders a transparent chart across the edge of white paper on a dark workspace
+to `target/onenote-qa/signale-4.png`.

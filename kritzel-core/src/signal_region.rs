@@ -863,6 +863,100 @@ pub fn write_area_meta(shape: &mut Shape, axes: &Axes, region: &Region) {
     shape.extra.insert("area".into(), Value::Object(obj));
 }
 
+/// When a mark singles out a sine half-wave, remember which crest or trough
+/// the user chose. A fixed x coordinate can land in a different cycle after
+/// editing the period. Keep multi-curve and vertically bounded faces geometric.
+pub fn write_marked_area(
+    shape: &mut Shape,
+    axes: &Axes,
+    region: &Region,
+    signals: &[Shape],
+    bounds: &[Bound],
+) {
+    if let Some((lobe, phase)) = marked_peak(region, signals, bounds)
+        .and_then(|(id, s, phase)| Some((wave_face(id, s, phase, axes)?, phase)))
+    {
+        write_area_meta(shape, axes, &lobe);
+        shape.extra.get_mut("area").unwrap()["wavePeak"] = json!(phase);
+    } else {
+        write_area_meta(shape, axes, region);
+    }
+}
+
+fn marked_peak<'a>(
+    region: &'a Region,
+    signals: &[Shape],
+    bounds: &[Bound],
+) -> Option<(&'a str, Signal, f64)> {
+    let mut ids = region.uppers.iter().chain(&region.lowers).flatten();
+    let id = ids.next()?;
+    if ids.any(|other| other != id)
+        || bounds
+            .iter()
+            .any(|b| (b.t - region.a).abs() < 1e-5 || (b.t - region.b).abs() < 1e-5)
+    {
+        return None;
+    }
+    let s = signals.iter().find(|s| s.id == *id).and_then(Signal::of)?;
+    if s.form != Form::Sine || s.height.abs() <= s.base.abs() {
+        return None;
+    }
+    let period = s.period.filter(|p| *p > 0.)?;
+    let t = (region.a + region.b) / 2.;
+    let peak = if s.value(t, true) * s.height > 0. {
+        0.25
+    } else {
+        0.75
+    };
+    let cycle = ((t - s.t0) / period - peak).round();
+    Some((id, s, cycle + peak))
+}
+
+/// Clip the original lobe to the current view. A temporarily offscreen
+/// face goes dormant instead of moving to another visible crest.
+fn wave_face(id: &str, s: Signal, phase: f64, axes: &Axes) -> Option<Region> {
+    let period = s.period?;
+    let amplitude = if phase.rem_euclid(1.) < 0.5 {
+        s.height
+    } else {
+        -s.height
+    };
+    if amplitude.abs() <= s.base.abs() {
+        return None;
+    }
+    let center = s.t0 + period * phase;
+    let half = period * (-s.base / amplitude).acos() / std::f64::consts::TAU;
+    let (lo, hi) = s.visible_span(axes, Some((center - half, center + half)));
+    if hi <= lo {
+        return None;
+    }
+    let t = (lo + hi) / 2.;
+    // The same analytical limits drive creation and every refit. A new curve
+    // drawn through the lobe cannot change its endpoints or its integral.
+    let above = amplitude > 0.;
+    let upper = above.then(|| id.to_owned());
+    let lower = (!above).then(|| id.to_owned());
+    let edge = |i: usize, top: bool| {
+        let x = lo + (hi - lo) * i as f64 / 160.;
+        [x, if top == above { s.value(x, true) } else { 0. }]
+    };
+    let polygon = (0..=160)
+        .map(|i| edge(i, true))
+        .chain((0..=160).rev().map(|i| edge(i, false)))
+        .collect();
+    Some(Region {
+        a: lo,
+        b: hi,
+        uppers: vec![upper.clone()],
+        lowers: vec![lower.clone()],
+        upper,
+        lower,
+        seed: [t, 0.5 * s.value(t, true)],
+        area: s.integral_area(axes, None, Some((lo, hi)))?.abs(),
+        polygon,
+    })
+}
+
 /// IDs of the boundaries actually used by this face, including secondary
 /// curves at intersections. An empty ID is the horizontal axis.
 pub fn boundaries(info: &Value) -> impl Iterator<Item = &str> {
@@ -964,21 +1058,39 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
         // Only the curves the area was drawn between (and the t axis): a curve drawn into the chart later does not
         // cut it (user test 2026-12-18: a third curve turned ∫(x₁ − x₂) into ∫(x₁ − max(x₂, x₃))).
         let own: Vec<_> = boundaries(info).collect();
-        let (curves, bounds) = curves_and_bounds(elements, &axes, None, &|id| own.contains(&id));
-        let next = refit(
-            a,
-            b,
-            seed,
-            up.as_deref(),
-            lo.as_deref(),
-            &curves,
-            &bounds,
-            (x0, x1),
-        );
-        updates.push((index, next));
+        let peak = info
+            .get("wavePeak")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+            .and_then(|phase| {
+                let id = own.first()?;
+                elements.iter().find_map(|e| match e {
+                    Element::Shape(shape) if shape.id == *id => Signal::of(shape)
+                        .filter(|s| s.form == Form::Sine)
+                        .map(|s| (*id, s, phase)),
+                    _ => None,
+                })
+            });
+        let next = if let Some((id, s, phase)) = peak {
+            wave_face(id, s, phase, &axes)
+        } else {
+            let (curves, bounds) =
+                curves_and_bounds(elements, &axes, None, &|id| own.contains(&id));
+            refit(
+                a,
+                b,
+                seed,
+                up.as_deref(),
+                lo.as_deref(),
+                &curves,
+                &bounds,
+                (x0, x1),
+            )
+        };
+        updates.push((index, next, peak.map(|(_, _, phase)| phase)));
     }
     let mut changed = false;
-    for (index, next) in updates {
+    for (index, next, peak) in updates {
         if let Element::Shape(shape) = &mut elements[index] {
             let old_points = std::mem::take(&mut shape.p);
             // The face can vanish temporarily (zero amplitude or a clipped domain).
@@ -992,6 +1104,9 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
             };
             let old_info = shape.extra.remove("area");
             write_area_meta(shape, &axes, &next);
+            if let Some(phase) = peak {
+                shape.extra.get_mut("area").unwrap()["wavePeak"] = json!(phase);
+            }
             changed |= shape.p != old_points || old_info.as_ref() != shape.extra.get("area");
         }
     }

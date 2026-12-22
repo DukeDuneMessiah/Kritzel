@@ -35,21 +35,33 @@ impl Expression {
             .replace(['ω', 'Ω'], "x")
             .replace('−', "-")
             .replace('²', "^2");
-        let body = match text.split_once('=') {
-            Some((lhs, rhs))
-                if xy
-                    && matches!(
-                        lhs.trim(),
-                        "z" | "f(x,y)" | "z(x,y)" | "f(x, y)" | "z(x, y)"
-                    ) =>
-            {
-                rhs
-            }
-            Some((lhs, rhs))
-                if !xy
-                    && matches!(
-                        lhs.trim(),
-                        "" | "y"
+        let body = if let Some((lhs, rhs)) = text.split_once('=') {
+            // Accept the exact labels produced by the editor, including a pasted
+            // x₁(t) or f₂(x). Keep rejecting assignments to unrelated variables.
+            let name: String = lhs.chars().filter(|c| !c.is_whitespace()).collect();
+            let numbered = ["x", "f"].iter().any(|base| {
+                let Some(tail) = name.strip_prefix(base) else {
+                    return false;
+                };
+                let Some(digits) = tail
+                    .strip_suffix("(t)")
+                    .or_else(|| tail.strip_suffix("(x)"))
+                else {
+                    return false;
+                };
+                !digits.is_empty()
+                    && digits
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || ('₀'..='₉').contains(&c))
+            });
+            let valid = if xy {
+                matches!(name.as_str(), "z" | "f(x,y)" | "z(x,y)")
+            } else {
+                numbered
+                    || matches!(
+                        name.as_str(),
+                        "" | "f"
+                            | "y"
                             | "f(x)"
                             | "f(t)"
                             | "x(t)"
@@ -64,12 +76,14 @@ impl Expression {
                             | "|h(x)|"
                             | "x[k]"
                             | "h[k]"
-                    ) =>
-            {
-                rhs
+                    )
+            };
+            if !valid {
+                return None;
             }
-            Some(_) => return None,
-            None => &text,
+            rhs
+        } else {
+            &text
         };
         let body = body.replace(',', ".");
         let mut parser = Parser {
@@ -152,7 +166,20 @@ impl Parser<'_> {
                     .bytes()
                     .take_while(|c| c.is_ascii_digit() || *c == b'.')
                     .count();
-                let num = self.rest[..len].parse().ok()?;
+                // Read a signed decimal exponent as part of the number. A
+                // standalone e and a product such as 2e still mean Euler's e.
+                let mut len = len;
+                if let Some(rest) = self.rest[len..].strip_prefix('e') {
+                    let sign = usize::from(rest.starts_with(['+', '-']));
+                    let digits = rest[sign..].bytes().take_while(u8::is_ascii_digit).count();
+                    if digits > 0 {
+                        len += 1 + sign + digits;
+                    }
+                }
+                let num = self.rest[..len]
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())?;
                 self.rest = &self.rest[len..];
 
                 self.ops.push(Op::Num(num));
@@ -258,6 +285,11 @@ mod tests {
             ("2sin(π*t)", 0.5, 2.),
             ("cos(pi*x)+exp(0)", 1., 0.),
             ("2^3^2", 0., 512.),
+            ("f = 5", 0., 5.),
+            ("x₁(t) = 1,5e−3", 0., 0.0015),
+            ("f₂ ( x ) = 2x", 3., 6.),
+            ("2e", 0., 2. * E),
+            ("3E+2", 0., 300.),
         ] {
             assert!(
                 (Expression::parse(src).unwrap().value(x) - y).abs() < 1e-8,
@@ -271,6 +303,8 @@ mod tests {
             "()",
             "1.2.3",
             "z=t",
+            "1e9999",
+            "x₁(x)=y=t",
             "x;",
             "tan(δ)",
             &"-".repeat(255),

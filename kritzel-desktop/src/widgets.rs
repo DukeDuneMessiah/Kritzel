@@ -728,29 +728,106 @@ pub(crate) fn keypad_key() -> f32 {
     }
 }
 
+const KEYPAD_GAP: f32 = 5.;
+
+/// Prefer full-sized keys next to the panel. In a short split pane the
+/// whole panel may not fit together with the keypad. Protect the input row
+/// first and only reduce the dimension that would cover it.
+pub(crate) fn keypad_layout(
+    canvas: Rect,
+    panel: Rect,
+    field: Rect,
+    graph: Option<Rect>,
+    padding: egui::Vec2,
+    rows: &[&[&str]],
+) -> (egui::Pos2, egui::Vec2) {
+    let gap = KEYPAD_GAP;
+    let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1) as f32;
+    let n = rows.len().max(1) as f32;
+    let natural = keypad_key();
+    let space = |room: f32, count: f32| ((room - gap * (count - 1.)) / count).clamp(24., natural);
+    let key_w = space(canvas.width() - padding.x, cols);
+    let width = key_w * cols + gap * (cols - 1.) + padding.x;
+    let height = natural * n + gap * (n - 1.) + padding.y;
+    let right = canvas.right() - panel.right() - 6.;
+    let left = panel.left() - canvas.left() - 6.;
+    let mut key_h = natural;
+    let at = if canvas.bottom() - panel.bottom() >= height + 6. {
+        panel.left_bottom() + vec2(0., 6.)
+    } else if panel.top() - canvas.top() >= height + 6. {
+        panel.left_top() - vec2(0., height + 6.)
+    } else if right >= width {
+        panel.right_top() + vec2(6., 0.)
+    } else if left >= width {
+        panel.left_top() - vec2(width + 6., 0.)
+    } else {
+        let above = field.top() - canvas.top() - 8.;
+        let below = canvas.bottom() - field.bottom() - 8.;
+        key_h = space(above.max(below) - padding.y, n);
+        let y = if below >= above {
+            field.bottom() + 8.
+        } else {
+            field.top() - 8. - (key_h * n + gap * (n - 1.) + padding.y)
+        };
+        egui::pos2(panel.left(), y)
+    };
+    // Keep the graph in view while editing. Near the edge of a small window
+    // the input and its controls take priority over the preview.
+    let size = vec2(width, key_h * n + gap * (n - 1.) + padding.y);
+    let fit = |p: egui::Pos2| p.max(canvas.min).min((canvas.max - size).max(canvas.min));
+    let mut at = fit(at);
+    if let Some(plot) = graph.map(|r| r.expand(8.))
+        && plot.intersects(Rect::from_min_size(at, size))
+    {
+        let clear = [
+            egui::pos2(plot.right() + 1., at.y),
+            egui::pos2(plot.left() - size.x - 1., at.y),
+            egui::pos2(at.x, plot.bottom() + 1.),
+            egui::pos2(at.x, plot.top() - size.y - 1.),
+            panel.right_top() + vec2(6., 0.),
+            panel.left_top() - vec2(width + 6., 0.),
+        ];
+        at = clear
+            .into_iter()
+            .map(fit)
+            .filter(|&p| {
+                let pad = Rect::from_min_size(p, size);
+                !pad.intersects(plot) && !pad.intersects(panel) && !pad.intersects(field)
+            })
+            .min_by(|a, b| a.distance_sq(at).total_cmp(&b.distance_sq(at)))
+            .unwrap_or(at);
+    }
+    (at, vec2(key_w, key_h))
+}
+
 /// A keypad for entering numbers and formulas with the pen or a finger (user feedback 2026-12-17: "a number field
-/// I can use with the pen"): rows of keys, each a label; `"✓"` is drawn in the accent color. A key wider than one
-/// letter grows. Returns the label of the key tapped in this frame.
+/// I can use with the pen"): rows of keys, each a label; `"✓"` is drawn in the accent color. The rows share column widths. Returns the label of the key tapped in this frame.
 pub(crate) fn keypad(
     ui: &mut Ui,
     look: KeypadLook,
+    size: egui::Vec2,
     rows: &[&[&'static str]],
 ) -> Option<&'static str> {
-    let size = keypad_key();
     let mut pressed = None;
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(KEYPAD_GAP);
         for row in rows {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(KEYPAD_GAP);
                 for &key in *row {
                     let galley = ui.painter().layout_no_wrap(
                         key.to_owned(),
-                        font(if key.chars().count() > 2 { 14.0 } else { 18.0 }, W::Medium),
+                        font(
+                            if key.chars().count() > 2 {
+                                (size.x * 0.39).min(14.)
+                            } else {
+                                (size.x * 0.55).min(18.)
+                            },
+                            W::Medium,
+                        ),
                         look.ink,
                     );
-                    let w = size.max(galley.size().x + 18.0);
-                    let (r, resp) = ui.allocate_exact_size(vec2(w, size), Sense::click());
+                    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
                     let primary = key == "✓";
                     let fill = if primary {
                         look.accent

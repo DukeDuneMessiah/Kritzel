@@ -4572,13 +4572,22 @@ impl Editor {
             )
         });
         let (pos, down, pressed, released, now, wheel, hover, touch, dt) = input;
+        // The strip reads raw events for scrolling and long-press reordering.
+        // A floating formula keypad, menu or dialog can cover these coordinates.
+        // Gate the initial press only so a captured drag can still leave the list.
+        let exposed = |p| {
+            ui.ctx()
+                .layer_id_at(p)
+                .is_none_or(|layer| layer == ui.layer_id())
+        };
+        let pressed = pressed && pos.is_some_and(exposed);
         // The list area belongs to the bar (not to the window or the canvas).
         let _ = ui.interact(
             list,
             ui.scope_id().with("strip_list"),
             Sense::click_and_drag(),
         );
-        if hover.is_some_and(|h| list.contains(h)) && wheel != 0.0 {
+        if wheel != 0.0 && hover.is_some_and(|h| list.contains(h) && exposed(h)) {
             self.strip_scroll -= wheel;
             self.strip_fling = None;
         }
@@ -4655,7 +4664,7 @@ impl Editor {
         let mut page_menu = None;
         // Right-click on a preview: the page menu.
         if ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary))
-            && let Some(at) = pos.filter(|p| list.contains(*p))
+            && let Some(at) = pos.filter(|p| list.contains(*p) && exposed(*p))
             && let Some(index) = rects(self.strip_scroll)
                 .iter()
                 .position(|tr| tr.expand2(vec2(8.0, 14.0)).contains(at))

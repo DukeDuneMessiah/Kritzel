@@ -35,6 +35,37 @@ fn chart_connector(a: Rect, b: Rect) -> Option<[Pos2; 2]> {
     })
 }
 
+/// Preserve the user's anchor in the document. If the current selection
+/// toolbar would cover a control, use the closest clear position just for
+/// this frame. On very short canvases use the largest vertical gap.
+fn legend_origin(preferred: Pos2, size: Vec2, bounds: Rect, bar: Option<Rect>) -> Pos2 {
+    let clamp = |p: Pos2| p.max(bounds.min).min((bounds.max - size).max(bounds.min));
+    let anchor = clamp(preferred);
+    let Some(obstacle) = bar
+        .map(|r| r.expand(5.))
+        .filter(|r| r.intersects(Rect::from_min_size(anchor, size)))
+    else {
+        return anchor;
+    };
+    [
+        pos2(anchor.x, obstacle.bottom() + 1.),
+        pos2(anchor.x, obstacle.top() - size.y - 1.),
+        pos2(obstacle.right() + 1., anchor.y),
+        pos2(obstacle.left() - size.x - 1., anchor.y),
+    ]
+    .into_iter()
+    .map(clamp)
+    .filter(|&p| !obstacle.intersects(Rect::from_min_size(p, size)))
+    .min_by(|a, b| a.distance_sq(anchor).total_cmp(&b.distance_sq(anchor)))
+    .unwrap_or_else(|| {
+        if obstacle.top() - bounds.top() > bounds.bottom() - obstacle.bottom() {
+            clamp(bounds.min + vec2(anchor.x - bounds.left(), 0.))
+        } else {
+            clamp(pos2(anchor.x, bounds.bottom() - size.y))
+        }
+    })
+}
+
 /// Reach of a handle, in screen points: pen and mouse are precise, a finger gets more (48 dp targets on the tablet).
 const REACH_PEN: f64 = 12.0;
 const REACH_FINGER: f64 = 24.0;
@@ -67,6 +98,8 @@ pub(super) struct SignalState {
     pub(super) offer: Option<ChartOffer>,
     pub(super) picker: Option<crate::color_picker::ColorPicker>,
     entry: Option<Entry>,
+    /// Actual edit widget, shared by keyboard and pen keypad.
+    field: Option<(egui::Id, Rect, egui::text::CCursorRange)>,
 
     /// What holds the handle (pen, mouse or finger); other sources do not move it.
     source: Option<Source>,
@@ -153,6 +186,93 @@ struct Entry {
     reason: Option<&'static str>,
     /// Edited in the formula box beside this chart instead of the selection bar.
     panel: Option<String>,
+}
+
+impl SignalState {
+    fn bind_field(&mut self, edit: &egui::Response, e: &mut Entry) {
+        use egui::{text::CCursorRange, text_edit::TextEditState};
+        if e.focus {
+            if !e.error {
+                // Each new entry gets its own selection and undo history, even
+                // if a previous formula happened to occupy the same widget.
+                let mut state = TextEditState::default();
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::select_all_str(&e.text)));
+                state.store(&edit.ctx, edit.id);
+            }
+            // Avoid opening the system keyboard on top of the pen keypad.
+            if !cfg!(target_os = "android") {
+                edit.request_focus();
+            }
+        }
+        // egui collapses the range on the frame the keypad gets focus.
+        // Retain the previous range until the user changes the edit itself.
+        let prior = self
+            .field
+            .filter(|(id, _, _)| *id == edit.id)
+            .map(|(_, _, range)| range);
+        let range = if edit.has_focus() || edit.changed() || e.focus || prior.is_none() {
+            TextEditState::load(&edit.ctx, edit.id).and_then(|s| s.cursor.char_range())
+        } else {
+            prior
+        };
+        self.field = Some((
+            edit.id,
+            edit.rect,
+            range.unwrap_or_else(|| CCursorRange::one(egui::text::CCursor::end_of_str(&e.text))),
+        ));
+        e.focus = false;
+        if edit.changed() {
+            e.error = false;
+        }
+    }
+
+    fn apply_key(&mut self, ctx: &egui::Context, text: &mut String, key: &str) {
+        use egui::{
+            text::{CCursor, CCursorRange},
+            text_edit::TextEditState,
+        };
+        let field = self.field.map(|(id, _, _)| id);
+        let mut state = field
+            .and_then(|id| TextEditState::load(ctx, id))
+            .unwrap_or_default();
+        let count = text.chars().count();
+        let (mut a, b) = self.field.map_or((count, count), |(_, _, range)| {
+            let r = range.as_sorted_char_range();
+            (r.start.0.min(count), r.end.0.min(count))
+        });
+        let insert = match key {
+            "⌫" => {
+                if a == b {
+                    a = a.saturating_sub(1);
+                }
+                String::new()
+            }
+            "−" => "-".into(),
+            "sqrt" | "ln" | "abs" | "sin" | "cos" | "exp" | "rect" | "tri" | "step" => {
+                format!("{key}(")
+            }
+            _ => key.to_owned(),
+        };
+        let byte = |index| {
+            text.char_indices()
+                .nth(index)
+                .map_or(text.len(), |(pos, _)| pos)
+        };
+        text.replace_range(byte(a)..byte(b), &insert);
+        if let Some(id) = field {
+            let next = CCursorRange::one(CCursor::new(a + insert.chars().count()));
+            state.cursor.set_char_range(Some(next));
+            if let Some((_, _, range)) = &mut self.field {
+                *range = next;
+            }
+            state.store(ctx, id);
+            if !cfg!(target_os = "android") {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+        }
+    }
 }
 
 /// What the edited row of a formula box asked for in this frame.
@@ -1325,7 +1445,7 @@ impl Editor {
             f: Some(rgb | 0x5900_0000),
             extra,
         };
-        region::write_area_meta(&mut shape, axes, &found);
+        region::write_marked_area(&mut shape, axes, &found, signals, &bounds);
         let look = forced_look.unwrap_or_else(|| {
             if axes.geo().spec.sketch.is_some() {
                 AreaLook::Hatch
@@ -3877,6 +3997,7 @@ impl Editor {
     }
 
     fn enter_value(&mut self, id: &str, kind: Field, text: String) {
+        self.signal.field = None;
         self.signal.entry = Some(Entry {
             id: id.to_owned(),
             kind,
@@ -4120,14 +4241,7 @@ impl Editor {
             },
             if equation { 210. } else { 110. },
         );
-        // The keypad is the input on the tablet: focusing the field would bring up the on-screen keyboard too.
-        if e.focus && !cfg!(target_os = "android") {
-            edit.request_focus();
-        }
-        e.focus = false;
-        if edit.changed() {
-            e.error = false;
-        }
+        self.signal.bind_field(&edit, &mut e);
         let submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ok = sel_bar::icon_button(ui, &mut self.text_icons, "mi_Check", true, lk, "Übernehmen")
             .clicked()
@@ -4188,11 +4302,11 @@ impl Editor {
             self.signal.pad = None;
             return;
         };
-        let var: &'static str = match self
+        let axes = self
             .selected_signal()
             .map(|(_, _, a)| a)
-            .or_else(|| self.selected_coordinate_system().map(|(_, a)| a))
-        {
+            .or_else(|| self.selected_coordinate_system().map(|(_, a)| a));
+        let var: &'static str = match &axes {
             Some(a) if signal_domain::is_time_axis(&a.geo().spec.x_name) => "t",
             _ => "x",
         };
@@ -4256,16 +4370,27 @@ impl Editor {
             .and_then(|e| e.panel.as_ref())
             .and_then(|chart| self.signal.panels.iter().find(|(id, _)| id == chart))
             .map_or(bar, |(_, r)| *r);
-        let key = crate::widgets::keypad_key() + 5.;
-        let height = rows.len() as f32 * key + 16.;
-        let room_below = self
+        let bounds = self
             .canvas_rect
-            .is_none_or(|c| bar.bottom() + 8. + height <= c.bottom());
-        let (pos, pivot) = if room_below {
-            (bar.left_bottom() + vec2(0., 6.), Align2::LEFT_TOP)
-        } else {
-            (bar.left_top() - vec2(0., 6.), Align2::LEFT_BOTTOM)
-        };
+            .unwrap_or_else(|| ctx.content_rect())
+            .shrink(6.);
+        let field = self.signal.field.map_or(bar, |(_, rect, _)| rect);
+        let graph = axes.as_ref().zip(self.canvas_rect).map(|(axes, canvas)| {
+            let geo = axes.geo();
+            let view = self.view(canvas);
+            Rect::from_min_size(
+                view.to_screen(geo.x as f32, geo.y as f32),
+                vec2(geo.w as f32, geo.h as f32) * view.zoom,
+            )
+        });
+        let (pos, size) = crate::widgets::keypad_layout(
+            bounds,
+            bar,
+            field,
+            graph,
+            lk.frame().total_margin().sum(),
+            rows,
+        );
         let look = crate::widgets::KeypadLook {
             key: lk.hover,
             hover: lk.on,
@@ -4276,15 +4401,10 @@ impl Editor {
         let area = egui::Area::new(egui::Id::unique(("signal_keypad", &self.file.meta.id)))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
-            .pivot(pivot)
-            .constrain_to(
-                self.canvas_rect
-                    .unwrap_or_else(|| ctx.content_rect())
-                    .shrink(6.),
-            )
+            .constrain_to(bounds)
             .show(ctx, |ui| {
                 lk.frame()
-                    .show(ui, |ui| crate::widgets::keypad(ui, look, rows))
+                    .show(ui, |ui| crate::widgets::keypad(ui, look, size, rows))
                     .inner
             });
         self.signal.pad = Some(area.response.rect);
@@ -4295,24 +4415,16 @@ impl Editor {
             return;
         };
         e.error = false;
-        match pressed {
-            "⌫" => {
-                e.text.pop();
+        if pressed == "✓" {
+            if self.save_entry(&e) {
+                self.signal.pad = None;
+                ctx.request_repaint();
+                return;
             }
-            "✓" => {
-                if self.save_entry(&e) {
-                    self.signal.pad = None;
-                    return;
-                }
-                e.error = true;
-                e.reason = self.signal.reason.take();
-            }
-            "−" => e.text.push('-'),
-            "sqrt" | "ln" | "abs" | "sin" | "cos" | "exp" | "rect" | "tri" | "step" => {
-                e.text.push_str(pressed);
-                e.text.push('(');
-            }
-            other => e.text.push_str(other),
+            e.error = true;
+            e.reason = self.signal.reason.take();
+        } else {
+            self.signal.apply_key(ctx, &mut e.text, pressed);
         }
         self.signal.entry = Some(e);
         ctx.request_repaint();
@@ -5475,10 +5587,12 @@ impl Editor {
             {
                 at.x = chart_rect.left() - required - 10.;
             }
-            at.x = at.x.clamp(
-                bounds.left(),
-                (bounds.right() - required).max(bounds.left()),
-            );
+            let previous_height = last
+                .iter()
+                .find(|(id, r)| *id == chart_id && r.width() > 170.)
+                .map_or(120., |(_, r)| r.height());
+            at = legend_origin(at, vec2(required, previous_height), bounds, self.sel_bar);
+
             let th = if crate::render::chart::luminance(paper) > 0.179 {
                 &Theme::LIGHT
             } else {
@@ -5761,7 +5875,7 @@ impl Editor {
                                     continue;
                                 }
                                 shown_any = true;
-                                if !item.square
+                                if !item.square && !item.sub
                                     && editing.as_ref().is_some_and(|(id, _)| *id == item.select)
                                 {
                                     match self.panel_entry_row(ui, th, item.dot, width) {
@@ -6108,15 +6222,10 @@ impl Editor {
                 Field::Transfer => "1/(s+1)",
                 _ => "2·sin(π·t)",
             };
-            let edit =
-                crate::widgets::text_field(ui, th, &mut e.text, hint, (width - 120.0).max(90.0));
-            if e.focus && !cfg!(target_os = "android") {
-                edit.request_focus();
-            }
-            e.focus = false;
-            if edit.changed() {
-                e.error = false;
-            }
+            let room = (ui.available_width().min(width) - 2. * (crate::widgets::row_height() + 6.))
+                .max(56.);
+            let edit = crate::widgets::text_field(ui, th, &mut e.text, hint, room);
+            self.signal.bind_field(&edit, &mut e);
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if crate::widgets::icon_button(
                 ui,
@@ -8742,7 +8851,7 @@ fn bode_marks(shape: &mut DocShape, axes: &Axes, pts: &[[f64; 2]]) {
 }
 
 /// One row of a formula box: an optional word and a typeset formula (`formula_view`), on one line when they fit
-/// into `room`, else the word above and the formula below, made smaller down to 60 % when it alone is wider.
+/// into `room`, else the word above and the formula below, scaled to fit the row.
 /// Decimal points follow the language (1,5 in German); the stored formula keeps its point. `back` paints the row's
 /// background (selected, hovered) before the text. Returns the row's rectangle and its click response.
 #[allow(clippy::too_many_arguments)]
@@ -8972,18 +9081,22 @@ fn pill(painter: &egui::Painter, th: &Theme, at: Pos2, text: &str) {
 }
 
 #[cfg(test)]
+#[path = "editor_signal/interaction_tests.rs"]
+mod interaction_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::test_util::editor_pages;
     use super::*;
 
-    fn editor_with_chart() -> (Editor, String) {
+    pub(super) fn editor_with_chart() -> (Editor, String) {
         let mut ed = editor_pages(1, Tool::Pen("BALLPOINT"));
         ed.insert_coordinate_system(Some((60.0, 80.0)));
         let id = ed.sel[0].clone();
         (ed, id)
     }
 
-    fn chart_axes(ed: &Editor, id: &str) -> Axes {
+    pub(super) fn chart_axes(ed: &Editor, id: &str) -> Axes {
         ed.elements()
             .iter()
             .find_map(|e| match e {
@@ -9015,7 +9128,7 @@ mod tests {
         })
     }
 
-    fn formula_input(ed: &mut Editor, text: &str) -> bool {
+    pub(super) fn formula_input(ed: &mut Editor, text: &str) -> bool {
         ed.save_entry(&Entry {
             id: ed.sel[0].clone(),
             text: text.into(),
@@ -9120,6 +9233,43 @@ mod tests {
             (line.form, line.height, line.base, line.from),
             (Form::Line, 0., 1., None)
         );
+    }
+
+    #[test]
+    fn intent_one_sine_lobe_keeps_its_cycle_after_period_change_and_clipping() {
+        let (mut ed, id) = editor_with_chart();
+        let axes = chart_axes(&ed, &id);
+        let sig = Signal {
+            period: Some(2.),
+            ..pulse(Form::Sine, 1., 2.)
+        };
+        let key = put_signal(&mut ed, &axes, sig, "wave", -1);
+        assert!(ed.try_signal(&zigzag(&axes, 2.25, 2.75, 0.15, 0.65)));
+        ed.answer_chart(intent::Answer::Face);
+        ed.sel = vec![key];
+        ed.change_signal(|s, _| Signal {
+            period: Some(4.),
+            ..s
+        });
+        let area = |ed: &Editor| areas(ed)[0].extra["area"].clone();
+        assert!(
+            (area(&ed)["a"].as_f64().unwrap() - 4.).abs() < 1e-4,
+            "{}",
+            area(&ed)
+        );
+        ed.change_signal(|s, _| Signal { height: -1., ..s });
+        assert_eq!(area(&ed)["lo"], "wave");
+        assert!((area(&ed)["A"].as_f64().unwrap() - 4. / std::f64::consts::PI).abs() < 0.001);
+        ed.change_signal(|s, _| Signal {
+            period: Some(8.),
+            ..s
+        });
+        assert!(area(&ed).get("A").is_none());
+        ed.change_signal(|s, _| Signal {
+            period: Some(2.),
+            ..s
+        });
+        assert!((area(&ed)["a"].as_f64().unwrap() - 2.).abs() < 1e-4);
     }
 
     #[test]
@@ -12335,7 +12485,7 @@ mod tests {
         assert!((poles[0][0] + 2.0).abs() < 0.3);
     }
 
-    fn zigzag(axes: &Axes, t0: f64, t1: f64, y0: f64, y1: f64) -> Element {
+    pub(super) fn zigzag(axes: &Axes, t0: f64, t1: f64, y0: f64, y1: f64) -> Element {
         let corners: Vec<[f64; 2]> = (0..=10)
             .map(|i| {
                 let t = t0 + (t1 - t0) * f64::from(i) / 10.0;
@@ -12345,7 +12495,7 @@ mod tests {
         stroke_through(axes, &corners)
     }
 
-    fn areas(ed: &Editor) -> Vec<DocShape> {
+    pub(super) fn areas(ed: &Editor) -> Vec<DocShape> {
         ed.elements()
             .iter()
             .filter_map(|e| match e {

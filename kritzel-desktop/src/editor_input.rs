@@ -257,6 +257,8 @@ impl Editor {
         cx: &CanvasFrame,
     ) -> bool {
         let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
+        // A lost mouse release must not take the next pen's move and lift.
+        self.pointer.rect = None;
         self.angle_confirmation = None;
         self.signal.offer = None;
         self.cancel_signal_entry();

@@ -1610,12 +1610,13 @@ impl Signal {
                 let mut prev = self.base + expr.value(lo - self.t0);
                 for i in 1..=steps {
                     let v = self.base + expr.value(lo + i as f64 * dt - self.t0);
-                    if prev.is_finite() && v.is_finite() {
-                        sum += 0.5 * (prev + v) * dt;
+                    if !prev.is_finite() || !v.is_finite() {
+                        return None;
                     }
+                    sum += 0.5 * (prev + v) * dt;
                     prev = v;
                 }
-                Some(sum)
+                sum.is_finite().then_some(sum)
             }
             _ => {
                 let verts = self.vertices(lo, hi);
@@ -2618,6 +2619,13 @@ fn read_point_pairs(v: Option<&Value>) -> Vec<Point> {
 pub fn formula_of(shape: &Shape, var: &str) -> Option<String> {
     if let Some(expr) = equation(shape) {
         if !expr.trim().is_empty() {
+            // The legend supplies its own name. Preserve the full expression
+            // for editing and keep labels of computed data sets untouched.
+            let expr = if Signal::of(shape).is_some_and(|s| s.form == Form::Equation) {
+                expr.split_once('=').map_or(expr, |(_, body)| body)
+            } else {
+                expr
+            };
             return Some(expr.trim().to_owned());
         }
     }
@@ -3886,6 +3894,22 @@ pub(crate) mod tests {
         assert_eq!(format_value(-0.5).replace(',', "."), "−0.5");
         assert_eq!(format_value(2.0), "2");
         assert_eq!(format_value(-0.0001), "0");
+    }
+
+    #[test]
+    fn typed_equations_keep_one_name_and_do_not_integrate_across_undefined_samples() {
+        let a = axes();
+        let mut sh =
+            Signal::new(Form::Equation, 0., 1.).shape(&a, "curve".into(), "BALLPOINT", 0, 2.);
+        assert!(Signal::set_equation(&mut sh, &a, "x₁(t) = 1/t"));
+        assert_eq!(equation(&sh), Some("x₁(t) = 1/t"));
+        assert_eq!(formula_of(&sh, "t").as_deref(), Some("1/t"));
+        assert_eq!(
+            Signal::of(&sh)
+                .unwrap()
+                .integral_area(&a, Some(&sh), Some((-1., 1.))),
+            None
+        );
     }
 
     #[test]

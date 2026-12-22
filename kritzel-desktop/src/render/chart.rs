@@ -120,8 +120,24 @@ impl Backdrop {
                 } else {
                     ratio
                 };
-                let a = readable(ink, self.paper, ratio);
-                let b = readable(ink, self.outside, ratio);
+                // Thin handwriting and dotted guides lose contrast to antialiasing.
+                // Leave extra headroom on dark sheets, keeping grid lines quieter.
+                let adapt = |bg| {
+                    let target = if luminance(bg) < 0.055 {
+                        if ratio >= 4.5 && ink.r() == ink.g() && ink.g() == ink.b() {
+                            10.
+                        } else if ratio >= 3. {
+                            4.5
+                        } else {
+                            ratio
+                        }
+                    } else {
+                        ratio
+                    };
+                    readable(ink, bg, target)
+                };
+                let a = adapt(self.paper);
+                let b = adapt(self.outside);
                 let bounds = m.calc_bounds();
                 let inside = self.sheet.contains_rect(bounds);
                 let outside = !self.sheet.intersects(bounds);
@@ -273,6 +289,35 @@ mod tests {
                         assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn intent_dark_workspace_keeps_thin_labels_bright_beyond_the_sheet() {
+        let outside = Color32::from_rgb(25, 28, 35);
+        let backdrop = Backdrop {
+            sheet: Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(50., 100.)),
+            paper: Color32::WHITE,
+            outside,
+            textured: false,
+        };
+        let mut m = Mesh::default();
+        let ink = Color32::from_gray(26);
+        m.add_colored_rect(
+            Rect::from_min_max(egui::pos2(12., 48.), egui::pos2(80., 50.)),
+            ink,
+        );
+        let mut shape = Shape::mesh(m);
+        backdrop.paint(&mut shape, 4.5);
+        let Shape::Mesh(m) = shape else {
+            panic!("expected mesh")
+        };
+        for v in &m.vertices {
+            if v.pos.x > 50. {
+                assert!((luminance(v.color) + 0.05) / (luminance(outside) + 0.05) >= 10.);
+            } else if v.pos.x < 50. {
+                assert_eq!(v.color, ink);
             }
         }
     }
