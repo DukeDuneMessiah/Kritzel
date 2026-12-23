@@ -2161,8 +2161,10 @@ Mehr …	More …
 1 Treffer	1 hit
 {} Treffer	{} hits
 Durchsucht getippten Text, Kommentare und PDF-Text. Enter startet die Suche.	Searches typed text, comments and PDF text. Enter starts the search.
-Ungerade	Odd
-Gerade	Even
+Ungerade Seiten	Odd pages
+Gerade Seiten	Even pages
+Gerade	Line
+Symmetrie	Symmetry
 Seitenzahlen	Page numbers
 Einzelne Seiten und Bereiche, z. B. 1-4, 6-8, 12	Single pages and ranges, e.g. 1-4, 6-8, 12
 1-4, 6-8, 12	1-4, 6-8, 12
@@ -3749,3 +3751,13 @@ Grenzen	Limits
 Nur so weit, wie schraffiert ist	Only as far as it is hatched
 Zwei Zahlen eingeben, die kleinere zuerst: 1 ; 2	Enter two numbers, the smaller one first: 1 ; 2
 Die Grenzen liegen ausserhalb der Achse	The limits lie outside the axis
+Formel prüfen, zum Beispiel x² oder t·x	Check the formula, for example x² or t·x
+Zwischen diesen Grenzen hat das Integral keinen Wert	The integral has no value between these limits
+Integral ändern (oder mit dem Stift darauf schreiben)	Change the integral (or write on it with the pen)
+Alle Rechtecke	All rectangles
+Fläche ausmalen	Fill this area
+Alle Dreiecke	All triangles
+Alle Bögen	All arches
+Alle Zähne	All teeth
+Ganze Kurve	Whole curve
+Nur die Fläche, die schraffiert wurde	Only the area that was hatched

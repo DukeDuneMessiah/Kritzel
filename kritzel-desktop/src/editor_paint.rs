@@ -1437,7 +1437,16 @@ impl Editor {
         let curve = transform.is_none()
             && (self.selected_touch_shape())
                 .is_some_and(|s| kritzel_core::signal::Signal::of(s).is_some());
-        if !curve {
+        // A filled area shows its own outline; it has no frame to pull at.
+        let area = (self.selected_touch_shape())
+            .filter(|s| transform.is_none() && s.extra.contains_key("area"));
+        if let Some(area) = area {
+            let mut outline: Vec<Pos2> = (area.p.as_chunks::<2>().0.iter())
+                .map(|p| view.to_screen(p[0] as f32, p[1] as f32))
+                .collect();
+            outline.extend(outline.first().copied());
+            painter.line(outline, Stroke::new(2.0, th.acc.gamma_multiply(0.75)));
+        } else if !curve {
             painter.extend(Shape::dashed_line(&c, Stroke::new(1.5, th.acc), 6.0, 4.0));
         }
         let turned = transform.is_some_and(|tf| tf.reshapes());
@@ -1526,6 +1535,13 @@ impl Editor {
                 top,
             )
         };
+        // Beside the formulas rather than on them where it is too low to stand above.
+        let left = (self.legend_frame())
+            .map(|f| f.expand(14.0))
+            .filter(|f| Rect::from_min_size(pos2(left, top), size).intersects(*f))
+            .map(|f| f.left() - size.x)
+            .filter(|beside| *beside >= rect.left())
+            .unwrap_or(left);
         // It is drawn afterwards in `selection_bar_ui` (core `selection_bar` determines the buttons).
         self.sel_bar = self.bar_beside_legend(Rect::from_min_size(pos2(left, top), size));
     }

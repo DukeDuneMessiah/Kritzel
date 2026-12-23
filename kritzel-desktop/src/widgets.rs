@@ -774,12 +774,12 @@ pub(crate) const KEYPAD_GAP: f32 = 5.;
 
 /// A keypad for entering numbers and formulas with the pen or a finger (user feedback 2026-12-17: "a number field
 /// I can use with the pen"): rows of keys, each a label; `"✓"` is drawn in the accent color. The rows share column widths. Returns the label of the key tapped in this frame.
-pub(crate) fn keypad(
+pub(crate) fn keypad<'a>(
     ui: &mut Ui,
     look: KeypadLook,
     size: egui::Vec2,
-    rows: &[&[&'static str]],
-) -> Option<&'static str> {
+    rows: &[&[&'a str]],
+) -> Option<&'a str> {
     let mut pressed = None;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::splat(KEYPAD_GAP);

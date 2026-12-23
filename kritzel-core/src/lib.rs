@@ -56,6 +56,7 @@ pub mod ink_input;
 pub mod ink_search;
 pub mod ink_style;
 pub mod ink_text;
+pub mod integrand;
 pub mod interchange;
 pub mod library;
 pub mod library_sort;

@@ -477,7 +477,10 @@ impl Editor {
             .iter()
             .find_map(|e| match e {
                 Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
-                Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+                Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => {
+                    let filling = s.f.filter(|_| s.extra.contains_key("area"));
+                    Some(filling.map_or(s.c, |f| i64::from((f as u32 | 0xFF00_0000) as i32)))
+                }
                 Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.c),
                 _ => None,
             })
@@ -660,12 +663,16 @@ impl Editor {
                                 ui.set_max_width(max_w.min(700.0));
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 // Axes are set in the chart's "Ansicht" menu, not in a dialog (2026-12-19).
+                                // An area has no line of its own to make thicker.
+                                let area =
+                                    (self.sel.first()).is_some_and(|id| self.is_chart_area(id));
                                 let groups: Vec<Vec<_>> = layout
                                     .specific
                                     .iter()
                                     .map(|g| {
                                         g.iter()
                                             .filter(|e| e.item != Item::DiagramAxes)
+                                            .filter(|e| !(area && e.item == Item::InkWidth))
                                             .copied()
                                             .collect()
                                     })

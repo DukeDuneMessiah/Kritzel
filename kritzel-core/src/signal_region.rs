@@ -17,6 +17,9 @@ type Point = [f64; 2];
 pub struct Curve<'a> {
     pub id: Option<String>,
     pub f: Box<dyn Fn(f64) -> Option<f64> + 'a>,
+    /// Where the curve bends or jumps, in order: outline and integral are cut there, so that the edge of a pulse is an
+    /// edge and not a steep line between two samples.
+    pub knots: Vec<f64>,
 }
 
 impl Curve<'_> {
@@ -25,6 +28,7 @@ impl Curve<'_> {
         Curve {
             id: None,
             f: Box::new(|_| Some(0.0)),
+            knots: Vec::new(),
         }
     }
 }
@@ -89,7 +93,7 @@ pub fn is_scribble(pts: &[Point]) -> bool {
 }
 
 /// How often the stroke turns back along one axis.
-fn turns_along(pts: &[Point], axis: usize, diag: f64) -> usize {
+pub(crate) fn turns_along(pts: &[Point], axis: usize, diag: f64) -> usize {
     let mut turns = 0;
     // Measure the excursion since the last extremum. At high sample rates each individual delta can be smaller than
     // the noise floor.
@@ -139,7 +143,9 @@ fn bisect(mut lo: f64, mut hi: f64, g: impl Fn(f64) -> Option<f64>) -> f64 {
     for _ in 0..40 {
         let mid = 0.5 * (lo + hi);
         match g(mid) {
-            Some(v) if v.signum() == sign => lo = mid,
+            // Zero is on neither side (`0.0.signum()` is 1): behind the edge of a pulse the curve lies on the axis,
+            // and the search ran past the edge to the end of the step (an area from 1.998 instead of 2).
+            Some(v) if v != 0.0 && v.signum() == sign => lo = mid,
             _ => hi = mid,
         }
     }
@@ -405,7 +411,23 @@ fn trace_face(
     let mut area = 0.0;
     let mut upper_pts: Vec<Point> = Vec::with_capacity(TOTAL_POLY + spans.len() * 2);
     let mut lower_pts: Vec<Point> = Vec::with_capacity(TOTAL_POLY + spans.len() * 2);
-    for s in &spans {
+    let pieces = spans.iter().flat_map(|s| {
+        let mut cuts = vec![s.t0];
+        for i in [s.up, s.lo] {
+            let inner = |t: &&f64| **t > s.t0 + 1e-9 && **t < s.t1 - 1e-9;
+            cuts.extend(curves[i].knots.iter().filter(inner));
+        }
+        cuts.push(s.t1);
+        cuts.sort_by(f64::total_cmp);
+        cuts.windows(2)
+            .map(|w| Span {
+                t0: w[0],
+                t1: w[1],
+                ..*s
+            })
+            .collect::<Vec<_>>()
+    });
+    for s in pieces {
         let sw = s.t1 - s.t0;
         if sw <= 1e-12 {
             continue;
@@ -415,7 +437,7 @@ fn trace_face(
             let te = t.clamp(s.t0 + eps, s.t1 - eps);
             at_curve(&curves[idx], te).unwrap_or(0.0)
         };
-        let n_int = ((sw / total_w * TOTAL_INT as f64).ceil() as usize).max(8);
+        let n_int = ((sw / total_w * TOTAL_INT as f64).ceil() as usize).max(2);
         let h = sw / n_int as f64;
         for i in 0..n_int {
             let (s0, s1) = (s.t0 + i as f64 * h, s.t0 + (i + 1) as f64 * h);
@@ -423,7 +445,7 @@ fn trace_face(
             let g1 = (eval(s.up, s1) - eval(s.lo, s1)).max(0.0);
             area += 0.5 * (g0 + g1) * h;
         }
-        let n_poly = ((sw / total_w * TOTAL_POLY as f64).ceil() as usize).max(2);
+        let n_poly = ((sw / total_w * TOTAL_POLY as f64).ceil() as usize).max(1);
         for i in 0..=n_poly {
             let t = s.t0 + sw * i as f64 / n_poly as f64;
             let p = [t, eval(s.up, t)];
@@ -594,6 +616,22 @@ pub fn refit(
     bounds: &[Bound],
     x: (f64, f64),
 ) -> Option<Region> {
+    let old = (old_a, old_b);
+    refit_within(old, seed, up_hint, lo_hint, curves, bounds, x, x)
+}
+
+/// [`refit`] that looks for the face only inside `window`.
+#[allow(clippy::too_many_arguments)]
+fn refit_within(
+    (old_a, old_b): (f64, f64),
+    seed: Option<Point>,
+    up_hint: Option<&str>,
+    lo_hint: Option<&str>,
+    curves: &[Curve],
+    bounds: &[Bound],
+    x: (f64, f64),
+    window: (f64, f64),
+) -> Option<Region> {
     let (x0, x1) = x;
     if !x0.is_finite() || !x1.is_finite() || x1 <= x0 || curves.len() < 2 {
         return None;
@@ -611,6 +649,11 @@ pub fn refit(
         .map(|p| p[0])
         .unwrap_or(0.5 * (old_a + old_b))
         .clamp(x0 + dt, x1 - dt);
+    let (from, to) = (window.0.max(x0 + dt), window.1.min(x1 - dt));
+    if to <= from {
+        return None;
+    }
+    let t_mid = t_mid.clamp(from, to);
 
     // Moving a level through the axis swaps the bounds. Only flip when
     // the old ordering is reversed across the entire previous interval.
@@ -670,11 +713,11 @@ pub fn refit(
 
     // Attempt 2: scan outward from `t_mid` for the nearest lobe where `up_hint > lo_hint`.
     let scan_steps = 400usize;
-    let step = (x1 - x0) / scan_steps as f64;
+    let step = (to - from) / scan_steps as f64;
     for k in 1..=scan_steps {
         for dir in [-1.0, 1.0] {
             let t = t_mid + dir * k as f64 * step;
-            if t <= x0 + dt || t >= x1 - dt {
+            if t <= from || t >= to {
                 continue;
             }
             if let Some(ym) = interior_y(t, None) {
@@ -745,6 +788,7 @@ fn curves_and_bounds<'a>(
                             } else if g.form != Form::Discrete && keep(&s.id) {
                                 curves.push(Curve {
                                     id: Some(s.id.clone()),
+                                    knots: g.knots(x0, x1),
                                     f: signal_transform::region_curve(s, g),
                                 });
                             }
@@ -831,6 +875,7 @@ fn curves_and_bounds<'a>(
             let id = e.id().map(str::to_owned);
             curves.push(Curve {
                 id,
+                knots: Vec::new(),
                 f: Box::new(move |t| {
                     if t < p0[0] - 1e-9 || t > p1[0] + 1e-9 {
                         None
@@ -931,6 +976,17 @@ fn walls(t: f64) -> Bound {
     }
 }
 
+/// Whether two areas (their `area` entries) fill the same face, however exactly its ends were found.
+pub fn same_face(one: &Value, other: &Value) -> bool {
+    let near = |key: &str| match (one[key].as_f64(), other[key].as_f64()) {
+        (Some(a), Some(b)) => (a - b).abs() <= 1e-6 * a.abs().max(1.0),
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    (["chart", "up", "lo", "ups", "los"].iter()).all(|key| one[*key] == other[*key])
+        && near("a")
+        && near("b")
+}
+
 /// The limits an area was given (`own_limits`, or typed).
 pub fn limits_of(area: &Value) -> [Option<f64>; 2] {
     ["from", "to"].map(|key| {
@@ -1010,7 +1066,42 @@ pub fn write_marked_area(
         shape.extra.get_mut("area").unwrap()["wavePeak"] = json!(phase);
     } else {
         write_area_meta(shape, axes, region);
+        let own = region.uppers.iter().chain(&region.lowers).flatten();
+        let wave = first_wave(own.map(String::as_str), |id| {
+            signals.iter().find(|s| s.id == id).and_then(Signal::of)
+        });
+        remember_cycle(shape, region, wave, bounds);
     }
+}
+
+/// The first periodic curve among the boundaries of a face: start and period.
+fn first_wave<'a>(
+    mut ids: impl Iterator<Item = &'a str>,
+    signal: impl Fn(&str) -> Option<Signal>,
+) -> Option<(f64, f64)> {
+    ids.find_map(|id| {
+        let s = signal(id)?;
+        let period = s.period.filter(|p| *p > 1e-9)?;
+        Some((s.t0, period))
+    })
+}
+
+/// Notes in which repetition of its curve a face lies (`cycle`, in periods from the start), so that it stays under its
+/// pulse when the period or the start changes: found by its place alone it slid into the neighbour, and two areas ended
+/// up in one pulse. Not for a face over several repetitions or one closed by a drawn line.
+fn remember_cycle(shape: &mut Shape, region: &Region, wave: Option<(f64, f64)>, bounds: &[Bound]) {
+    let Some(area) = shape.extra.get_mut("area").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let closed = |t: f64| bounds.iter().any(|b| (b.t - t).abs() < 1e-5);
+    let cycle = wave
+        .filter(|(_, period)| region.b - region.a <= period * (1.0 + 1e-6))
+        .filter(|_| !closed(region.a) && !closed(region.b))
+        .map(|(start, period)| (region.seed[0] - start) / period);
+    match cycle {
+        Some(c) => area.insert("cycle".into(), json!((c * 1e6).round() / 1e6)),
+        None => area.remove("cycle"),
+    };
 }
 
 fn marked_peak<'a>(
@@ -1202,8 +1293,38 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
                 })
             });
         let limits = limits_of(info);
+        let wave = first_wave(own.iter().copied(), |id| {
+            elements.iter().find_map(|e| match e {
+                Element::Shape(shape) if shape.id == id => Signal::of(shape),
+                _ => None,
+            })
+        });
+        let cycle = info
+            .get("cycle")
+            .and_then(Value::as_f64)
+            .filter(|c| c.is_finite() && limits == [None; 2])
+            .zip(wave);
+        let mut closed_by = Vec::new();
         let next = if let Some((id, s, phase)) = peak {
             wave_face(id, s, phase, &axes)
+        } else if let Some((cycle, (start, period))) = cycle {
+            let (curves, bounds) =
+                curves_and_bounds(elements, &axes, None, &|id| own.contains(&id));
+            let t = start + cycle * period;
+            let half = (b - a) / 2.0;
+            // Out of view it waits for its pulse to come back.
+            let next = refit_within(
+                (t - half, t + half),
+                Some([t, seed.map_or(0.0, |p| p[1])]),
+                up.as_deref(),
+                lo.as_deref(),
+                &curves,
+                &bounds,
+                (x0, x1),
+                (t - period / 2.0, t + period / 2.0),
+            );
+            closed_by = bounds;
+            next
         } else {
             let (curves, mut bounds) =
                 curves_and_bounds(elements, &axes, None, &|id| own.contains(&id));
@@ -1212,7 +1333,7 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
             let (a, b) = (from.unwrap_or(a), to.unwrap_or(b));
             let seed = seed.filter(|p| p[0] > a && p[0] < b);
             bounds.extend(limits.into_iter().flatten().map(walls));
-            refit(
+            let next = refit(
                 a,
                 b,
                 seed,
@@ -1221,12 +1342,15 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
                 &curves,
                 &bounds,
                 (x0, x1),
-            )
+            );
+            closed_by = bounds;
+            next
         };
-        updates.push((index, next, peak.map(|(_, _, phase)| phase), limits));
+        let peak = peak.map(|(_, _, phase)| phase);
+        updates.push((index, next, peak, limits, wave, closed_by));
     }
     let mut changed = false;
-    for (index, next, peak, limits) in updates {
+    for (index, next, peak, limits, wave, bounds) in updates {
         if let Element::Shape(shape) = &mut elements[index] {
             let old_points = std::mem::take(&mut shape.p);
             // The face can vanish temporarily (zero amplitude or a clipped domain).
@@ -1240,8 +1364,13 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
             };
             let old_info = shape.extra.remove("area");
             write_area_meta(shape, &axes, &next);
-            if let Some(phase) = peak {
-                shape.extra.get_mut("area").unwrap()["wavePeak"] = json!(phase);
+            // What the user integrates over it stays.
+            if let Some(own) = old_info.as_ref().and_then(|a| a.get(crate::integrand::KEY)) {
+                shape.extra.get_mut("area").unwrap()[crate::integrand::KEY] = own.clone();
+            }
+            match peak {
+                Some(phase) => shape.extra.get_mut("area").unwrap()["wavePeak"] = json!(phase),
+                None => remember_cycle(shape, &next, wave, &bounds),
             }
             if let Some(area) = shape.extra.get_mut("area") {
                 set_limits(area, limits);
@@ -1260,6 +1389,7 @@ mod tests {
     fn sine() -> Curve<'static> {
         Curve {
             id: Some("sin".into()),
+            knots: Vec::new(),
             f: Box::new(|t| Some((PI * t / 4.0).cos() * 2.0)),
         }
     }
@@ -1364,6 +1494,7 @@ mod tests {
         // The second sketch: the area between the hump and a rising line, closed where they cross.
         let line = Curve {
             id: Some("ramp".into()),
+            knots: Vec::new(),
             f: Box::new(|t| Some(0.8 + 0.25 * t)),
         };
         let curves = [sine(), line, Curve::axis()];
@@ -1386,10 +1517,12 @@ mod tests {
         // switching the upper boundary seamlessly from line to sin where they cross around t ≈ 0.706!
         let s = Curve {
             id: Some("x1".into()),
+            knots: Vec::new(),
             f: Box::new(|t| Some((PI * t).sin())),
         };
         let line = Curve {
             id: Some("x2".into()),
+            knots: Vec::new(),
             f: Box::new(|t| Some(1.13 * t)),
         };
         let curves = [s, line, Curve::axis()];
@@ -1415,6 +1548,7 @@ mod tests {
             Curve::axis(),
             Curve {
                 id: Some("level".into()),
+                knots: Vec::new(),
                 f: Box::new(|_| Some(-2.)),
             },
         ];
@@ -1439,6 +1573,7 @@ mod tests {
             vec![
                 Curve {
                     id: Some("s".into()),
+                    knots: Vec::new(),
                     f: Box::new(move |t| Some(amp * (PI * (t - shift)).sin())),
                 },
                 Curve::axis(),
@@ -1482,5 +1617,147 @@ mod tests {
         assert!((shifted.a - 0.9).abs() < 1e-3, "{}", shifted.a);
         assert!((shifted.b - 1.9).abs() < 1e-3, "{}", shifted.b);
         assert!((shifted.area - 3.0 / PI).abs() < 1e-3, "{}", shifted.area);
+    }
+
+    /// A chart from −1 to 6 with a pulse train (period, width, height) and a line at 1.7.
+    fn pulses(t0: f64, period: f64, width: f64, height: f64) -> Vec<Element> {
+        let spec = crate::diagram::Spec::signal();
+        let mut chart = crate::model::Diagram {
+            id: "c".into(),
+            x: 40.0,
+            y: 70.0,
+            w: 380.0,
+            h: 175.0,
+            rot: None,
+            s: Map::new(),
+            extra: Map::new(),
+        };
+        spec.write_into(&mut chart.s);
+        let axes = Axes::of(&chart).unwrap();
+        let mut train = Signal::new(Form::Rect, t0, height);
+        (train.period, train.width) = (Some(period), width);
+        let mut level = Signal::new(Form::Line, 0.0, 0.0);
+        (level.height, level.base) = (0.0, 1.7);
+        let shape = |s: Signal, id: &str| {
+            Element::Shape(s.shape(&axes, id.into(), "BALLPOINT", -16777216, 2.0))
+        };
+        vec![
+            shape(train, "train"),
+            shape(level, "level"),
+            Element::Diagram(chart),
+        ]
+    }
+
+    fn put(els: &mut Vec<Element>, id: &str, at: Point) -> Region {
+        let axes = axes_in(els);
+        let shapes: Vec<Shape> = els
+            .iter()
+            .filter_map(|e| match e {
+                Element::Shape(s) if s.k == crate::signal::KIND => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        let (curves, bounds) = chart_curves_and_bounds(els, &axes, None);
+        let (l, r) = (at[0] - 0.1, at[0] + 0.1);
+        let marks = zigzag(l, r, at[1] - 0.1, at[1] + 0.1);
+        let found = find(&marks, &curves, &bounds, axes.x_range(), 3.0).expect("a face");
+        drop(curves);
+        let mut area = shapes[0].clone();
+        area.id = id.into();
+        area.k = "FREE".into();
+        area.extra = Map::new();
+        write_marked_area(&mut area, &axes, &found, &shapes, &bounds);
+        els.insert(0, Element::Shape(area));
+        found
+    }
+
+    fn axes_in(els: &[Element]) -> Axes {
+        let Some(Element::Diagram(d)) = els.last() else {
+            panic!("the chart comes last")
+        };
+        Axes::of(d).unwrap()
+    }
+
+    fn change(els: &mut [Element], edit: impl Fn(&mut Signal)) {
+        let axes = axes_in(els);
+        for e in els.iter_mut() {
+            if let Element::Shape(s) = e {
+                if s.id == "train" {
+                    let mut sig = Signal::of(s).unwrap();
+                    edit(&mut sig);
+                    sig.apply(s, &axes);
+                }
+            }
+        }
+        refit_chart_areas(els, "c");
+    }
+
+    fn area_of<'a>(els: &'a [Element], id: &str) -> &'a Shape {
+        els.iter()
+            .find_map(|e| match e {
+                Element::Shape(s) if s.id == id => Some(s),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// User test 2026-12-23: the integral of a pulse ran from 1.998 to 3.001.
+    #[test]
+    fn the_limits_and_the_integral_of_a_pulse_are_exact() {
+        let mut els = pulses(0.0, 2.0, 1.0, 1.0);
+        let pulse = put(&mut els, "a", [2.5, 0.5]);
+        assert!(
+            (pulse.a - 2.0).abs() < 1e-9 && (pulse.b - 3.0).abs() < 1e-9,
+            "{pulse:?}"
+        );
+        assert!((pulse.area - 1.0).abs() < 1e-9);
+        let band = put(&mut els, "b", [1.5, 1.4]);
+        assert!((band.area - 8.9).abs() < 1e-9, "{}", band.area);
+        // The outline has the corners of every pulse, no slanted edge.
+        for w in band.polygon.windows(2) {
+            let (dx, dy) = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+            assert!(dx < 1e-6 || dy < 1e-6, "{w:?}");
+        }
+    }
+
+    /// User test 2026-12-23: while the period was dragged two areas slid into the same pulse.
+    #[test]
+    fn an_area_stays_under_its_pulse_while_the_train_changes() {
+        let mut els = pulses(0.0, 2.0, 1.0, 1.0);
+        put(&mut els, "second", [2.5, 0.5]);
+        put(&mut els, "third", [4.5, 0.5]);
+        put(&mut els, "band", [1.5, 1.4]);
+        let mut period = 2.0;
+        while period > 0.62 {
+            period -= 0.013;
+            change(&mut els, |s| {
+                (s.period, s.width) = (Some(period), period / 2.0)
+            });
+            for (id, k) in [("second", 1.0), ("third", 2.0)] {
+                let info = &area_of(&els, id).extra["area"];
+                let (a, b) = (info["a"].as_f64().unwrap(), info["b"].as_f64().unwrap());
+                assert!((a - k * period).abs() < 1e-6, "{id} at T = {period}: {a}");
+                assert!(
+                    (b - (k + 0.5) * period).abs() < 1e-6,
+                    "{id} at T = {period}: {b}"
+                );
+            }
+            let band = &area_of(&els, "band").extra["area"];
+            assert_eq!(
+                [band["a"].as_f64(), band["b"].as_f64()],
+                [Some(-1.0), Some(6.0)]
+            );
+        }
+        // The start moves: the area goes along.
+        change(&mut els, |s| s.t0 += 0.3);
+        let a = area_of(&els, "third").extra["area"]["a"].as_f64().unwrap();
+        assert!((a - 2.0 * period - 0.3).abs() < 1e-6, "{a}");
+        // Its pulse leaves the picture: the area waits for it and does not take another one.
+        change(&mut els, |s| (s.period, s.width) = (Some(3.5), 1.0));
+        assert!(area_of(&els, "third").p.is_empty());
+        assert!(!area_of(&els, "second").p.is_empty());
+        change(&mut els, |s| (s.period, s.width) = (Some(2.0), 1.0));
+        let a = area_of(&els, "third").extra["area"]["a"].as_f64().unwrap();
+        assert!((a - 4.3).abs() < 1e-6, "{a}");
     }
 }

@@ -866,9 +866,10 @@ seed.
 ### Bar, menus and strip
 
 The bar shows the parts of the chart as segments and a few named menus. A menu opens right below the bar, only as wide as
-its content, inside the free canvas. The bar keeps clear of the floating tool row and the side panels. The strip lies
-over the lower edge of the page, never moves the page and steps aside for the page and zoom pills. It is hidden while a
-stroke, a drag or a text entry is running. The blue bracket of a time measurement opens its limits in the same way as a
+its content, inside the free canvas. The bar keeps clear of the floating tool row and the side panels. The strip stands
+directly below the chart or sketch it asks about (`strip_beside_chart`), above it or beside it where there is no room, and
+only as a last resort at the lower edge of the page. It keeps clear of the formulas, the selection bar and the floating
+bars, and never moves the page. It is hidden while a stroke, a drag or a text entry is running. The blue bracket of a time measurement opens its limits in the same way as a
 formula. The page strip ignores presses through controls.
 
 The finished layer adapts transparent chart meshes to paper and workspace colors independently. Triangles crossing the
@@ -944,3 +945,30 @@ more than a handful of values get no steps, because nobody would write them out.
 
 Limits: the steps cover the signal forms of the usual tables, not every typed equation. Magnitude axes name the sum of
 their lines `|X(f)|`, since the lines of a sine have phases.
+
+## 13. Corrections after a user test (screen recordings, 2026-12-23)
+
+### Hatching in several goes
+
+A stroke that goes back and forth but is not sure enough stays ink and waits for six seconds (`signal_hatch::may_go_on`,
+`SignalState::waiting`). A second one in the same face fills it and takes the first along (`Kind::Together`); before, the
+second one was read as scratching out the first. Until then the strip offers "Fläche ausmalen". Strokes that go over the
+same ground many times (`dense`) and large, coarse zigzags on a small part of the axis (`coarse`) fill at once if they lie
+in the face. A zigzag as small as writing never does: it could be a word. Hatching a filled face again changes that area
+instead of adding a second one (`signal_region::same_face`).
+
+### An integral is a formula, too
+
+A tap on the row of an area opens the integrand as well as the limits (`integrand`): `x²`, `t·x`, `2·x` or `x₁ − x₂` over the
+same interval. The area is drawn for the curve, the row says what is integrated.
+
+### Erasing and deleting
+
+The eraser and scratching out take an area without its curve, wherever the area is hit and the curve is not. Deleting a curve
+takes its areas, integrals, formula and letters along, in one undo step, no matter how it is deleted (eraser, bar, Delete
+key, scratching out, the whole chart).
+
+### Dragging
+
+A dragged curve keeps its form: no recognition runs while a handle moves. Lengths on eighths are written exactly (0,625).
+Helper lines are single faint lines, and the letter of an area stands beside the numbers of the axis.

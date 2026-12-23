@@ -580,7 +580,8 @@ impl Editor {
                 || matches!(e, Element::Image(i) if kritzel_core::linked_table::keeps_shape(i))
                 // A signal is changed by its own handles; turning it means nothing on its axes. A coordinate system
                 // has handles at its axis ends there (user wish 2026-12-14: simple, nothing in the way).
-                || matches!(e, Element::Shape(s) if s.k == kritzel_core::signal::KIND)
+                || matches!(e, Element::Shape(s)
+                    if s.k == kritzel_core::signal::KIND || s.extra.contains_key("area"))
                 || matches!(e, Element::Diagram(_))
         });
         if only_tables {

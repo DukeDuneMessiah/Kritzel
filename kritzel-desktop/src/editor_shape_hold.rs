@@ -257,6 +257,19 @@ impl Editor {
         }
     }
 
+    /// Where the stroke was that "Strich behalten" would bring back.
+    pub(super) fn kept_ink_bounds(&self) -> Option<geom::Bounds> {
+        let points = self.keep_ink.as_ref()?.points.as_chunks::<3>().0;
+        (points.iter())
+            .map(|p| geom::Bounds {
+                l: p[0],
+                t: p[1],
+                r: p[0],
+                b: p[1],
+            })
+            .reduce(geom::Bounds::union)
+    }
+
     /// "Keep handwriting" chip after a stroke became a shape. One tap undoes the shape and restores the ink.
     pub(super) fn remaining_keep_ink(&mut self) -> Option<u64> {
         let k = self.keep_ink.as_ref()?;

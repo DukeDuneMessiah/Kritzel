@@ -1136,8 +1136,15 @@ impl Editor {
             if !hit.is_empty() {
                 // A fill often crosses its own boundary. Resolve enclosed
                 // chart faces before letting a scratch-out delete the curve.
-                if hit.iter().any(|&i|matches!(&self.elements()[i],Element::Shape(s) if s.k==kritzel_core::signal::KIND || s.extra.contains_key("area")))
-                    && self.try_chart_fill_before_erase(&el,stroke) { return; }
+                // So does the second stroke of a hatching over the first one.
+                let of_chart = |e: &Element| matches!(e, Element::Shape(s) if s.k == kritzel_core::signal::KIND || s.extra.contains_key("area"));
+                let begun =
+                    (hit.iter()).all(|&i| self.elements()[i].id().is_some_and(|id| self.waits(id)));
+                if (begun || hit.iter().any(|&i| of_chart(&self.elements()[i])))
+                    && self.try_chart_fill_before_erase(&el, stroke, begun)
+                {
+                    return;
+                }
                 self.snapshot();
                 let els = self.elements_mut();
                 for idx in hit.into_iter().rev() {
@@ -1202,6 +1209,7 @@ impl Editor {
         {
             return;
         }
+        self.wait_for_more(&el);
         self.finish_tip_ink(el, tip_result);
     }
 }

@@ -179,6 +179,11 @@ pub struct Signal {
     pub to: Option<f64>,
 }
 
+/// How near to a jump a computed time counts as the jump itself.
+fn jump_tolerance(t: f64, length: f64) -> f64 {
+    1e-10 * (1.0 + t.abs() + length.abs())
+}
+
 impl Signal {
     /// A signal of `form` with plain values for an axis with this step: one step wide, one high, at `t0`.
     pub fn new(form: Form, t0: f64, step: f64) -> Self {
@@ -384,13 +389,18 @@ impl Signal {
         match self.period {
             Some(p) if p > 0.0 => {
                 let u = u.rem_euclid(p);
-                // Exactly at a start the left limit belongs to the end of the period before.
-                if !right && u.abs() < 1e-12 {
-                    p
-                } else {
+                // At a start the right limit is the new period, the left one the end of the period before. A start
+                // is computed too (t0 + k·p): without the tolerance rounding puts it on the wrong side, and the
+                // edge of a pulse becomes a ramp.
+                if u.min(p - u) > jump_tolerance(t, p) {
                     u
+                } else if right {
+                    0.0
+                } else {
+                    p
                 }
             }
+            _ if u.abs() <= jump_tolerance(t, self.width) => 0.0,
             _ => u,
         }
     }
@@ -409,6 +419,11 @@ impl Signal {
                 }
             }
             Form::Rect => {
+                let u = if (u - w).abs() <= jump_tolerance(t, w) {
+                    w
+                } else {
+                    u
+                };
                 let inside = if right {
                     u >= 0.0 && u < w
                 } else {
@@ -454,7 +469,7 @@ impl Signal {
     }
 
     /// Times inside `(lo, hi)` where the line bends or jumps.
-    fn knots(&self, lo: f64, hi: f64) -> Vec<f64> {
+    pub(crate) fn knots(&self, lo: f64, hi: f64) -> Vec<f64> {
         let w = self.width;
         let offsets: &[f64] = match self.form {
             Form::Step | Form::Ramp | Form::Exp | Form::Saw | Form::Dirac => &[0.0],
@@ -1320,7 +1335,13 @@ impl Signal {
             if angle && twelfths.abs() > 0.5 && (twelfths - twelfths.round()).abs() < 1e-6 {
                 return crate::diagram::format_pi(x, 1.0).replace('-', "−");
             }
-            let s = format!("{x:.2}");
+            // The middle of a pulse lies halfway between two steps of its edges: 0.625, not 0.62.
+            let eighths = (x * 8.0 - (x * 8.0).round()).abs() < 1e-6;
+            let s = if eighths {
+                format!("{x:.3}")
+            } else {
+                format!("{x:.2}")
+            };
             let s = s.trim_end_matches('0').trim_end_matches('.');
             if s == "-0" {
                 "0".into()
@@ -1352,6 +1373,11 @@ impl Signal {
             } else {
                 format!("{} + {term}", num(base))
             }
+        };
+        // A repeated pulse says how often: without it a train read like a single pulse.
+        let repeated = |text: String| match self.period {
+            Some(p) => format!("{text},  T = {}", num(p)),
+            None => text,
         };
         match self.form {
             Form::Sine => {
@@ -1419,7 +1445,11 @@ impl Signal {
                 } else {
                     format!("{}/{}", shifted(mid), num(self.width))
                 };
-                with_amp_base(format!("rect({inner})"), self.height, self.base)
+                repeated(with_amp_base(
+                    format!("rect({inner})"),
+                    self.height,
+                    self.base,
+                ))
             }
             Form::Triangle => {
                 let mid = self.t0 + self.width / 2.0;
@@ -1435,7 +1465,11 @@ impl Signal {
                 } else {
                     format!("{}/{}", shifted(mid), num(half))
                 };
-                with_amp_base(format!("tri({inner})"), self.height, self.base)
+                repeated(with_amp_base(
+                    format!("tri({inner})"),
+                    self.height,
+                    self.base,
+                ))
             }
             Form::Dirac => {
                 let inner = if self.t0.abs() < 1e-4 {
@@ -1445,7 +1479,7 @@ impl Signal {
                 } else {
                     format!("{v} + {}", num(-self.t0))
                 };
-                with_amp_base(format!("δ({inner})"), self.height, self.base)
+                repeated(with_amp_base(format!("δ({inner})"), self.height, self.base))
             }
             Form::Step => {
                 let inner = if self.t0.abs() < 1e-4 {
@@ -1581,13 +1615,22 @@ impl Signal {
                 };
                 return Some(format_amp_base(format!("{fn_name}({arg})"), amp, self.base));
             }
-            Form::Rect if self.period.is_none() => {
+            Form::Rect | Form::Triangle => {
                 let mid = self.t0 + self.width / 2.0;
-                format!("rect({}/{})", shift(mid), n(self.width))
-            }
-            Form::Triangle if self.period.is_none() => {
-                let mid = self.t0 + self.width / 2.0;
-                format!("tri({}/{})", shift(mid), n(self.width / 2.0))
+                let (name, unit) = match self.form {
+                    Form::Rect => ("rect", self.width),
+                    _ => ("tri", self.width / 2.0),
+                };
+                let inner = if (unit - 1.0).abs() < 1e-4 {
+                    shift(mid).trim_matches(['(', ')']).to_owned()
+                } else {
+                    format!("{}/{}", shift(mid), n(unit))
+                };
+                let text = format_amp_base(format!("{name}({inner})"), self.height, self.base);
+                return Some(match self.period {
+                    Some(p) => format!("{text}, T = {}", n(p)),
+                    None => text,
+                });
             }
             Form::Step => format!("step({})", shift(self.t0)),
             Form::Ramp => {
@@ -2868,6 +2911,7 @@ pub fn set_shade(shape: &mut Shape, axes: &Axes, mode: Shade, span: Option<(f64,
         None => {
             shape.extra.remove("shade");
             shape.extra.remove("shadeColor");
+            shape.extra.remove(crate::integrand::SHADE_KEY);
         }
     }
     match (mode, span) {
@@ -2882,6 +2926,21 @@ pub fn set_shade(shape: &mut Shape, axes: &Axes, mode: Shade, span: Option<(f64,
         }
     }
     update_shade_base(shape, axes);
+}
+
+/// Takes the fill off a curve; the curve stays.
+pub fn clear_shade(shape: &mut Shape) {
+    let own = crate::integrand::SHADE_KEY;
+    for key in [
+        "shade",
+        "shadeColor",
+        "shadeFrom",
+        "shadeTo",
+        "shadeBase",
+        own,
+    ] {
+        shape.extra.remove(key);
+    }
 }
 
 /// Stores the page-coordinate `y = 0` baseline segment `[x0, y0, x1, y1]` (and optional clip span `[s0, s1]`)
@@ -4322,5 +4381,25 @@ pub(crate) mod tests {
         assert!(Signal::set_equation(&mut shape, &axes, "1/(t-0.3337)"));
         let v = sig.integral_area(&axes, Some(&shape), Some((0., 1.)));
         assert_eq!(v, None);
+    }
+
+    /// User test 2026-12-23: while the period was dragged, edges of a pulse train became ramps. The times of the edges
+    /// are computed (t0 + k·T) and rounding put some on the wrong side of the jump.
+    #[test]
+    fn the_edges_of_a_pulse_train_are_always_vertical() {
+        let a = axes();
+        let mut period = 0.31;
+        while period < 4.0 {
+            for (t0, share) in [(0.0, 0.5), (-0.37, 0.31), (1.234, 0.77)] {
+                let mut s = Signal::new(Form::Rect, t0, 1.1);
+                (s.period, s.width) = (Some(period), share * period);
+                let (l, r) = a.x_range();
+                for w in s.vertices(l, r).windows(2) {
+                    let (dx, dy) = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+                    assert!(dx < 1e-9 || dy < 1e-9, "T = {period}, t0 = {t0}: {w:?}");
+                }
+            }
+            period += 0.0137;
+        }
     }
 }

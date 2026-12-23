@@ -227,6 +227,51 @@ fn integral(a: f64, b: f64, body: &str, var: &str, v: f64) -> String {
     )
 }
 
+/// The integral over an integrand the user wrote himself. One without a value (a pole between the limits) says so.
+fn own_integral(
+    stored: Option<&Value>,
+    axes: &Axes,
+    signals: &[Shape],
+    a: f64,
+    b: f64,
+    var: &str,
+) -> Option<String> {
+    let stored = stored?.as_str()?;
+    let body = crate::integrand::bracketed(&crate::integrand::written(stored, signals, var)?);
+    let text = integral(a, b, &body, var, 0.0);
+    let (front, _) = text.rsplit_once(" = ")?;
+    let value = crate::integrand::value(stored, axes, signals, a, b);
+    let value = value.map_or("?".to_owned(), signal::format_value);
+    Some(format!("{front} = {value}"))
+}
+
+/// Where the limits and the integrand stand in the text of an integral (byte ranges), so that a tap on one of them can
+/// open just that. `None` for every other row.
+pub fn integral_parts(text: &str) -> Option<[std::ops::Range<usize>; 2]> {
+    let start = text.find("∫_{")?;
+    let upper = start + text[start..].find("^{")?;
+    let body = upper + text[upper..].find("} ")? + 2;
+    let end = body + text[body..].rfind(" d")?;
+    (text[end..].contains(" = ")).then_some([start..body, body..end])
+}
+
+/// Where a piece of the text of a placed row stands on the page: from and to (unrotated chart).
+pub fn part_span(
+    glyphs: &Glyphs,
+    row: &Row,
+    placed: &Placed,
+    part: &std::ops::Range<usize>,
+) -> [f64; 2] {
+    let until = |end: usize| {
+        let row = Row {
+            text: row.text[..end].to_owned(),
+            ..row.clone()
+        };
+        placed.bounds.l + width(glyphs, &row, placed.size)
+    };
+    [until(part.start), until(part.end)]
+}
+
 /// The filled piece of a normal density as a probability.
 fn chance(axes: &Axes, shape: &Shape, a: f64, b: f64) -> Option<String> {
     let normal = crate::statistics::Normal::read(signal::equation(shape)?)?;
@@ -390,10 +435,13 @@ pub fn rows(
             .flatten()
         {
             let (a, b) = sig.visible_span(axes, signal::shade_span(shape));
+            let own = shape.extra.get(crate::integrand::SHADE_KEY);
+            let own = own_integral(own, axes, signals, a, b, var);
             push(
                 format!("{}#area", shape.id),
                 String::new(),
-                chance(axes, shape, a, b).unwrap_or_else(|| integral(a, b, &name, var, v)),
+                own.or_else(|| chance(axes, shape, a, b))
+                    .unwrap_or_else(|| integral(a, b, &name, var, v)),
                 false,
             );
             // In the color of the fill, not of the curve.
@@ -445,8 +493,9 @@ pub fn rows(
         let density = only("up", "ups")
             .filter(|_| only("lo", "los").is_none())
             .and_then(|id| signals.iter().find(|s| s.id == id));
-        let text = density
-            .and_then(|s| chance(axes, s, a, b))
+        let own = info.get(crate::integrand::KEY);
+        let text = own_integral(own, axes, signals, a, b, var)
+            .or_else(|| density.and_then(|s| chance(axes, s, a, b)))
             .unwrap_or_else(|| integral(a, b, &body, var, v));
         out.push(Row {
             key: area.id.clone(),
@@ -500,12 +549,48 @@ impl Content {
     }
 }
 
+/// The numbers under the t axis as boxes on the page: left, top, right, bottom.
+fn axis_numbers(axes: &Axes) -> Vec<[f64; 4]> {
+    let spec = &axes.geo().spec;
+    if spec.hide_x_nums || spec.x_log {
+        return Vec::new();
+    }
+    let ((x0, x1), step) = (axes.x_range(), axes.step_x());
+    let (y0, y1) = axes.y_range();
+    let size = spec.label_size;
+    let count = ((x1 - x0) / step).clamp(0.0, 60.0) as i64;
+    let first = (x0 / step).ceil() as i64;
+    (first..=first + count)
+        .map(|k| axes.page([k as f64 * step, 0f64.clamp(y0, y1)]))
+        .map(|[x, y]| [x - size * 0.45, y, x + size * 0.45, y + size * 1.7])
+        .collect()
+}
+
+/// A place for a letter near `p` that no axis number stands in: to the side, as far as the face has room for it.
+fn beside_numbers(ring: &[[f64; 2]], p: [f64; 2], room: f64, numbers: &[[f64; 4]]) -> [f64; 2] {
+    let free = |[x, y]: [f64; 2]| {
+        let (w, h) = (room * 1.15, room * 0.95);
+        (numbers.iter())
+            .all(|[l, t, r, b]| x + w <= *l || x - w >= *r || y + h <= *t || y - h >= *b)
+    };
+    if free(p) {
+        return p;
+    }
+    let steps = (1..=24).flat_map(|i| [f64::from(i), -f64::from(i)]);
+    let places = steps.map(|i| [p[0] + i * room * 0.2, p[1]]);
+    let lower = places.flat_map(|[x, y]| [0.0, 0.25, -0.25, 0.5].map(|d| [x, y + d * room]));
+    (lower.into_iter())
+        .find(|q| free(*q) && crate::area_mark::depth(ring, *q) >= 0.72 * room)
+        .unwrap_or(p)
+}
+
 /// Letters several areas and their integrals A₁, A₂ …
 fn letter(axes: &Axes, rows: &mut [Row], filled: &[(usize, Vec<Vec<[f64; 2]>>)]) {
     if filled.len() < 2 {
         return;
     }
     let room = font_size(axes.geo()) * 0.62;
+    let numbers = axis_numbers(axes);
     let round = |v: f64, range: (f64, f64)| {
         let unit = (range.1 - range.0) / 1000.0;
         ((v / unit).round() * unit * 1e9).round() / 1e9
@@ -515,11 +600,29 @@ fn letter(axes: &Axes, rows: &mut [Row], filled: &[(usize, Vec<Vec<[f64; 2]>>)])
         let name = format!("A{}", subscript(n + 1));
         row.text = shorten(format!("{name} = {}", row.text));
         // In the largest piece; a sliver has no room for a letter.
-        let best = polygons.iter().filter_map(|p| crate::area_mark::inside(p));
-        let best = best.max_by(|a, b| a.1.total_cmp(&b.1));
-        row.mark = best.filter(|(_, r)| *r >= room).map(|(p, _)| {
-            let [x, y] = axes.axis(p);
-            (name, [round(x, axes.x_range()), round(y, axes.y_range())])
+        let best = polygons
+            .iter()
+            .filter_map(|p| Some((p, crate::area_mark::inside(p)?)));
+        let best = best.max_by(|(_, a), (_, b)| a.1.total_cmp(&b.1));
+        // In a long band many places are as good as each other: the letter stays where it is while there is room, or
+        // it jumps from gap to gap while a curve is dragged.
+        let old = (axes.geo().spec.legend.iter())
+            .find(|r| r.key == row.key)
+            .and_then(|r| r.mark.as_ref())
+            .map(|(_, at)| *at);
+        let stays = |ring: &[[f64; 2]], room: f64| {
+            let (l, r) =
+                (ring.iter()).fold((f64::MAX, f64::MIN), |(l, r), p| (l.min(p[0]), r.max(p[0])));
+            old.filter(|at| {
+                r - l > 5.0 * room && crate::area_mark::depth(ring, axes.page(*at)) >= 0.7 * room
+            })
+        };
+        row.mark = best.filter(|(_, (_, r))| *r >= room).map(|(ring, (p, r))| {
+            let at = stays(ring, r).unwrap_or_else(|| {
+                let [x, y] = axes.axis(beside_numbers(ring, p, room, &numbers));
+                [round(x, axes.x_range()), round(y, axes.y_range())]
+            });
+            (name, at)
         });
     }
 }
@@ -793,11 +896,30 @@ fn place(geo: &Geo, glyphs: &Glyphs, page: Option<(f64, f64)>, around: &Around) 
     };
     // Formulas that are already written stay where they are, a little smaller if a new one needs the room: a block that
     // jumps to the other side of the chart is lost to the eye.
-    let now = geo.spec.formulas_auto;
-    let stay = now
+    let now = geo.spec.formulas_auto.map_or([dx, dy], |[x, y, _]| [x, y]);
+    // Nearer to the chart when they got wider, and only as far up as they must when they got longer: the block grows
+    // downwards, as one writes. (It used to climb over the upper edge of the page for the sake of a few points of
+    // width.)
+    // Room for the handle at the end of the axis, given up last.
+    let shifts = move |least: f64| {
+        let n = ((now[0] - least) / 4.0).max(0.0) as usize;
+        (0..=n).map(move |i| now[0] - 4.0 * i as f64)
+    };
+    let lifts = ((now[1] - (region.t - geo.y).max(-gap)) / 6.0).max(0.0) as usize;
+    let near = (0..=lifts).flat_map(|up| {
+        let y = now[1] - 6.0 * up as f64;
+        let at = move |least: f64| {
+            let sizes = scales.iter();
+            sizes.flat_map(move |k| shifts(least).map(move |x| [x, y, *k]))
+        };
+        at(15.0).chain(at(2.5))
+    });
+    if let Some(good) = [start]
         .into_iter()
-        .flat_map(|[x, y, _]| scales.iter().take(3).map(move |k| [x, y, *k]));
-    if let Some(good) = stay.chain([start]).find(|s| free(spot(*s))) {
+        .filter(|_| geo.spec.formulas_auto.is_none())
+        .chain(near)
+        .find(|s| free(spot(*s)))
+    {
         return good;
     }
     let cost = |b: Bounds, k: f64| {
@@ -885,6 +1007,39 @@ pub fn refresh_notebook(
             refresh_page(&mut content.elements, glyphs, limits, tr);
         }
     }
+}
+
+/// Takes the formulas and area letters away whose curve or area is gone, at once: the whole of [`refreshed`] waits for
+/// the end of a gesture, and until then an erased curve would leave its formula and its A₁ standing. The charts that
+/// changed.
+pub fn strike_gone(elements: &mut [Element]) -> Vec<String> {
+    let mut shaded = std::collections::HashMap::new();
+    for e in elements.iter() {
+        if let Element::Shape(s) = e {
+            shaded.insert(s.id.clone(), signal::shade(s) != Shade::None);
+        }
+    }
+    let mut changed = Vec::new();
+    for e in elements {
+        let Element::Diagram(d) = e else { continue };
+        let Some(rows) = d.s.get_mut("fpr").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let before = rows.len();
+        rows.retain(|row| {
+            let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
+            let owner = text("o");
+            owner.is_empty()
+                || owner == d.id
+                || shaded
+                    .get(owner)
+                    .is_some_and(|fill| *fill || !text("k").ends_with("#area"))
+        });
+        if rows.len() != before {
+            changed.push(d.id.clone());
+        }
+    }
+    changed
 }
 
 /// What the formulas of `c` must not cover: everything on the page but the chart's own curves, with the formulas of
@@ -1478,12 +1633,12 @@ mod tests {
         assert_eq!(at, [dx, dy, 1.0]);
         geo.spec.formulas_auto = Some(at);
         assert_eq!(place(&geo, &Glyphs::default(), None, &alone), at);
-        // A longer formula on a page that ends soon: smaller, in the same place.
+        // A longer formula on a page that ends soon: nearer to the chart and smaller, at the same height.
         geo.spec.legend[0].sub = false;
         let b = layout(&geo, &Glyphs::default(), false).bounds;
         let page = Some((b.l + 0.85 * (b.r - b.l) + MARGIN, 842.0));
         let [x, y, k] = place(&geo, &Glyphs::default(), page, &alone);
-        assert!((x, y) == (dx, dy) && k < 1.0, "{x} {y} {k}");
+        assert!(x > 0.0 && x <= dx && y == dy && k < 1.0, "{x} {y} {k}");
     }
 
     #[test]

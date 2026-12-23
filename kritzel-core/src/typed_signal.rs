@@ -37,8 +37,38 @@ pub(crate) fn forget(shape: &mut Shape) {
     shape.extra.remove(KEY);
 }
 
+/// A formula with its period behind it, `rect(t − 0,5), T = 2`: the formula and the period.
+pub fn split_period(source: &str) -> (&str, Option<f64>) {
+    let found = source.rsplit_once('=').and_then(|(before, value)| {
+        let before = before.trim_end().strip_suffix('T')?.trim_end();
+        let before = before.strip_suffix([',', ';'])?;
+        let period = Expression::parse(value.trim())?.constant()?;
+        (period > 0.0).then_some((before.trim_end(), Some(period)))
+    });
+    found.unwrap_or((source, None))
+}
+
 /// The signal form a formula stands for.
 pub fn read(source: &str) -> Option<Signal> {
+    let (once, period) = split_period(source);
+    let Some(period) = period else {
+        return read_once(source);
+    };
+    let mut sig = match crate::impulses::parse(once).as_deref() {
+        Some([[t, weight]]) => Signal::new(Form::Dirac, *t, *weight),
+        Some(_) => return None,
+        None => read_once(once)?,
+    };
+    let fits = match sig.form {
+        Form::Dirac => true,
+        Form::Rect | Form::Triangle => sig.width <= period * (1.0 + 1e-9),
+        _ => false,
+    };
+    sig.period = Some(period);
+    fits.then_some(sig)
+}
+
+fn read_once(source: &str) -> Option<Signal> {
     let whole = Expression::parse(source)?;
     let body = source.rsplit_once('=').map_or(source, |(_, b)| b);
     let body = body
@@ -179,6 +209,50 @@ fn same(f: &Expression, sig: &Signal) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pulse_train_is_written_and_read_with_its_period() {
+        for (text, form, t0, width, height, period) in [
+            ("rect(t − 0,5), T = 2", Form::Rect, 0.0, 1.0, 1.0, 2.0),
+            (
+                "x₁(t) = 1.5·rect((t−1)/0.5); T=1",
+                Form::Rect,
+                0.75,
+                0.5,
+                1.5,
+                1.0,
+            ),
+            ("tri(t), T = 4", Form::Triangle, -1.0, 2.0, 1.0, 4.0),
+            ("2δ(t−1), T = 3", Form::Dirac, 1.0, 1.0, 2.0, 3.0),
+        ] {
+            let s = read(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!((s.form, s.period), (form, Some(period)), "{text}");
+            assert!(
+                (s.t0 - t0).abs() < 1e-9 && (s.height - height).abs() < 1e-9,
+                "{text}"
+            );
+            assert!(
+                form == Form::Dirac || (s.width - width).abs() < 1e-9,
+                "{text}"
+            );
+            // What the chart writes and what it offers for typing read back as the same train.
+            for again in [Some(s.formula("t")), s.editable_expr("t")] {
+                let Some(again) = again else { continue };
+                let t = read(&again).unwrap_or_else(|| panic!("{again}"));
+                assert_eq!(t.period, s.period, "{again}");
+                assert!((t.t0 - s.t0).abs() < 1e-6, "{again}");
+            }
+        }
+        // Wider than its period, or nothing that repeats.
+        for text in [
+            "rect(t/3), T = 2",
+            "sin(t), T = 2",
+            "rect(t), T = 0",
+            "rect(t), T =",
+        ] {
+            assert!(read(text).is_none(), "{text}");
+        }
+    }
     use std::f64::consts::PI;
 
     #[test]

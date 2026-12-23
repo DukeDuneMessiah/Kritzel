@@ -4,6 +4,15 @@ use super::*;
 use crate::pen::{Phase, Sample};
 use egui::{Event, PointerButton};
 
+#[path = "interaction_tests/hatching.rs"]
+mod hatching;
+#[path = "interaction_tests/integral.rs"]
+mod integral;
+#[path = "interaction_tests/moving.rs"]
+mod moving;
+#[path = "interaction_tests/removal.rs"]
+mod removal;
+
 /// Send both native samples and the pointer events that operate egui controls.
 /// A working button must not also draw, deselect, move a chart or pan behind it.
 struct Scene {
@@ -262,7 +271,7 @@ fn intent_inline_fill_choice_does_not_hit_the_canvas() {
     assert!(formula_input(&mut scene.ed, "1"));
     let axes = chart_axes(&scene.ed, &scene.chart);
     assert!(scene.ed.try_signal(&zigzag(&axes, 0.2, 0.8, 0.2, 0.7)));
-    scene.press("Alle");
+    scene.press("Ganze Kurve");
     assert!(!scene.ed.chart_question_open());
     assert!(areas(&scene.ed).is_empty());
     assert_eq!(
@@ -473,7 +482,7 @@ fn run_layout(seed: usize) {
     let (shape, line, axes) = scene.ed.selected_signal().unwrap();
     assert_eq!((line.form, line.base), (Form::Line, 5.));
     assert!(scene.ed.try_signal(&zigzag(&axes, 0.75, 1.5, 0.3, 4.)));
-    scene.press("Alle");
+    scene.press("Ganze Kurve");
     assert!(!scene.ed.chart_question_open());
     assert_eq!(
         signal::shade(&scene.ed.chart_cache()[0].signals[0]),
@@ -2295,4 +2304,71 @@ fn chart_look_statistics() {
     scene.ed.replace_signal(bell);
     scene.ed.sel.clear();
     scene.shot("chart-83-normal");
+}
+
+/// A hatching wider than high turns back as regularly as a wave, but it stays in one face and its lines are long for
+/// the gaps between them. At any zoom; waves that go through a face or have room in it stay waves.
+#[test]
+fn a_wide_dense_hatching_is_a_face_and_a_wave_stays_a_wave() {
+    let mut scene = look(1216., 760.);
+    scene.formula("1.5*sin(pi*t/2)", BLUE);
+    let axes = chart_axes(&scene.ed, &scene.chart);
+    let curve = |t: f64| 1.5 * (std::f64::consts::PI * t / 2.).sin();
+    for zoom in [0.8, 1.25, 2.] {
+        scene.ed.zoom = zoom;
+        for (lines, half) in [5, 7, 9, 14].into_iter().flat_map(|n| [(n, 0), (n, 1)]) {
+            let (from, side) = (0.4 + 2. * f64::from(half), [0.15, -0.15][half as usize]);
+            let pts: Vec<[f64; 2]> = (0..=lines * 8)
+                .map(|i| {
+                    let u = f64::from(i) / f64::from(lines * 8);
+                    let t = from + 1.15 * u;
+                    // Round turns, as a hand makes them.
+                    let up = 0.5 - 0.5 * (std::f64::consts::PI * u * f64::from(lines)).cos();
+                    axes.page([t, side + up * (0.8 * curve(t) - side)])
+                })
+                .collect();
+            let before = scene.ed.undo.len();
+            assert!(
+                scene
+                    .ed
+                    .try_signal(&super::tests::ink_through("mark", &pts))
+            );
+            let what = format!("{lines} lines in half wave {half} at zoom {zoom}");
+            assert_eq!(areas(&scene.ed).len(), 1, "{what}");
+            assert_eq!(scene.ed.chart_cache()[0].signals.len(), 1, "{what}");
+            while scene.ed.undo.len() > before {
+                scene.ed.do_undo();
+            }
+        }
+    }
+
+    // Through the half waves of the first curve, and under a constant with room to swing.
+    for (first, base, height, period) in [
+        ("1.5*sin(pi*t/2)", 0., 1., 1.),
+        ("1.5*sin(pi*t/2)", 0., 0.5, 1.),
+        ("1.5", 0.7, 0.6, 1.6),
+        ("1.5", 0.7, 0.6, 1.),
+    ] {
+        let mut scene = look(1216., 760.);
+        scene.formula(first, BLUE);
+        let axes = chart_axes(&scene.ed, &scene.chart);
+        let wave: Vec<_> = (0..=400)
+            .map(|i| {
+                let t = f64::from(i) / 80.;
+                axes.page([
+                    t,
+                    base + height * (std::f64::consts::TAU * t / period).sin(),
+                ])
+            })
+            .collect();
+        let what = format!("{base} + {height}, period {period} with {first}");
+        assert!(
+            scene
+                .ed
+                .try_signal(&super::tests::ink_through("wave", &wave)),
+            "{what}"
+        );
+        assert!(areas(&scene.ed).is_empty(), "{what}");
+        assert_eq!(scene.ed.chart_cache()[0].signals.len(), 2, "{what}");
+    }
 }

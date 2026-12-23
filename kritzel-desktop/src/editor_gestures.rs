@@ -285,7 +285,10 @@ impl Editor {
         self.cancel_object_touch();
         self.study.cancel_input();
         self.hand_tap = None;
-        self.erase_session = None;
+        if self.erase_session.take().is_some_and(|s| s.changed()) {
+            // What the eraser had already taken away in the picture comes back.
+            self.invalidate_shapes();
+        }
         self.pending_text = None;
         self.finish_pending_dot();
         self.tip_gestures.cancel();

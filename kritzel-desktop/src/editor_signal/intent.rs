@@ -41,6 +41,16 @@ impl Question {
     pub(super) fn is_fresh(&self) -> bool {
         !self.later
     }
+
+    pub(super) fn chart(&self) -> &str {
+        &self.chart
+    }
+
+    /// The area or curve it is about.
+    pub(super) fn part(&self) -> Option<&str> {
+        let Prompt::Fill { face, sources, .. } = &self.prompt;
+        face.as_deref().or(sources.first().map(String::as_str))
+    }
 }
 
 impl Editor {
@@ -172,7 +182,7 @@ impl Editor {
             self.signal.asked_area = None;
             return;
         };
-        if self.signal.asked_area.as_ref() == Some(id) {
+        if self.signal.asked_area.as_ref() == Some(id) && self.signal.question.is_some() {
             return;
         }
         let id = id.clone();
@@ -328,8 +338,9 @@ impl Editor {
         }
     }
 
-    /// How far a hatching reaches and how it looks. The area itself already shows the answer that is lit.
-    pub(super) fn fill_choices(&mut self, ui: &mut Ui, th: &Theme) {
+    /// How far a hatching reaches and how it looks. The area itself already shows the answer that is lit. `bar`: as
+    /// buttons of the selection bar instead of chips.
+    pub(super) fn fill_choices(&mut self, ui: &mut Ui, th: &Theme, bar: Option<sel_bar::Look>) {
         let Some(mut q) = self.signal.question.take() else {
             return;
         };
@@ -346,6 +357,15 @@ impl Editor {
             full_face,
             ..
         } = &q.prompt;
+        let choice = |ui: &mut Ui, on: bool, label: &str, tip: &str| match bar {
+            Some(lk) => {
+                let label = egui::RichText::new(crate::i18n::tx(label));
+                sel_bar::text_button(ui, 0., label, on, lk, tip).clicked()
+            }
+            None => chip(ui, th, on, label)
+                .on_hover_text(crate::i18n::tx(tip))
+                .clicked(),
+        };
         let mut answer = None;
         let mut restyle = None;
         let one = sources.len() == 1;
@@ -361,34 +381,53 @@ impl Editor {
             let (a, b) = sig.visible_span(&chart.axes, Some(*interval));
             Some((name, argb(shape.c as u32), a, b))
         };
+        // What the whole curve would add, in the words for its form. Nothing: a single pulse is filled already.
+        let filled = (face.as_ref())
+            .and_then(|id| chart.areas.iter().find(|a| a.id == *id))
+            .and_then(|a| a.extra["area"]["A"].as_f64());
+        let whole = |id: &String| {
+            let shape = chart.signals.iter().find(|s| s.id == *id)?;
+            let sig = Signal::of(shape)?;
+            let all = sig.integral_area(&chart.axes, Some(shape), None);
+            let same = |v: f64| filled.is_some_and(|f| (v - f).abs() < 1e-3 * (1. + f.abs()));
+            if one && !*full_face && sig.period.is_none() && all.is_some_and(same) {
+                return None;
+            }
+            Some(match (sig.form, sig.period) {
+                (Form::Rect, Some(_)) => "Alle Rechtecke",
+                (Form::Triangle, Some(_)) => "Alle Dreiecke",
+                (Form::Sine, _) => "Alle Bögen",
+                (Form::Saw, _) => "Alle Zähne",
+                _ => "Ganze Kurve",
+            })
+        };
+        let further = sources.iter().any(|id| whole(id).is_some());
         if face.is_some() {
-            if !*full_face && chip(ui, th, true, "Nur diese").clicked() {
+            let tip = "Nur die Fläche, die schraffiert wurde";
+            if !*full_face && further && choice(ui, true, "Nur diese", tip) {
                 answer = Some(Answer::Face);
             }
         } else if let Some((id, (_, _, a, b))) = sources
             .first()
             .and_then(|id| Some((id, wide(id)?)))
             .filter(|(_, (_, _, a, b))| b - a > 1e-5)
-            && chip(ui, th, true, "Nur hier").clicked()
+            && choice(ui, true, "Nur hier", "Nur so weit, wie schraffiert ist")
         {
             answer = Some(Answer::Shade(id.clone(), Some((a, b))));
         }
-        if q.here != [None; 2]
-            && chip(ui, th, false, "Nur hier")
-                .on_hover_text(crate::i18n::tx("Nur so weit, wie schraffiert ist"))
-                .clicked()
+        if q.here != [None; 2] && choice(ui, false, "Nur hier", "Nur so weit, wie schraffiert ist")
         {
             answer = Some(Answer::Here);
         }
         for id in sources {
-            let Some((name, color, _, _)) = wide(id) else {
+            let (Some((name, color, _, _)), Some(all)) = (wide(id), whole(id)) else {
                 continue;
             };
             ui.push_id(id, |ui| {
                 let label = if one {
-                    crate::i18n::tx("Alle")
+                    crate::i18n::tx(all)
                 } else {
-                    format!("{} {name}", crate::i18n::tx("Alle von"))
+                    format!("{} · {name}", crate::i18n::tx(all))
                 };
                 if !one {
                     let (r, _) = ui.allocate_exact_size(
@@ -401,22 +440,31 @@ impl Editor {
                         crate::render::chart::readable(color, paper, 3.),
                     );
                 }
-                if chip(ui, th, *full_face, &label)
-                    .on_hover_text(crate::i18n::tx("Jede Fläche unter der ganzen Kurve"))
-                    .clicked()
-                {
+                let tip = "Jede Fläche unter der ganzen Kurve";
+                if choice(ui, *full_face, &label, tip) {
                     answer = Some(Answer::Shade(id.clone(), None));
                 }
             });
         }
+        if let Some(lk) = bar {
+            sel_bar::separator(ui, lk);
+        }
         if let (Some(id), Some(current)) = (face, &mut q.look) {
             for look in AreaLook::ALL {
                 let on = *current == look;
-                if crate::widgets::painted_icon_button(ui, th, on, look.label(), |p, at, ink| {
-                    paint_look(p, at, look, ink)
-                })
-                .clicked()
-                {
+                let resp = match bar {
+                    Some(lk) => sel_bar::button(ui, lk.btn + 4., on, lk, look.label(), |p, r| {
+                        paint_look(p, r.center(), look, lk.ink)
+                    }),
+                    None => crate::widgets::painted_icon_button(
+                        ui,
+                        th,
+                        on,
+                        look.label(),
+                        |p, at, ink| paint_look(p, at, look, ink),
+                    ),
+                };
+                if resp.clicked() {
                     *current = look;
                     restyle = Some((id.clone(), look));
                 }
@@ -429,15 +477,17 @@ impl Editor {
         {
             answer = Some(Answer::Ink);
         }
-        let done = crate::widgets::icon_button(
-            ui,
-            th,
-            &mut self.text_icons,
-            "mi_Close",
-            false,
-            "Ausblenden",
-        )
-        .clicked();
+        // In the bar it stays for as long as the area is selected.
+        let done = bar.is_none()
+            && crate::widgets::icon_button(
+                ui,
+                th,
+                &mut self.text_icons,
+                "mi_Close",
+                false,
+                "Ausblenden",
+            )
+            .clicked();
         if let Some((id, look)) = restyle {
             self.next_id += 1;
             let seed = self.next_id as u32;

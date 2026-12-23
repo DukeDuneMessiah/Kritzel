@@ -40,6 +40,24 @@ enum Act {
     Clear,
 }
 
+/// An integral being changed: the curves it can use, and the one it is about.
+pub(super) struct IntegralAt {
+    axes: Axes,
+    signals: Vec<DocShape>,
+    own: Option<String>,
+}
+
+impl IntegralAt {
+    /// A typed or written integrand as the area remembers it. The `dt` behind it may be written along.
+    pub(super) fn store(&self, text: &str) -> Option<String> {
+        let var = chart_legend::variable(&self.axes.geo().spec);
+        let text = text.trim();
+        let body = text.strip_suffix(&format!("d{var}")).unwrap_or(text);
+        let body = body.trim_end_matches([' ', '·', '*']);
+        kritzel_core::integrand::store(body, &self.signals, var, self.own.as_deref())
+    }
+}
+
 /// Formula ink as shapes on screen, exactly as the page draws it.
 #[allow(clippy::too_many_arguments)]
 fn written(
@@ -135,10 +153,22 @@ impl Editor {
             let (sn, cs) = g.rot.sin_cos();
             let (dx, dy) = (p[0] - g.cx(), p[1] - g.cy());
             let (x, y) = (g.cx() + dx * cs + dy * sn, g.cy() - dx * sn + dy * cs);
-            let row = block.rows.iter().find(|r| {
-                let b = r.bounds.expanded(reach);
+            let on = |b: geom::Bounds| {
+                let b = b.expanded(reach);
                 (b.l..=b.r).contains(&x) && (b.t..=b.b).contains(&y)
-            })?;
+            };
+            let hit = block.rows.iter().find(|r| on(r.bounds));
+            // Between two rows it is still these formulas; in a chart being worked on the pen may write there.
+            let asleep = !self.sel.contains(&g.id);
+            let near = || {
+                let away = |r: &&chart_legend::Placed| {
+                    let b = r.bounds;
+                    ((b.t + b.b) * 0.5 - y).abs()
+                };
+                let rows = block.rows.iter().filter(|_| asleep && on(block.bounds));
+                rows.min_by(|a, b| away(a).total_cmp(&away(b)))
+            };
+            let row = hit.or_else(near)?;
             Some((g.spec.legend.get(row.row)?.owner.clone(), g.id.clone()))
         })
     }
@@ -344,6 +374,63 @@ impl Editor {
         true
     }
 
+    /// The integral of the area `id` (an area, or a curve that is filled as a whole) with everything it can be about.
+    pub(super) fn integral_at(&mut self, id: &str) -> Option<IntegralAt> {
+        let chart = self.active_chart()?;
+        let c = self.cached_chart(&chart)?;
+        let shape = c.areas.iter().chain(&c.signals).find(|s| s.id == id)?;
+        Some(IntegralAt {
+            axes: c.axes.clone(),
+            own: kritzel_core::integrand::own_curve(shape).map(str::to_owned),
+            signals: c.signals.clone(),
+        })
+    }
+
+    /// `x₁²` typed or written for what the selected area integrates. Nothing: just the area again.
+    pub(super) fn save_integrand(&mut self, id: &str, text: &str) -> bool {
+        use kritzel_core::integrand;
+        let Some(at) = self.integral_at(id) else {
+            return false;
+        };
+        let stored = match text.trim() {
+            "" => None,
+            text => match at.store(text) {
+                Some(stored) => Some(stored),
+                None => return false,
+            },
+        };
+        let owner = self.elements().iter().find_map(|e| match e {
+            Element::Shape(s) if s.id == id => Some(id.to_owned()),
+            _ => None,
+        });
+        let limits = owner.and_then(|id| self.area_limits(&format!("{id}#area"), &id));
+        if let (Some(stored), Some([a, b])) = (&stored, limits)
+            && integrand::value(stored, &at.axes, &at.signals, a, b).is_none()
+        {
+            self.signal.reason = Some("Zwischen diesen Grenzen hat das Integral keinen Wert");
+            return false;
+        }
+        self.snapshot();
+        integrand::set(self.elements_mut(), id, &at.axes, stored.as_deref());
+        self.dirty = true;
+        self.selection_scene = None;
+        self.invalidate_shapes();
+        true
+    }
+
+    /// What the integral in `row` is about now, as one types it.
+    fn typed_integrand(&self, c: &ChartInfo, row: &Row, part: &std::ops::Range<usize>) -> String {
+        use kritzel_core::integrand;
+        let var = chart_legend::variable(&c.axes.geo().spec);
+        let shown = &row.text[part.clone()];
+        let text = (shown.strip_prefix('(').and_then(|t| t.strip_suffix(')'))).unwrap_or(shown);
+        let reads = |t: &str| integrand::store(t, &c.signals, var, None).is_some();
+        (reads(text).then_some(text))
+            .or(reads(shown).then_some(shown))
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     fn put_shape(&mut self, shape: DocShape) {
         let place = (self.elements_mut().iter_mut()).find(|e| e.id() == Some(&shape.id));
         if let Some(place) = place {
@@ -445,13 +532,24 @@ impl Editor {
             }
             let on = self.sel.as_slice() == [row.owner.clone()] && row.owner != id;
             let transfer = row.key == chart_legend::TRANSFER;
+            // An integral has two places to change: from where to where, and what is integrated.
+            let integral = (on.then(|| self.area_limits(&row.key, &row.owner)))
+                .flatten()
+                .map(|[a, b]| format!("{} ; {}", signal::format_value(a), signal::format_value(b)));
+            let parts = (integral.as_ref()).and_then(|_| chart_legend::integral_parts(&row.text));
+            let part = |i: usize| {
+                let range = &parts.as_ref()?[i];
+                let [l, r] = chart_legend::part_span(glyphs, row, placed, range);
+                let x = |v: f64| view.to_screen(v as f32, 0.).x;
+                Some(Rect::from_x_y_ranges(x(l)..=x(r), tight.y_range()))
+            };
             let source = if transfer {
                 Some((Field::Transfer, spec.tf.clone()))
-            } else if let Some([a, b]) =
-                (on.then(|| self.area_limits(&row.key, &row.owner))).flatten()
-            {
-                let text = format!("{} ; {}", signal::format_value(a), signal::format_value(b));
-                Some((Field::Limits, text))
+            } else if let Some(limits) = &integral {
+                match &parts {
+                    Some([_, body]) => Some((Field::Integrand, self.typed_integrand(c, row, body))),
+                    None => Some((Field::Limits, limits.clone())),
+                }
             } else if row.sub || row.key != row.owner {
                 None
             } else {
@@ -463,9 +561,26 @@ impl Editor {
             };
             let ink = crate::render::chart::readable(argb(row.color as u32), paper, 4.5);
             // The row being typed: a field in its place.
-            let limits = matches!(source, Some((Field::Limits, _)));
-            let typed = (source.as_ref().zip(editing.as_ref()))
-                .is_some_and(|((field, _), (e, kind))| *e == row.owner && field == kind);
+            let typing = |field: Field| {
+                (editing.as_ref()).is_some_and(|(e, kind)| *e == row.owner && *kind == field)
+            };
+            // Beside its integral sign, which stays.
+            if let (true, Some(body)) = (typing(Field::Integrand), part(1)) {
+                let over = Rect::from_min_max(body.left_top(), tight.right_bottom());
+                let at = body.left_top() + vec2(4., 0.);
+                match self.edit_line(ui, paper_th, cx, &id, at, over, "", ink, paper) {
+                    Typed::Submit => self.submit_entry(),
+                    Typed::Cancel => self.signal.entry = None,
+                    Typed::Remove | Typed::Idle => {}
+                }
+                continue;
+            }
+            let limits = integral.is_some() && (parts.is_none() || typing(Field::Limits));
+            let typed = match &source {
+                _ if integral.is_some() => typing(Field::Limits),
+                Some((field, _)) => typing(*field),
+                None => false,
+            };
             if typed {
                 let head = match row.text.split_once(" = ") {
                     _ if limits => crate::i18n::tx("Grenzen"),
@@ -516,6 +631,19 @@ impl Editor {
                     accent.gamma_multiply(tint),
                 ));
             }
+            // A line under each of the two places of an integral, stronger under the pointer.
+            let over = (resp.hover_pos().or(resp.interact_pointer_pos()))
+                .map(|p| usize::from(part(0).is_none_or(|limits| p.x > limits.right())));
+            for (i, place) in [part(0), part(1)].into_iter().enumerate() {
+                if let Some(place) = place.filter(|_| editing.is_none() && !placed.hidden) {
+                    let y = tight.bottom() + 1.5;
+                    let strong = if over == Some(i) { 0.9 } else { 0.45 };
+                    paint.push(Shape::line_segment(
+                        [pos2(place.left() + 2., y), pos2(place.right() - 3., y)],
+                        Stroke::new(1.4, accent.gamma_multiply(strong)),
+                    ));
+                }
+            }
             if placed.hidden {
                 paint.extend(written(
                     glyphs,
@@ -528,16 +656,24 @@ impl Editor {
                 ));
             }
             if writable {
+                let body = part(1).map_or(rect.left(), |b| b.left() - 2.);
                 self.signal.zones.push(Zone {
-                    rect,
+                    rect: Rect::from_min_max(pos2(body, rect.top()), rect.max),
                     chart: id.clone(),
                     target: row.owner.clone(),
+                    field: source.as_ref().map_or(Field::Equation, |(field, _)| *field),
                     scale: view.zoom,
                 });
             }
             if resp.clicked() {
                 act = Some(match source.clone() {
                     _ if placed.hidden => Act::Toggle(row.key.clone()),
+                    // A tap on the integral sign or its limits is about the limits.
+                    _ if parts.is_some() && over == Some(0) => Act::Edit(
+                        row.owner.clone(),
+                        Field::Limits,
+                        integral.clone().unwrap_or_default(),
+                    ),
                     Some((field, text)) if on || transfer => {
                         Act::Edit(row.owner.clone(), field, text)
                     }
@@ -557,6 +693,8 @@ impl Editor {
                         "mi_Edit",
                         if limits {
                             "Grenzen eingeben"
+                        } else if parts.is_some() {
+                            "Integral ändern (oder mit dem Stift darauf schreiben)"
                         } else {
                             "Formel ändern (oder mit dem Stift darauf schreiben)"
                         },
@@ -697,7 +835,7 @@ impl Editor {
                     let fit = [hint, "schreiben"].into_iter().find_map(|hint| {
                         let galley = ui.painter().layout_no_wrap(
                             crate::i18n::tx(hint),
-                            font(12.5, W::Regular),
+                            font(14., W::Regular),
                             paper_th.muted,
                         );
                         (from.x + galley.size().x < rect.right() - 4.).then_some(galley)
@@ -715,6 +853,7 @@ impl Editor {
                         rect: rect.expand2(vec2(PAD.x, 0.)),
                         chart: id.clone(),
                         target: id.clone(),
+                        field,
                         scale: view.zoom,
                     });
                 }
@@ -727,10 +866,20 @@ impl Editor {
         if let Some(d) = self.signal.writing.as_ref().filter(|d| d.chart == id) {
             let row = block.rows.iter().find(|r| {
                 let row = &spec.legend[r.row];
-                row.owner == d.target && row.key == row.owner && !row.sub
+                let integral = d.field == Field::Integrand;
+                let own = row.key == row.owner || (integral && row.key.ends_with("#area"));
+                let own = own && (!integral || chart_legend::integral_parts(&row.text).is_some());
+                row.owner == d.target && own && !row.sub
             });
             if let Some(row) = row.filter(|_| d.target != id) {
-                let r = screen(view, row.bounds).expand2(PAD);
+                let mut r = screen(view, row.bounds).expand2(PAD);
+                if let (Field::Integrand, Some([_, body])) = (
+                    d.field,
+                    chart_legend::integral_parts(&spec.legend[row.row].text),
+                ) {
+                    let [l, _] = chart_legend::part_span(glyphs, &spec.legend[row.row], row, &body);
+                    r.min.x = view.to_screen(l as f32, 0.).x - 1.;
+                }
                 paint.push(Shape::rect_filled(r, 7., paper));
                 if !d.applied {
                     paint.push(Shape::rect_filled(r, 7., accent.gamma_multiply(0.08)));
@@ -766,7 +915,7 @@ impl Editor {
                     ));
                     let galley = ui.painter().layout_no_wrap(
                         crate::i18n::tx("Nicht lesbar – weiterschreiben oder tippen"),
-                        font(12.5, W::Medium),
+                        font(14., W::Medium),
                         paper_th.err,
                     );
                     paint.push(Shape::galley(
@@ -780,9 +929,8 @@ impl Editor {
                     ("mi_Close", "Geschriebenes verwerfen", Act::Clear),
                 ];
                 // Beside the line, never over the place where the pen goes on.
-                let target = &d.target;
                 let line = (self.signal.zones.iter())
-                    .find(|z| z.target == *target)
+                    .find(|z| z.target == d.target && z.field == d.field)
                     .map_or(r, |z| {
                         Rect::from_x_y_ranges(
                             z.rect.left()..=z.rect.right().max(r.right() + 30.),
@@ -1046,6 +1194,7 @@ impl Editor {
             Field::Transfer => "1/(s+1)",
             Field::Bracket => "2",
             Field::Limits => "1 ; 2",
+            Field::Integrand => "x²",
             _ => "2·sin(π·t)",
         };
         let text_size = (over.height() * 0.62).clamp(15., 26.);

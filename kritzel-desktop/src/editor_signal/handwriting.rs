@@ -20,6 +20,8 @@ pub(super) struct Zone {
     pub(super) chart: String,
     /// The curve whose formula it is, or the chart for a new one.
     pub(super) target: String,
+    /// What is written there: the formula of a curve, or what an area integrates.
+    pub(super) field: Field,
     /// Screen points per page point, so that small writing is read like large writing.
     pub(super) scale: f32,
 }
@@ -27,6 +29,7 @@ pub(super) struct Zone {
 pub(super) struct Draft {
     pub(super) chart: String,
     pub(super) target: String,
+    pub(super) field: Field,
     page: String,
     undo: usize,
     pub(super) owner: Option<Source>,
@@ -107,7 +110,7 @@ impl Editor {
                     && (d.line.t - high..=d.line.b + high).contains(&f64::from(y))
             });
             let zone = going
-                .map(|d| (d.chart.clone(), d.target.clone(), d.scale, d.line))
+                .map(|d| (d.chart.clone(), d.target.clone(), d.field, d.scale, d.line))
                 .or_else(|| {
                     let z = self.signal.zones.iter().find(|z| z.rect.contains(s.pos))?;
                     let (l, t) = cx.view.to_page(z.rect.min);
@@ -118,9 +121,9 @@ impl Editor {
                         r: r.into(),
                         b: b.into(),
                     };
-                    Some((z.chart.clone(), z.target.clone(), z.scale, line))
+                    Some((z.chart.clone(), z.target.clone(), z.field, z.scale, line))
                 });
-            let Some((chart, target, scale, line)) = zone else {
+            let Some((chart, target, field, scale, line)) = zone else {
                 return false;
             };
             if self.sel.as_slice() != [target.clone()] {
@@ -132,11 +135,12 @@ impl Editor {
                 .signal
                 .writing
                 .as_ref()
-                .is_none_or(|d| d.target != target)
+                .is_none_or(|d| d.target != target || d.field != field)
             {
                 self.signal.writing = Some(Draft {
                     chart,
                     target,
+                    field,
                     page: self.page_ref().id.clone(),
                     undo: self.undo.len(),
                     owner: None,
@@ -258,8 +262,17 @@ impl Editor {
                 let glyphs = self.diagram.glyphs.clone();
                 let (tx, rx) = std::sync::mpsc::channel();
                 let ctx = ui.ctx().clone();
+                let integral = (d.field == Field::Integrand)
+                    .then(|| self.integral_at(&d.target))
+                    .flatten();
                 crate::host::spawn_job(move || {
-                    let _ = tx.send(formula_ink::read(&paths, &glyphs));
+                    let read = match integral {
+                        Some(at) => {
+                            formula_ink::read_as(&paths, &glyphs, &|text| at.store(text).is_some())
+                        }
+                        None => formula_ink::read(&paths, &glyphs),
+                    };
+                    let _ = tx.send(read);
                     ctx.request_repaint();
                 });
                 d.job = Some(rx);
@@ -277,7 +290,7 @@ impl Editor {
             d.job = None;
             let entry = Entry {
                 id: d.target.clone(),
-                kind: Field::Equation,
+                kind: d.field,
                 text: r.text,
                 focus: false,
                 error: false,

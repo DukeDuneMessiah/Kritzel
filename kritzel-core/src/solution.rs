@@ -439,7 +439,7 @@ pub fn correlation_steps(x: &[Point], y: &[Point], names: [&str; 2]) -> Vec<Step
         );
     }
     if auto {
-        way.add("Gerade", format!("{phi}[−κ] = {phi}[κ]"));
+        way.add("Symmetrie", format!("{phi}[−κ] = {phi}[κ]"));
         let energy: f64 = x.iter().map(|p| p[1] * p[1]).sum();
         way.add("Energie", format!("E = {phi}[0] = {}", num(energy)));
     }

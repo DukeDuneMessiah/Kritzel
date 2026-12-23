@@ -9,6 +9,8 @@ enum Op {
     Num(f64),
     X,
     Y,
+    /// The value of another curve at the same place ([`Expression::parse_over`]).
+    Named(usize),
     Unary(fn(f64) -> f64),
     Binary(BinaryOp),
 }
@@ -59,14 +61,37 @@ pub fn handwritten(text: &str) -> String {
 
 impl Expression {
     pub fn parse(input: &str) -> Option<Self> {
-        Self::parse_impl(input, false)
+        Self::parse_impl(input, false, None)
     }
 
     pub fn parse_xy(input: &str) -> Option<Self> {
-        Self::parse_impl(input, true)
+        Self::parse_impl(input, true, None)
     }
 
-    fn parse_impl(input: &str, xy: bool) -> Option<Self> {
+    /// An expression over `var` alone in which `{2}` stands for the curve number 2.
+    pub fn parse_over(input: &str, var: &str) -> Option<Self> {
+        if input.contains('=') {
+            return None;
+        }
+        Self::parse_impl(input, false, Some(if var == "ωt" { "x" } else { var }))
+    }
+
+    /// The numbers of the curves it needs.
+    pub fn names(&self) -> Vec<usize> {
+        (self.0.iter())
+            .filter_map(|op| match op {
+                Op::Named(i) => Some(*i),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The value at `x`, where the curve number `i` has the value `curve(i)`.
+    pub fn value_over(&self, x: f64, curve: &dyn Fn(usize) -> f64) -> f64 {
+        self.run(x, 0., curve)
+    }
+
+    fn parse_impl(input: &str, xy: bool, over: Option<&str>) -> Option<Self> {
         if input.len() > 256 {
             return None;
         }
@@ -136,6 +161,7 @@ impl Expression {
         let body = body.replace(',', ".");
         let mut parser = Parser {
             xy,
+            over,
             rest: &body,
             ops: Vec::new(),
         };
@@ -145,7 +171,7 @@ impl Expression {
 
     /// Structural check: sampling at a few equal points would misclassify periodic functions.
     pub fn constant(&self) -> Option<f64> {
-        if self.0.iter().any(|op| matches!(op, Op::X | Op::Y)) {
+        if (self.0.iter()).any(|op| matches!(op, Op::X | Op::Y | Op::Named(_))) {
             return None;
         }
         let v = self.value(0.);
@@ -157,6 +183,11 @@ impl Expression {
     }
 
     pub fn at(&self, x: f64, y: f64) -> f64 {
+        self.run(x, y, &|_| f64::NAN)
+    }
+
+    #[inline]
+    fn run(&self, x: f64, y: f64, curve: &dyn Fn(usize) -> f64) -> f64 {
         let mut stack = [0.; 64];
         let mut n = 0;
         for &op in &self.0 {
@@ -167,6 +198,10 @@ impl Expression {
                 }
                 Op::X | Op::Y => {
                     stack[n] = if matches!(op, Op::X) { x } else { y };
+                    n += 1;
+                }
+                Op::Named(i) => {
+                    stack[n] = curve(i);
                     n += 1;
                 }
                 Op::Unary(f) => stack[n - 1] = f(stack[n - 1]),
@@ -185,6 +220,8 @@ impl Expression {
 
 struct Parser<'a> {
     xy: bool,
+    /// The only variable, where curves may stand in the expression.
+    over: Option<&'a str>,
     rest: &'a str,
     ops: Vec<Op>,
 }
@@ -232,6 +269,12 @@ impl Parser<'_> {
 
                 self.ops.push(Op::Num(num));
             }
+            b'{' => {
+                self.over?;
+                let (number, rest) = self.rest[1..].split_once('}')?;
+                self.ops.push(Op::Named(number.parse().ok()?));
+                self.rest = rest;
+            }
             _ => {
                 let len = self
                     .rest
@@ -246,6 +289,9 @@ impl Parser<'_> {
                 let name = &self.rest[..len];
                 self.rest = &self.rest[len..];
                 match name {
+                    "x" | "t" | "f" | "k" | "w" if self.over.is_some_and(|var| var != name) => {
+                        return None;
+                    }
                     "x" => self.ops.push(Op::X),
                     "y" if self.xy => self.ops.push(Op::Y),
                     "t" | "f" | "k" | "w" if !self.xy => self.ops.push(Op::X),
@@ -323,7 +369,7 @@ impl Parser<'_> {
                 b'*' => (3, |a, b| a * b, false),
                 b'/' => (3, |a, b| a / b, false),
                 b'^' => (6, f64::powf, false),
-                b'(' | b'a'..=b'z' => (3, |a, b| a * b, true),
+                b'(' | b'{' | b'a'..=b'z' => (3, |a, b| a * b, true),
                 _ => break,
             };
             if prec < min {

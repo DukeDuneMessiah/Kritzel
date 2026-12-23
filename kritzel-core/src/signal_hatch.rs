@@ -20,6 +20,10 @@ pub struct Mark {
 pub struct Hatching {
     pub marks: Vec<Mark>,
     kind: Kind,
+    /// One stroke again and again over the same ground, however small a part of the face that is.
+    dense: bool,
+    /// A coarse zigzag, larger than anybody writes.
+    coarse: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +32,8 @@ enum Kind {
     Scribble,
     /// Back and forth, but only just.
     Loose,
+    /// Several strokes one after the other, none of them enough on its own.
+    Together,
     /// Separate parallel strokes.
     Lines,
     /// Painted with the highlighter, however little: nobody writes with it.
@@ -49,7 +55,18 @@ impl Hatching {
     }
 
     pub fn is_sure(&self) -> bool {
-        matches!(self.kind, Kind::Scribble | Kind::Painted)
+        self.dense || matches!(self.kind, Kind::Scribble | Kind::Painted)
+    }
+
+    /// The strokes before it that were not enough on their own and lie in the same face: they belong to it as well.
+    pub fn take_in(&mut self, waiting: &[Mark], face: &Region, axes: &Axes) {
+        let (y0, y1) = axes.y_range();
+        for mark in waiting {
+            let known = self.marks.iter().any(|m| m.id == mark.id);
+            if !known && share_inside(&on_axes(mark, axes), face, y1 - y0) >= 0.8 {
+                self.marks.insert(0, mark.clone());
+            }
+        }
     }
 
     /// Direction of its lines, for the ones that follow ([`goes_on`]).
@@ -74,6 +91,70 @@ fn length(pts: &[Point]) -> f64 {
     pts.windows(2)
         .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
         .sum()
+}
+
+fn on_axes(mark: &Mark, axes: &Axes) -> Vec<Point> {
+    mark.points.iter().map(|p| axes.axis(*p)).collect()
+}
+
+/// Lengths of the ways between the turning points of a stroke, measured along `dir`.
+fn ways(pts: &[Point], dir: Point) -> Vec<f64> {
+    let [l, t, r, b] = extent(pts);
+    let noise = 0.055 * (r - l).hypot(b - t);
+    let along = |p: &Point| p[0] * dir[0] + p[1] * dir[1];
+    let mut out = Vec::new();
+    let (mut from, mut far) = (along(&pts[0]), along(&pts[0]));
+    for v in pts[1..].iter().map(along) {
+        let back = (far - v) * (far - from).signum();
+        if far == from || back <= 0.0 {
+            far = v;
+        } else if back >= noise {
+            out.push((far - from).abs());
+            (from, far) = (far, v);
+        }
+    }
+    out.push((far - from).abs());
+    out.retain(|w| *w >= noise);
+    out
+}
+
+/// How often a stroke goes over the same ground: ways that each reach over a good part of it, in the direction with the most
+/// of them. Writing moves on to the right instead.
+fn passes(pts: &[Point], least: f64) -> usize {
+    let across = |dir: Point| {
+        let span = pts.iter().map(|p| p[0] * dir[0] + p[1] * dir[1]);
+        let (lo, hi) = span.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        });
+        hi - lo
+    };
+    (0..6)
+        .map(|i| {
+            let (sin, cos) = (f64::from(i) * 30.0).to_radians().sin_cos();
+            let span = across([cos, sin]);
+            if span < least || across([-sin, cos]) > 1.2 * span {
+                return 0;
+            }
+            let ways = ways(pts, [cos, sin]);
+            ways.iter().filter(|w| **w >= 0.4 * span).count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Size on the screen (px) beyond which a stroke that goes back and forth is hardly a letter.
+const LARGE: f64 = 30.0;
+
+/// Whether a stroke that stayed ink may be part of a hatching: it goes back and forth and is larger than writing.
+/// `zoom`: from the page to the screen.
+pub fn may_go_on(pts: &[Point], zoom: f64) -> bool {
+    if pts.len() < 4 || slant(pts).is_some() {
+        return false;
+    }
+    let [l, t, r, b] = extent(pts);
+    (r - l).max(b - t) * zoom >= LARGE
+        && ways(pts, [1.0, 0.0]).len().max(ways(pts, [0.0, 1.0]).len()) >= 3
+        && length(pts) >= 1.5 * (r - l).hypot(b - t)
 }
 
 /// Direction (degrees, 0–180) of a short, slanted, fairly straight stroke: one line of a hatching.
@@ -102,27 +183,64 @@ fn parallel(a: f64, b: f64) -> bool {
     d.min(180.0 - d) <= 24.0
 }
 
-/// The hatching the newest (last) of the `recent` strokes belongs to.
-pub fn hatching(recent: &[Mark]) -> Option<Hatching> {
+/// Several strokes that go back and forth, one after the other ([`may_go_on`]): together they are a hatching if they
+/// lie in one face.
+pub fn together(waiting: &[Mark], newest: &Mark, zoom: f64) -> Option<Hatching> {
+    let more = !waiting.is_empty() && may_go_on(&newest.points, zoom);
+    more.then(|| Hatching {
+        marks: waiting.iter().chain([newest]).cloned().collect(),
+        kind: Kind::Together,
+        dense: false,
+        coarse: false,
+    })
+}
+
+/// What the user says is a hatching: it only has to lie in one face.
+pub fn asked(newest: Mark, waiting: &[Mark]) -> Hatching {
+    let older = waiting.iter().filter(|m| m.id != newest.id).cloned();
+    Hatching {
+        marks: older.chain([newest.clone()]).collect(),
+        kind: Kind::Together,
+        dense: false,
+        coarse: false,
+    }
+}
+
+/// The hatching the newest (last) of the `recent` strokes belongs to. `zoom`: from the page to the screen.
+pub fn hatching(recent: &[Mark], zoom: f64) -> Option<Hatching> {
     let newest = recent.last()?;
     let one = |kind| Hatching {
         marks: vec![newest.clone()],
         kind,
+        dense: false,
+        coarse: false,
     };
     // Straight first: the trembling of a very short stroke looks like back and forth.
     let Some(angle) = slant(&newest.points) else {
-        let turns = signal_region::turns(&newest.points);
-        if signal_region::is_scribble(&newest.points) {
-            // An M or a W turns back three times as well.
-            return Some(one(if turns >= 5 {
-                Kind::Scribble
-            } else {
-                Kind::Loose
-            }));
+        if newest.points.len() < 4 {
+            return None;
         }
+        let turns = signal_region::turns(&newest.points);
+        let dense = passes(&newest.points, LARGE / zoom) >= 5;
+        let mut ways = ways(&newest.points, [0.0, 1.0]);
+        ways.sort_by(f64::total_cmp);
+        let coarse = ways.len() >= 6 && ways[ways.len() / 2] * zoom >= 0.7 * LARGE;
         let [l, t, r, b] = extent(&newest.points);
         let far = length(&newest.points) >= 1.9 * (r - l).hypot(b - t);
-        return (far && turns >= 2).then(|| one(Kind::Loose));
+        // An M or a W turns back three times as well.
+        let kind = if signal_region::is_scribble(&newest.points) && turns >= 5 {
+            Kind::Scribble
+        } else if signal_region::is_scribble(&newest.points) || far && turns >= 2 || dense || coarse
+        {
+            Kind::Loose
+        } else {
+            return None;
+        };
+        return Some(Hatching {
+            dense,
+            coarse,
+            ..one(kind)
+        });
     };
     let mut marks: Vec<Mark> = vec![newest.clone()];
     for mark in recent.iter().rev().skip(1) {
@@ -149,6 +267,8 @@ pub fn hatching(recent: &[Mark]) -> Option<Hatching> {
     (lines >= 3).then_some(Hatching {
         marks,
         kind: Kind::Lines,
+        dense: false,
+        coarse: false,
     })
 }
 
@@ -160,9 +280,7 @@ pub fn face(
     bounds: &[Bound],
 ) -> Option<Region> {
     let (y0, y1) = axes.y_range();
-    let marks: Vec<Vec<Point>> = (hatching.marks.iter())
-        .map(|m| m.points.iter().map(|p| axes.axis(*p)).collect())
-        .collect();
+    let marks: Vec<Vec<Point>> = hatching.marks.iter().map(|m| on_axes(m, axes)).collect();
     let all: Vec<Point> = marks.iter().flatten().copied().collect();
     let found = signal_region::find(&all, curves, bounds, axes.x_range(), y1 - y0)?;
     // Whatever could be writing as well must fill the face: the strokes together reach over most of it, or go through
@@ -183,13 +301,47 @@ pub fn face(
         part.sort_by(f64::total_cmp);
         part[part.len() / 2] >= least
     };
+    let inside = || share_inside(&all, &found, y1 - y0) >= 0.8;
     let filled = match hatching.kind {
         Kind::Painted => true,
+        Kind::Together => (marks.iter()).all(|m| share_inside(m, &found, y1 - y0) >= 0.8),
         Kind::Scribble => mostly || through(0.3),
-        Kind::Loose => mostly && share_inside(&all, &found, y1 - y0) >= 0.8,
-        Kind::Lines => (mostly || through(0.4)) && share_inside(&all, &found, y1 - y0) >= 0.8,
+        Kind::Loose => mostly && inside(),
+        Kind::Lines => (mostly || through(0.4)) && inside(),
     };
+    // A signal drawn by hand goes on through most of the chart.
+    let (x0, x1) = axes.x_range();
+    let coarse = hatching.coarse && r - l <= 0.35 * (x1 - x0) && through(0.2);
+    let filled = filled || ((hatching.dense || coarse) && inside());
     filled.then_some(found)
+}
+
+/// Whether a stroke that fits a periodic signal as well hatches a face instead. Drawn from left to right with round
+/// turns, a hatching looks like a wave, but it stays in one face and its lines are long for the gaps between them. In
+/// a face the curves close on both sides no wave has room for that; in one that runs on to the ends of the chart
+/// (under a constant) the lines have to stand really close, or take up only a small part of the axis.
+pub fn instead_of_wave(points: &[Point], axes: &Axes, curves: &[Curve], bounds: &[Bound]) -> bool {
+    let [l, t, r, b] = extent(points);
+    let (width, height) = (r - l, b - t);
+    if points.len() < 8 || width <= 0.0 || height <= 0.0 {
+        return false;
+    }
+    let turns = signal_region::turns_along(points, 1, 4.0 * height);
+    let steep = length(points) / width;
+    let ((x0, x1), (y0, y1)) = (axes.x_range(), axes.y_range());
+    let pts: Vec<Point> = points.iter().map(|p| axes.axis(*p)).collect();
+    // Nobody draws a signal with that many waves on so small a part of its axis.
+    let [from, _, to, _] = extent(&pts);
+    let crowded = turns >= 5 && steep >= 1.5 && to - from <= 0.25 * (x1 - x0);
+    if !crowded && (turns < 4 || steep < 2.0) {
+        return false;
+    }
+    let Some(face) = signal_region::find(&pts, curves, bounds, (x0, x1), y1 - y0) else {
+        return false;
+    };
+    let edge = 0.01 * (x1 - x0);
+    let closed = face.a > x0 + edge && face.b < x1 - edge;
+    (closed || crowded || (turns >= 5 && steep >= 3.5)) && share_inside(&pts, &face, y1 - y0) >= 0.8
 }
 
 /// Part of the points (axis units) that lie in the face, give or take a little.
@@ -248,19 +400,19 @@ mod tests {
             let x = i as f64 * 9.0;
             line(i, [x, 40.0], [x + 22.0, 8.0])
         };
-        assert!(hatching(&[l(0), l(1)]).is_none());
-        let three = hatching(&[l(0), l(1), l(2)]).unwrap();
+        assert!(hatching(&[l(0), l(1)], 1.0).is_none());
+        let three = hatching(&[l(0), l(1), l(2)], 1.0).unwrap();
         assert_eq!(three.marks.len(), 3);
         assert!(three.is_lines() && !three.is_sure());
         // Drawn the other way round it is the same line.
         let mut back = l(2);
         back.points.reverse();
-        assert!(hatching(&[l(0), l(1), back]).is_some());
+        assert!(hatching(&[l(0), l(1), back], 1.0).is_some());
         // An × and a tick beside it, or strokes far apart.
         let cross = line(7, [0.0, 8.0], [22.0, 40.0]);
-        assert!(hatching(&[l(0), cross, l(1)]).is_none());
+        assert!(hatching(&[l(0), cross, l(1)], 1.0).is_none());
         let far = line(8, [200.0, 40.0], [222.0, 8.0]);
-        assert!(hatching(&[l(0), l(1), far]).is_none());
+        assert!(hatching(&[l(0), l(1), far], 1.0).is_none());
     }
 
     #[test]
@@ -268,12 +420,15 @@ mod tests {
         let mut n = line(0, [0.0, 40.0], [2.0, 0.0]).points;
         n.extend(line(0, [2.0, 0.0], [22.0, 40.0]).points);
         n.extend(line(0, [22.0, 40.0], [24.0, 0.0]).points);
-        let h = hatching(&[Mark {
-            id: "n".into(),
-            points: n,
-        }])
+        let h = hatching(
+            &[Mark {
+                id: "n".into(),
+                points: n,
+            }],
+            1.0,
+        )
         .unwrap();
         assert!(!h.is_sure() && !h.is_lines());
-        assert!(hatching(&[line(0, [0.0, 0.0], [80.0, 3.0])]).is_none());
+        assert!(hatching(&[line(0, [0.0, 0.0], [80.0, 3.0])], 1.0).is_none());
     }
 }

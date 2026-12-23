@@ -48,6 +48,37 @@ pub fn color(pen: i64, curves: &[i64], areas: &[i64]) -> i64 {
     color.unwrap_or(PALETTE[areas.len() % PALETTE.len()])
 }
 
+/// How far inside a polygon a point lies: the distance to its outline, 0 outside.
+pub fn depth(outline: &[Point], [x, y]: Point) -> f64 {
+    if !crate::geom::polygon_contains(outline, [x, y]) {
+        return 0.0;
+    }
+    (0..outline.len())
+        .map(|i| (outline[i], outline[(i + 1) % outline.len()]))
+        .map(|([ax, ay], [bx, by])| crate::geom::seg_dist(x, y, ax, ay, bx, by))
+        .fold(f64::MAX, f64::min)
+}
+
+/// Enough corners to know the outline (a computed curve brings hundreds): the points where it bends. Leaving out every
+/// other one instead cut the edges of pulses off, and the letter landed on the curve.
+fn corners(polygon: &[Point]) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::new();
+    let mut from = 0;
+    for i in 0..polygon.len() {
+        let next = polygon[(i + 1) % polygon.len()];
+        let start = out.last().copied().unwrap_or(polygon[0]);
+        let straight = i > 0
+            && polygon[from..=i].iter().all(|p| {
+                crate::geom::seg_dist(p[0], p[1], start[0], start[1], next[0], next[1]) < 0.4
+            });
+        if !straight {
+            out.push(polygon[i]);
+            from = i;
+        }
+    }
+    out
+}
+
 /// A point well inside a polygon, for a letter, and its distance to the outline.
 pub fn inside(polygon: &[Point]) -> Option<(Point, f64)> {
     const GRID: usize = 14;
@@ -61,25 +92,8 @@ pub fn inside(polygon: &[Point]) -> Option<(Point, f64)> {
     if ![l, t, r, b].iter().all(|v| v.is_finite()) {
         return None;
     }
-    // Enough corners to know the outline; a computed curve brings hundreds.
-    let every = polygon.len().div_ceil(90);
-    let outline: Vec<Point> = polygon.iter().step_by(every).copied().collect();
-    let edges = || (0..outline.len()).map(|i| (outline[i], outline[(i + 1) % outline.len()]));
-    let depth = |[x, y]: Point| {
-        let mut within = false;
-        let mut near = f64::MAX;
-        for ([ax, ay], [bx, by]) in edges() {
-            if (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax {
-                within = !within;
-            }
-            near = near.min(crate::geom::seg_dist(x, y, ax, ay, bx, by));
-        }
-        if within {
-            near
-        } else {
-            0.0
-        }
-    };
+    let outline = corners(polygon);
+    let depth = |p: Point| depth(&outline, p);
     let mut best = ([0.0, 0.0], 0.0);
     let mut look = |cx: f64, cy: f64, w: f64, h: f64, n: usize| {
         for i in 0..n {

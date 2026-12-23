@@ -521,9 +521,11 @@ impl Editor {
         // feedback 2026-12-18); a tap still picks the curve (`chart_pick`).
         let chart_drag = id
             .clone()
-            .filter(|id| !self.sel.contains(id))
+            .filter(|id| !self.sel.contains(id) || self.is_chart_area(id))
             .and_then(|id| self.owning_chart(&id).filter(|chart| *chart != id));
-        let on_group = (within_group && id.as_ref().is_none_or(|id| self.sel.contains(id)))
+        let on_group = (within_group
+            && chart_drag.is_none()
+            && id.as_ref().is_none_or(|id| self.sel.contains(id)))
             || chart_drag
                 .as_ref()
                 .is_some_and(|chart| self.sel.as_slice() == [chart.clone()]);

@@ -55,6 +55,15 @@ const OFFER_MS: u64 = 4000;
 /// How long the choice between point-to-point segment and full continuous line stays open.
 const LINE_OFFER_MS: u64 = 6000;
 
+fn hatch_mark(s: &kritzel_core::model::Stroke) -> signal_hatch::Mark {
+    signal_hatch::Mark {
+        id: s.id.clone(),
+        points: (s.p.as_chunks::<3>().0.iter())
+            .map(|p| [p[0], p[1]])
+            .collect(),
+    }
+}
+
 /// An area made from separate hatching strokes, for the lines that follow ([`Editor::goes_on_hatching`]).
 struct Hatched {
     face: String,
@@ -67,6 +76,9 @@ struct Hatched {
 
 /// Lines of one hatching follow each other quickly; after a longer pause a stroke is something new.
 const HATCH_PAUSE_MS: i64 = 1500;
+
+/// How long a stroke that was not enough of a hatching waits for the next one.
+const HATCH_WAIT_MS: i64 = 6000;
 
 #[derive(Default)]
 pub(super) struct SignalState {
@@ -86,6 +98,8 @@ pub(super) struct SignalState {
     legend_frame: Option<Rect>,
     legend_drag: Option<legend::LegendDrag>,
     hatched: Option<Hatched>,
+    /// Strokes that stayed ink but may be the beginning of a hatching, each with its time in ms.
+    waiting: Vec<(String, i64)>,
     /// Where the ✓ of the keypad is.
     #[cfg(test)]
     check: Pos2,
@@ -131,6 +145,7 @@ pub(super) struct SignalState {
     /// What to make of a sine just drawn beside another one of its frequency.
     pair_offer: Option<PairOffer>,
     way_offer: Option<WayOffer>,
+    fill_offer: Option<FillOffer>,
     /// The axis field of the "Ansicht" menu being typed in: chart, field, text so far.
     axis_edit: Option<(String, AxisField, String)>,
     /// Page and change generation whose linked charts were last checked against their sources (`follow_links`).
@@ -186,6 +201,8 @@ enum Field {
     Bracket,
     /// From where to where an area reaches: `1,96 ; 4`.
     Limits,
+    /// What is integrated over an area: `x₁²`, `x₂ − x₁`.
+    Integrand,
 }
 
 struct Entry {
@@ -315,6 +332,8 @@ enum OfferPick {
     Dismiss,
     Line(LineMode),
     Pair(usize),
+    /// Fill the face the last stroke lies in.
+    Fill,
     /// Write the steps to the result.
     Way,
     /// How the sketch is read as a chart.
@@ -390,6 +409,15 @@ struct PairOffer {
 struct WayOffer {
     /// The result chart.
     chart: String,
+    undo: usize,
+    until: u64,
+}
+
+/// A stroke that goes back and forth in a face but is not surely a hatching stays ink; for a few seconds one tap
+/// fills the face after all.
+struct FillOffer {
+    chart: String,
+    stroke: String,
     undo: usize,
     until: u64,
 }
@@ -930,20 +958,29 @@ impl Editor {
             None
         };
         let wave = (b.r - b.l) > (b.b - b.t) && candidate.is_some_and(|s| s.form == Form::Sine);
+        // Unless its lines stand so close in one face that it can only be a hatching.
+        let hatches = candidate.is_some_and(|s| s.period.is_some())
+            && !signals_snapshot.is_empty()
+            && self.hatches_instead(stroke, &axes);
         // A scribble in an area enclosed by curves, the axis or drawn lines: the whole area is filled.
         if kind.recognizes_drawing()
             && !matches!(kind, Kind::ZPlane | Kind::Complex)
-            && !wave
+            && (!wave || hatches)
             && self.try_area(
                 element,
                 stroke,
                 &axes,
                 &signals_snapshot,
                 // A signal of its own is wider than the few strokes it takes to hatch a narrow face.
-                candidate.is_none_or(|s| s.form == Form::Line) || (b.r - b.l) * zoom < 45.0,
+                hatches
+                    || candidate.is_none_or(|s| s.form == Form::Line)
+                    || (b.r - b.l) * zoom < 45.0,
             )
         {
             return true;
+        }
+        if hatches {
+            return false;
         }
 
         // Trailing recent strokes on the page plus the just-finished stroke (for multi-stroke gestures).
@@ -1398,6 +1435,7 @@ impl Editor {
         &mut self,
         element: &Element,
         stroke: &kritzel_core::model::Stroke,
+        loose: bool,
     ) -> bool {
         if self.read_only || !matches!(self.tool, Tool::Pen(_)) {
             return false;
@@ -1418,7 +1456,7 @@ impl Editor {
         let kind = Kind::of(&chart.axes.geo().spec);
         kind.recognizes_drawing()
             && !matches!(kind, Kind::ZPlane | Kind::Complex)
-            && self.try_area(element, stroke, &chart.axes, &chart.signals, false)
+            && self.try_area(element, stroke, &chart.axes, &chart.signals, loose)
     }
 
     /// `loose`: also a hatching that is not beyond doubt (separate strokes, a zigzag of three lines).
@@ -1435,25 +1473,118 @@ impl Editor {
 
     /// The last strokes of the page and the one just drawn, for a gesture of several strokes.
     fn recent_marks(&self, stroke: &kritzel_core::model::Stroke) -> Vec<signal_hatch::Mark> {
-        let mark = |s: &kritzel_core::model::Stroke| signal_hatch::Mark {
-            id: s.id.clone(),
-            points: s
-                .p
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|p| [p[0], p[1]])
-                .collect(),
-        };
         let mut out: Vec<_> = (self.elements().iter().rev().take(24))
             .map_while(|e| match e {
-                Element::Stroke(s) if !e.locked() && s.id != stroke.id => Some(mark(s)),
+                Element::Stroke(s) if !e.locked() && s.id != stroke.id => Some(hatch_mark(s)),
                 _ => None,
             })
             .collect();
         out.reverse();
-        out.push(mark(stroke));
+        out.push(hatch_mark(stroke));
         out
+    }
+
+    /// A stroke that stays ink though it goes back and forth: the next one may show that both hatch a face.
+    pub(super) fn wait_for_more(&mut self, element: &Element) {
+        let Element::Stroke(stroke) = element else {
+            return;
+        };
+        if self.read_only || self.hl() || !matches!(self.tool, Tool::Pen(_)) {
+            return;
+        }
+        let points: Vec<[f64; 2]> = (stroke.p.as_chunks::<3>().0.iter())
+            .map(|p| [p[0], p[1]])
+            .collect();
+        if !signal_hatch::may_go_on(&points, f64::from(self.zoom.max(0.05))) {
+            return;
+        }
+        let now = now_ms();
+        (self.signal.waiting).retain(|(_, at)| now - at < HATCH_WAIT_MS);
+        self.signal.waiting.push((stroke.id.clone(), now));
+        if self.chart_suggestions
+            && let Some((chart, ..)) = self.face_around(stroke)
+        {
+            self.signal.fill_offer = Some(FillOffer {
+                chart: chart.axes.id().to_owned(),
+                stroke: stroke.id.clone(),
+                // With the stroke itself, which goes onto the page next.
+                undo: self.undo.len() + 1,
+                until: (now + HATCH_WAIT_MS) as u64,
+            });
+        }
+    }
+
+    /// The face a stroke that goes back and forth lies in, whether or not that is enough for a hatching.
+    fn face_around(
+        &mut self,
+        stroke: &kritzel_core::model::Stroke,
+    ) -> Option<(
+        ChartInfo,
+        signal_hatch::Hatching,
+        kritzel_core::signal_region::Region,
+    )> {
+        let b = geom::element_bounds(&Element::Stroke(stroke.clone()))?;
+        let middle = [(b.l + b.r) * 0.5, (b.t + b.b) * 0.5];
+        let chart = (self.chart_cache().iter().rev())
+            .find(|c| c.axes.contains(middle, 10.))?
+            .clone();
+        let kind = Kind::of(&chart.axes.geo().spec);
+        if !kind.recognizes_drawing()
+            || matches!(kind, Kind::ZPlane | Kind::Complex)
+            || chart.signals.is_empty()
+        {
+            return None;
+        }
+        let waiting = self.waiting_marks(stroke);
+        let hatching = signal_hatch::asked(hatch_mark(stroke), &waiting);
+        let (curves, bounds) = kritzel_core::signal_region::chart_curves_and_bounds(
+            self.elements(),
+            &chart.axes,
+            Some(&stroke.id),
+        );
+        let face = signal_hatch::face(&hatching, &chart.axes, &curves, &bounds)?;
+        drop(curves);
+        Some((chart, hatching, face))
+    }
+
+    /// Fills the face the last stroke lies in, as offered. One undo step gives the stroke back.
+    fn accept_fill(&mut self) {
+        let Some(offer) = self.signal.fill_offer.take() else {
+            return;
+        };
+        let stroke = self.elements().iter().rev().find_map(|e| match e {
+            Element::Stroke(s) if s.id == offer.stroke => Some(s.clone()),
+            _ => None,
+        });
+        if let Some(stroke) = stroke
+            && let Some((chart, hatching, face)) = self.face_around(&stroke)
+        {
+            let (axes, signals) = (&chart.axes, &chart.signals);
+            self.fill_face(None, &stroke, axes, signals, None, hatching, face);
+        }
+    }
+
+    /// Whether the stroke with this id is still waiting for the rest of its hatching.
+    pub(super) fn waits(&self, id: &str) -> bool {
+        // One after the other: each new stroke gives the ones before it more time.
+        let last = self.signal.waiting.iter().map(|w| w.1).max();
+        last.is_some_and(|at| now_ms() - at < HATCH_WAIT_MS)
+            && self.signal.waiting.iter().any(|w| w.0 == id)
+    }
+
+    /// The strokes of this color that wait for the rest of their hatching.
+    fn waiting_marks(&self, stroke: &kritzel_core::model::Stroke) -> Vec<signal_hatch::Mark> {
+        if self.signal.waiting.is_empty() {
+            return Vec::new();
+        }
+        (self.elements().iter().rev().take(24))
+            .filter_map(|e| match e {
+                Element::Stroke(s) if !e.locked() && s.c == stroke.c && self.waits(&s.id) => {
+                    Some(hatch_mark(s))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Whether a slanted stroke is short enough for one line of a hatching and lies in a face it could belong to.
@@ -1480,6 +1611,19 @@ impl Editor {
         let (y0, y1) = axes.y_range();
         let own: Vec<[f64; 2]> = pts.iter().map(|p| axes.axis(*p)).collect();
         region::find(&own, &curves, &bounds, axes.x_range(), y1 - y0).is_some()
+    }
+
+    /// Whether a stroke that fits a wave as well is a hatching ([`signal_hatch::instead_of_wave`]).
+    fn hatches_instead(&self, stroke: &kritzel_core::model::Stroke, axes: &Axes) -> bool {
+        let pts: Vec<[f64; 2]> = (stroke.p.as_chunks::<3>().0.iter())
+            .map(|p| [p[0], p[1]])
+            .collect();
+        let (curves, bounds) = kritzel_core::signal_region::chart_curves_and_bounds(
+            self.elements(),
+            axes,
+            Some(&stroke.id),
+        );
+        signal_hatch::instead_of_wave(&pts, axes, &curves, &bounds)
     }
 
     /// One more line of the hatching that just became a filled face: it belongs to it, no ink stays on top.
@@ -1577,20 +1721,57 @@ impl Editor {
             }
             return true;
         }
-        let Some(hatching) = signal_hatch::hatching(&self.recent_marks(stroke))
+        let zoom = f64::from(self.zoom.max(0.05));
+        let one = signal_hatch::hatching(&self.recent_marks(stroke), zoom)
             .map(|h| match forced_look {
                 Some(AreaLook::Highlighter) => h.painted(),
                 _ => h,
             })
-            .filter(|h| loose || h.is_sure())
+            .filter(|h| loose || h.is_sure());
+        let waiting = self.waiting_marks(stroke);
+        // Several that were not enough one by one.
+        let several = || signal_hatch::together(&waiting, &hatch_mark(stroke), zoom);
+        if one.is_none() && !(loose && !waiting.is_empty()) {
+            return false;
+        }
+        let (curves, bounds) =
+            region::chart_curves_and_bounds(self.elements(), axes, Some(&stroke.id));
+        let in_face = |h: signal_hatch::Hatching| {
+            signal_hatch::face(&h, axes, &curves, &bounds).map(|face| (h, face))
+        };
+        let Some((mut hatching, found)) =
+            (one.and_then(in_face)).or_else(|| several().filter(|_| loose).and_then(in_face))
         else {
             return false;
         };
+        hatching.take_in(&waiting, &found, axes);
+        drop(curves);
+        self.fill_face(
+            Some(element),
+            stroke,
+            axes,
+            signals,
+            forced_look,
+            hatching,
+            found,
+        )
+    }
+
+    /// The face hatched with `stroke` becomes a filled area. `element`: the stroke while it is not on the page yet.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_face(
+        &mut self,
+        element: Option<&Element>,
+        stroke: &kritzel_core::model::Stroke,
+        axes: &Axes,
+        signals: &[DocShape],
+        forced_look: Option<AreaLook>,
+        hatching: signal_hatch::Hatching,
+        found: kritzel_core::signal_region::Region,
+    ) -> bool {
+        use kritzel_core::signal_region as region;
         let (curves, bounds) =
             region::chart_curves_and_bounds(self.elements(), axes, Some(&stroke.id));
-        let Some(found) = signal_hatch::face(&hatching, axes, &curves, &bounds) else {
-            return false;
-        };
         let ink: Vec<[f64; 2]> = (hatching.marks.iter().flat_map(|m| &m.points))
             .map(|p| axes.axis(*p))
             .collect();
@@ -1608,7 +1789,8 @@ impl Editor {
         // The area as a fill shape (like the paint bucket's), just above the chart so its curves stay on top.
         let next = &found;
         let rgb = self.area_color(axes, stroke.c, |old| {
-            old["a"] == next.a && old["b"] == next.b && {
+            let near = |key: &str, v: f64| old[key].as_f64().is_some_and(|o| (o - v).abs() < 1e-6);
+            near("a", next.a) && near("b", next.b) && {
                 let is = |key: &str, id: &Option<String>| {
                     old[key].as_str().unwrap_or("") == id.as_deref().unwrap_or("")
                 };
@@ -1645,7 +1827,9 @@ impl Editor {
         });
         self.next_id += 1;
         set_area_look(&mut shape, look, self.next_id as u32);
-        self.append_element(element.clone());
+        if let Some(element) = element {
+            self.append_element(element.clone());
+        }
         self.snapshot();
         let chart_id = axes.id().to_owned();
         let els = self.elements_mut();
@@ -1660,10 +1844,7 @@ impl Editor {
             let Some(previous) = old.extra.get("area") else {
                 return true;
             };
-            let next = &shape.extra["area"];
-            ["chart", "up", "lo", "ups", "los", "a", "b"]
-                .iter()
-                .any(|key| previous[*key] != next[*key])
+            !region::same_face(previous, &shape.extra["area"])
         });
         // Above the areas before it, so that A₁ stays A₁.
         let at = els
@@ -1796,17 +1977,33 @@ impl Editor {
         };
         let id = id.clone();
         id == chart
-            || self
-                .chart_cache()
-                .iter()
-                .any(|c| c.axes.id() == chart && c.signals.iter().any(|s| s.id == id))
+            || (self.chart_cache().iter())
+                .filter(|c| c.axes.id() == chart)
+                .any(|c| c.signals.iter().chain(&c.areas).any(|s| s.id == id))
+    }
+
+    pub(super) fn is_chart_area(&self, id: &str) -> bool {
+        (self.elements().iter())
+            .any(|e| matches!(e, Element::Shape(s) if s.id == id && s.extra.contains_key("area")))
+    }
+
+    /// The selected area under or between curves, with its chart.
+    fn selected_area(&mut self) -> Option<(DocShape, String)> {
+        let [id] = self.sel.as_slice() else {
+            return None;
+        };
+        let id = id.clone();
+        (self.chart_cache().iter()).find_map(|c| {
+            let area = c.areas.iter().find(|a| a.id == id)?;
+            Some((area.clone(), c.axes.id().to_owned()))
+        })
     }
 
     /// The coordinate system a curve belongs to (a chart's own id gives the chart).
     pub(super) fn owning_chart(&mut self, id: &str) -> Option<String> {
         self.chart_cache()
             .iter()
-            .find(|c| c.axes.id() == id || c.signals.iter().any(|s| s.id == id))
+            .find(|c| c.axes.id() == id || c.signals.iter().chain(&c.areas).any(|s| s.id == id))
             .map(|c| c.axes.id().to_owned())
     }
 
@@ -1841,8 +2038,16 @@ impl Editor {
         {
             return Some((axis.axes.id().to_owned(), axis.axes.id().to_owned()));
         }
-        // A written formula stands for its curve.
-        self.legend_at(p, reach * 0.4)
+        // A written formula stands for its curve, a filled place for its area.
+        self.legend_at(p, reach * 0.4).or_else(|| self.area_at(p))
+    }
+
+    /// The filled area at `p`, the one on top first.
+    fn area_at(&mut self, p: [f64; 2]) -> Option<(String, String)> {
+        (self.chart_cache().iter().rev())
+            .flat_map(|c| c.areas.iter().rev().map(move |a| (a, c)))
+            .find(|(a, _)| geom::polygon_contains(a.p.as_chunks::<2>().0, p))
+            .map(|(a, c)| (a.id.clone(), c.axes.id().to_owned()))
     }
 
     pub(super) fn chart_selection(&self) -> bool {
@@ -1850,7 +2055,9 @@ impl Editor {
             return false;
         };
         self.elements().iter().any(|e| match e {
-            Element::Shape(s) => s.id == *id && s.k == signal::KIND,
+            Element::Shape(s) => {
+                s.id == *id && (s.k == signal::KIND || s.extra.contains_key("area"))
+            }
             Element::Diagram(d) => d.id == *id && Axes::of(d).is_some(),
             _ => false,
         })
@@ -3751,23 +3958,11 @@ impl Editor {
             Color32::WHITE
         };
         let accent = crate::render::chart::readable(th.acc, paper, 4.5);
+        // Faint enough that the curves and areas under it keep their color and stay in one piece.
         let guide = |value: f64, step: f64| {
             let major = (value / step - (value / step).round()).abs() < 1e-6;
-            let under = if crate::render::chart::luminance(accent) < 0.18 {
-                Color32::WHITE
-            } else {
-                Color32::BLACK
-            };
-            [
-                Stroke::new(
-                    if major { 2.6 } else { 2. },
-                    under.gamma_multiply(if major { 0.72 } else { 0.46 }),
-                ),
-                Stroke::new(
-                    if major { 1.25 } else { 0.9 },
-                    accent.gamma_multiply(if major { 0.78 } else { 0.54 }),
-                ),
-            ]
+            let (width, part) = if major { (1., 0.38) } else { (0.8, 0.2) };
+            Stroke::new(width, accent.gamma_multiply(part))
         };
         let (x0, x1) = axes.x_range();
         let (y0, y1) = axes.y_range();
@@ -3790,20 +3985,16 @@ impl Editor {
             }
         };
         for t in ticks(x0, x1, fine(axes.step_x(), sx)) {
-            for stroke in guide(t, axes.step_x()) {
-                painter.line_segment(
-                    [to_screen(axes.page([t, y0])), to_screen(axes.page([t, y1]))],
-                    stroke,
-                );
-            }
+            painter.line_segment(
+                [to_screen(axes.page([t, y0])), to_screen(axes.page([t, y1]))],
+                guide(t, axes.step_x()),
+            );
         }
         for v in ticks(y0, y1, fine(axes.step_y(), sy)) {
-            for stroke in guide(v, axes.step_y()) {
-                painter.line_segment(
-                    [to_screen(axes.page([x0, v])), to_screen(axes.page([x1, v]))],
-                    stroke,
-                );
-            }
+            painter.line_segment(
+                [to_screen(axes.page([x0, v])), to_screen(axes.page([x1, v]))],
+                guide(v, axes.step_y()),
+            );
         }
     }
 
@@ -4259,6 +4450,9 @@ impl Editor {
         if entry.kind == Field::Limits {
             return self.save_area_limits(&entry.id, &entry.text);
         }
+        if entry.kind == Field::Integrand {
+            return self.save_integrand(&entry.id, &entry.text);
+        }
         if entry.kind == Field::Equation {
             let (mut shape, axes, insert) =
                 if let Some((_, axes)) = self.selected_coordinate_system() {
@@ -4430,6 +4624,7 @@ impl Editor {
             Field::Transfer => "H(s) =",
             Field::Bracket => "Δt =",
             Field::Limits => "a ; b",
+            Field::Integrand => "∫",
         };
         sel_bar::caption(ui, lk, name);
         let edit = crate::widgets::text_field(
@@ -4444,6 +4639,7 @@ impl Editor {
                 Field::Equation => "2·sin(π·t)",
                 Field::Transfer if var == 'z' => "(z+1)/(z−0,5)",
                 Field::Transfer => "1/(s+1)",
+                Field::Integrand => "x²",
                 _ => "1",
             },
             if equation { 210. } else { 110. },
@@ -4522,7 +4718,11 @@ impl Editor {
         let axes = self
             .selected_signal()
             .map(|(_, _, a)| a)
-            .or_else(|| self.selected_coordinate_system().map(|(_, a)| a));
+            .or_else(|| self.selected_coordinate_system().map(|(_, a)| a))
+            .or_else(|| {
+                let chart = self.active_chart()?;
+                Some(self.cached_chart(&chart)?.axes.clone())
+            });
         let var: &'static str = axes
             .as_ref()
             .map_or("x", |a| chart_legend::variable(&a.geo().spec));
@@ -4538,8 +4738,20 @@ impl Editor {
         // Groups that belong together, each two rows high: side by side where there is room, else one above the other.
         const DIGITS: [&[&str]; 2] = [&["1", "2", "3", "4", "5"], &["6", "7", "8", "9", "0"]];
         const END: [&[&str]; 2] = [&["⌫"], &["✓"]];
-        type Group = [Vec<&'static str>; 2];
-        let group = |a: &[&'static str], b: &[&'static str]| -> Group { [a.to_vec(), b.to_vec()] };
+        type Group<'a> = [Vec<&'a str>; 2];
+        fn group<'a>(a: &[&'a str], b: &[&'a str]) -> Group<'a> {
+            [a.to_vec(), b.to_vec()]
+        }
+        // What an integral can be about: the curves of the chart by name.
+        let names = (axes.as_ref().filter(|_| kind == Field::Integrand))
+            .and_then(|a| self.cached_chart(a.id()))
+            .map(|c| kritzel_core::integrand::names(&c.signals, var))
+            .unwrap_or_default();
+        let mut curves: Vec<&str> = names.iter().take(4).map(String::as_str).collect();
+        curves.extend([var, "²", "^", ",", "π"]);
+        if curves.len() % 2 == 1 {
+            curves.push("e");
+        }
         let digits = group(DIGITS[0], DIGITS[1]);
         let end = group(END[0], END[1]);
         let signs = group(&["+", "−", "("], &["·", "/", ")"]);
@@ -4569,6 +4781,16 @@ impl Editor {
                 end,
             ],
             Field::Limits => vec![digits, group(&[",", ";"], &["−", "π"]), end],
+            Field::Integrand => {
+                let (first, second) = curves.split_at(curves.len() / 2);
+                vec![
+                    digits,
+                    signs,
+                    group(first, second),
+                    group(&["sin", "cos", "exp"], &["abs", "sqrt", "ln"]),
+                    end,
+                ]
+            }
             Field::Study(_) => vec![digits, group(&["−", ","], &["/", ";"]), end],
             _ => vec![digits, group(&["−", ","], &["/", "π"]), end],
         };
@@ -4634,7 +4856,7 @@ impl Editor {
                         .id_salt(("signal_keys", &self.file.meta.id, l, n))
                         .max_rect(Rect::from_min_size(pos2(x, y), size)),
                 );
-                let rows: [&[&'static str]; 2] = [&group[0], &group[1]];
+                let rows: [&[&str]; 2] = [&group[0], &group[1]];
                 pressed =
                     crate::widgets::keypad(&mut keys, look, vec2(key_w, key_h), &rows).or(pressed);
                 #[cfg(test)]
@@ -4717,6 +4939,22 @@ impl Editor {
                             pick = Some(shape.id.clone());
                         }
                     }
+                    // An area is a part of its chart like a curve.
+                    if let Some(id) = current.filter(|id| self.is_chart_area(id)) {
+                        let row = self.cached_chart(chart).and_then(|c| {
+                            let mut rows = c.axes.geo().spec.legend.iter();
+                            rows.find(|r| r.owner == id)?.mark.clone()
+                        });
+                        let name = row.map_or("∫".to_owned(), |(letter, _)| letter);
+                        sel_bar::text_button(
+                            ui,
+                            lk.btn,
+                            egui::RichText::new(name),
+                            true,
+                            lk,
+                            "Fläche",
+                        );
+                    }
                     if signals.len() > shown {
                         let hidden = signals.len() - shown;
                         let on = current
@@ -4777,6 +5015,9 @@ impl Editor {
         if let Some((chart, _)) = self.selected_coordinate_system() {
             return self.scope_switch(ui, lk, th, &chart.id, None);
         }
+        if let Some((area, chart)) = self.selected_area() {
+            return self.scope_switch(ui, lk, th, &chart, Some(&area.id));
+        }
         false
     }
 
@@ -4793,6 +5034,11 @@ impl Editor {
         }
         if let Some((chart, _)) = self.selected_coordinate_system() {
             self.chart_scope_buttons(ui, lk, th, chart);
+            return;
+        }
+        // An area: how far it reaches and how it looks, as right after hatching it.
+        if self.signal.question.as_ref().is_some_and(|q| !q.is_fresh()) {
+            self.fill_choices(ui, th, Some(lk));
         }
     }
 
@@ -7576,6 +7822,7 @@ impl Editor {
             || self.signal.offer.is_some()
             || self.signal.pair_offer.is_some()
             || self.signal.way_offer.is_some()
+            || self.signal.fill_offer.is_some()
             || self.signal.line_offer.is_some()
             || self.angle_confirmation.is_some())
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -7585,6 +7832,7 @@ impl Editor {
             self.signal.offer = None;
             self.signal.pair_offer = None;
             self.signal.way_offer = None;
+            self.signal.fill_offer = None;
             self.signal.line_offer = None;
             self.signal.tick_edit = None;
             self.angle_confirmation = None;
@@ -7630,14 +7878,17 @@ impl Editor {
             return;
         }
         self.ask_selected_area();
+        // The choices for a selected area stand in its bar.
+        let asked = self.signal.question.as_ref().is_some_and(|q| q.is_fresh());
         let keep = self.remaining_keep_ink();
         if keep.is_none()
             && self.angle_confirmation.is_none()
-            && self.signal.question.is_none()
+            && !asked
             && self.signal.offer.is_none()
             && self.signal.line_offer.is_none()
             && self.signal.pair_offer.is_none()
             && self.signal.way_offer.is_none()
+            && self.signal.fill_offer.is_none()
         {
             return;
         }
@@ -7672,6 +7923,9 @@ impl Editor {
         }) {
             self.signal.way_offer = None;
         }
+        if (self.signal.fill_offer.as_ref()).is_some_and(|o| o.undo != undo || wall >= o.until) {
+            self.signal.fill_offer = None;
+        }
         let remaining = self
             .signal
             .offer
@@ -7679,11 +7933,12 @@ impl Editor {
             .map(|o| o.until - now)
             .or_else(|| self.signal.line_offer.as_ref().map(|o| o.until - wall))
             .or_else(|| self.signal.pair_offer.as_ref().map(|o| o.until - wall))
-            .or_else(|| self.signal.way_offer.as_ref().map(|o| o.until - wall));
+            .or_else(|| self.signal.way_offer.as_ref().map(|o| o.until - wall))
+            .or_else(|| self.signal.fill_offer.as_ref().map(|o| o.until - wall));
         if let Some(ms) = remaining.into_iter().chain(keep).chain(angle).min() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(ms));
-        } else if self.signal.question.is_none() {
+        } else if !asked {
             return;
         }
         // While a stroke runs the page belongs to the pen.
@@ -7721,9 +7976,11 @@ impl Editor {
         let left = (canvas.center().x - size.x / 2.)
             .min(row.right() - size.x)
             .max(row.left());
+        let at = (self.strip_beside_chart(canvas, row, size))
+            .unwrap_or(pos2(left, row.bottom() - size.y));
         let area = egui::Area::new(salt)
             .order(egui::Order::Middle)
-            .fixed_pos(pos2(left, row.bottom() - size.y))
+            .fixed_pos(at)
             .fade_in(false)
             .movable(false)
             .show(ui.ctx(), |ui| {
@@ -7742,8 +7999,8 @@ impl Editor {
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(5., 2.);
-                            if self.signal.question.is_some() {
-                                self.fill_choices(ui, th);
+                            if asked {
+                                self.fill_choices(ui, th, None);
                                 return;
                             }
                             if angle.is_some()
@@ -7814,6 +8071,8 @@ impl Editor {
                                 }
                             } else if self.signal.way_offer.is_some() {
                                 choice(ui, "Rechenweg dazu schreiben", true, OfferPick::Way);
+                            } else if self.signal.fill_offer.is_some() {
+                                choice(ui, "Fläche ausmalen", true, OfferPick::Fill);
                             }
                             // Beside the tiles or not at all: on a phone they fill the strip, which leaves by
                             // itself.
@@ -7847,7 +8106,9 @@ impl Editor {
                 self.signal.line_offer = None;
                 self.signal.pair_offer = None;
                 self.signal.way_offer = None;
+                self.signal.fill_offer = None;
             }
+            Some(OfferPick::Fill) => self.accept_fill(),
             Some(OfferPick::Way) => {
                 if let Some(o) = self.signal.way_offer.take() {
                     self.write_way(&o.chart, true);
@@ -7865,6 +8126,84 @@ impl Editor {
             None => return,
         }
         ui.ctx().request_repaint();
+    }
+
+    /// Where a question about something on the page stands: right under the chart or the sketch, level with what it is
+    /// about. At the bottom of the window nobody looks for it (user feedback 2026-12-23: "it is at the very bottom, I
+    /// did not see it"). `None`: nothing of it on screen.
+    fn strip_beside_chart(&self, canvas: Rect, row: Rect, size: Vec2) -> Option<Pos2> {
+        let s = &self.signal;
+        let view = self.view(canvas);
+        let screen = |b: geom::Bounds| {
+            Rect::from_min_max(
+                view.to_screen(b.l as f32, b.t as f32),
+                view.to_screen(b.r as f32, b.b as f32),
+            )
+        };
+        let find = |id: &str| {
+            let e = (self.elements().iter().rev()).find(|e| e.id() == Some(id))?;
+            geom::element_bounds(e).map(screen)
+        };
+        let (chart, part) = if let Some(q) = s.question.as_ref().filter(|q| q.is_fresh()) {
+            (Some(q.chart()), q.part())
+        } else if let Some(o) = &s.line_offer {
+            (Some(o.chart_id.as_str()), Some(o.id.as_str()))
+        } else if let Some(o) = &s.pair_offer {
+            (Some(o.chart.as_str()), None)
+        } else if let Some(o) = &s.way_offer {
+            (Some(o.chart.as_str()), None)
+        } else if let Some(o) = &s.fill_offer {
+            (Some(o.chart.as_str()), Some(o.stroke.as_str()))
+        } else {
+            (None, None)
+        };
+        let frame = match (chart, &s.offer) {
+            (Some(chart), _) => find(chart)?,
+            (None, Some(o)) => {
+                let marks = o.ids.iter().filter_map(|id| find(id));
+                marks.reduce(Rect::union)?
+            }
+            (None, None) => screen(self.kept_ink_bounds()?),
+        };
+        if !frame.intersects(canvas) {
+            return None;
+        }
+        let about = part.and_then(find).unwrap_or(frame);
+        let x = (about.center().x - size.x / 2.)
+            .min(row.right() - size.x)
+            .max(row.left());
+        let formulas = (s.blocks.iter())
+            .find(|(id, _)| Some(id.as_str()) == chart)
+            .map(|(_, b)| screen(b.bounds));
+        let free = |r: &Rect| {
+            r.top() >= canvas.top() + 6.
+                && r.bottom() <= row.bottom()
+                && !formulas.is_some_and(|f| f.intersects(*r))
+                && !self.sel_bar.is_some_and(|bar| bar.intersects(*r))
+                && !self.float_rects.iter().any(|f| f.intersects(*r))
+        };
+        // Clear of the numbers and handles at the frame. Below, where one expects it; over the chart only without room.
+        let below = |apart: f32| Rect::from_min_size(pos2(x, frame.bottom() + apart), size);
+        let above = Rect::from_min_size(pos2(x, frame.top() - 28. - size.y), size);
+        let last = Rect::from_min_size(pos2(x, row.bottom() - size.y), size);
+        // A chart that reaches past the end of the window has room beside it.
+        let beside = last.translate(vec2(frame.right() + 14. - x, 0.));
+        let fits = |r: &Rect| r.right() <= row.right() && r.top() >= frame.top();
+        let worked_on = (s.charts.iter().flat_map(|c| &c.2))
+            .filter(|c| Some(c.axes.id()) == chart)
+            .any(|c| {
+                let parts = c.signals.iter().chain(&c.areas).map(|s| s.id.as_str());
+                let mut ids = parts.chain(chart);
+                ids.any(|id| self.sel.iter().any(|s| s == id))
+            });
+        let places = [
+            below(if worked_on { 28. } else { 10. }),
+            below(10.),
+            above,
+            Some(beside).filter(fits).unwrap_or(last),
+            last,
+        ];
+        places.into_iter().find(free).map(|r| r.min)
     }
 
     /// The sketch becomes a chart read as `reading`. The offer stays for a moment: another tile then changes the
@@ -8270,6 +8609,7 @@ fn entry_error(kind: Field) -> &'static str {
         Field::Transfer => "Formel prüfen",
         Field::Bracket => "Eine Zahl grösser als null eingeben",
         Field::Limits => "Zwei Zahlen eingeben, die kleinere zuerst: 1 ; 2",
+        Field::Integrand => "Formel prüfen, zum Beispiel x² oder t·x",
     }
 }
 

@@ -1029,7 +1029,13 @@ pub fn apply(
             Command::Transform { transform: tf } => e = transform(element, *tf)?,
             Command::Recolor { color } => match &mut e {
                 Element::Stroke(s) => s.c = *color,
-                Element::Shape(s) => s.c = *color,
+                Element::Shape(s) => {
+                    s.c = *color;
+                    // The area under a curve is all filling: as strong as before, in the new color.
+                    if let (true, Some(f)) = (s.extra.contains_key("area"), &mut s.f) {
+                        *f = (*f & 0xFF00_0000) | (*color & 0x00FF_FFFF);
+                    }
+                }
                 Element::Text(t) => t.c = *color,
                 Element::Comment(c) => c.col = Some(*color),
                 Element::Diagram(g) => {
