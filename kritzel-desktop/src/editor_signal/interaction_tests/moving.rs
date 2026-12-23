@@ -2,9 +2,8 @@
 use super::*;
 
 /// A pulse train under a constant, one pulse and the band between both filled.
-fn drawn(gpu: bool) -> Scene {
+fn drawn() -> Scene {
     let mut scene = look(1216., 800.);
-    scene.gpu = gpu;
     scene.formula("rect(t-0.5), T = 2", BLUE);
     scene.formula("1.7", RED);
     let axes = chart_axes(&scene.ed, &scene.chart);
@@ -51,7 +50,7 @@ fn pull(scene: &mut Scene, from: [f64; 2], to: [f64; 2], look: &mut dyn FnMut(&m
 #[test]
 fn a_dragged_pulse_train_stays_one_and_its_areas_stay_in_their_faces() {
     for (what, from, to) in PULLS {
-        let mut scene = drawn(false);
+        let mut scene = drawn();
         let before = scene.ed.elements().to_vec();
         let steps = scene.ed.undo.len();
         pull(&mut scene, from, to, &mut |scene, step| {
@@ -108,7 +107,7 @@ fn chart_look_moving() {
         ["chart-106-a", "chart-106-b"],
     ];
     for ((_, from, to), names) in PULLS.into_iter().zip(NAMES) {
-        let mut scene = drawn(true);
+        let mut scene = drawn();
         pull(&mut scene, from, to, &mut |scene, step| match step {
             4 => scene.shot(names[0]),
             10 => scene.shot(names[1]),

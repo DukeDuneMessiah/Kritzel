@@ -163,7 +163,6 @@ fn chart_look_integral_edit() {
 #[test]
 fn the_question_stands_under_the_chart_and_names_the_shape() {
     let mut scene = look(1216., 800.);
-    scene.gpu = false;
     let pulses = scene.formula("rect(t-0.5), T = 2", BLUE);
     let axes = chart_axes(&scene.ed, &scene.chart);
     assert!(scene.ed.try_signal(&zigzag(&axes, 2.1, 2.9, 0.1, 0.9)));

@@ -2,9 +2,8 @@
 use super::*;
 
 /// The area under the second pulse of a train below a constant.
-fn drawn(gpu: bool) -> (Scene, String, String, String) {
+fn drawn() -> (Scene, String, String, String) {
     let mut scene = look(1216., 800.);
-    scene.gpu = gpu;
     let train = scene.formula("rect(t-0.5), T = 2", BLUE);
     let line = scene.formula("1.7", RED);
     let axes = chart_axes(&scene.ed, &scene.chart);
@@ -43,7 +42,7 @@ const MODES: [EraserMode; 3] = [EraserMode::Stroke, EraserMode::Standard, Eraser
 #[test]
 fn erasing_inside_an_area_takes_the_area_and_leaves_the_curves() {
     for mode in MODES {
-        let (mut scene, train, line, area) = drawn(false);
+        let (mut scene, train, line, area) = drawn();
         let before = scene.ed.elements().to_vec();
         let (steps, curves) = (scene.ed.undo.len(), scene.curves());
         erase(&mut scene, mode, [2.3, 0.4], [2.6, 0.6]);
@@ -65,7 +64,7 @@ fn erasing_inside_an_area_takes_the_area_and_leaves_the_curves() {
 #[test]
 fn a_filled_curve_loses_only_its_filling() {
     for mode in MODES {
-        let (mut scene, ..) = drawn(false);
+        let (mut scene, ..) = drawn();
         let area = areas(&scene.ed)[0].id.clone();
         scene.ed.sel = vec![area];
         scene.settle();
@@ -87,7 +86,7 @@ fn a_filled_curve_loses_only_its_filling() {
 #[test]
 fn what_belongs_to_a_curve_goes_with_it_in_one_step() {
     for way in ["eraser", "bar", "key", "scratch"] {
-        let (mut scene, train, line, _) = drawn(false);
+        let (mut scene, train, line, _) = drawn();
         let before = scene.ed.elements().to_vec();
         let steps = scene.ed.undo.len();
         match way {
@@ -152,7 +151,7 @@ fn what_belongs_to_a_curve_goes_with_it_in_one_step() {
 
 #[test]
 fn a_deleted_chart_leaves_nothing_behind() {
-    let (mut scene, ..) = drawn(false);
+    let (mut scene, ..) = drawn();
     let before = scene.ed.elements().to_vec();
     scene.ed.sel = vec![scene.chart.clone()];
     scene.settle();
@@ -167,10 +166,10 @@ fn a_deleted_chart_leaves_nothing_behind() {
 #[test]
 #[ignore = "renders PNGs with the GPU"]
 fn chart_look_removal() {
-    let (mut scene, ..) = drawn(true);
+    let (mut scene, ..) = drawn();
     erase(&mut scene, EraserMode::Standard, [2.3, 0.4], [2.6, 0.6]);
     scene.shot("chart-100-flaeche-radiert");
-    let (mut scene, ..) = drawn(true);
+    let (mut scene, ..) = drawn();
     erase(&mut scene, EraserMode::Stroke, [0.5, 1.15], [0.5, 0.9]);
     scene.shot("chart-101-kurve-radiert");
 }

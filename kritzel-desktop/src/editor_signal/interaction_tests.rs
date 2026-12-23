@@ -13,6 +13,17 @@ mod moving;
 #[path = "interaction_tests/removal.rs"]
 mod removal;
 
+/// Textures of the frames so far. Only a picture needs them on the GPU, so the other tests run on machines without one
+/// (the CI runners).
+#[derive(Default)]
+struct Textures(egui::TexturesDelta);
+
+impl Drop for Textures {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// Send both native samples and the pointer events that operate egui controls.
 /// A working button must not also draw, deselect, move a chart or pan behind it.
 struct Scene {
@@ -25,7 +36,7 @@ struct Scene {
     labels: Vec<(String, Rect)>,
     icons: crate::icons::Icons,
     whole: bool,
-    gpu: bool,
+    textures: Textures,
     snapshot: Option<&'static str>,
     /// Where [`Scene::write_path`] writes.
     origin: Pos2,
@@ -56,7 +67,7 @@ impl Scene {
             labels: vec![],
             icons: Default::default(),
             whole: false,
-            gpu: false,
+            textures: Textures::default(),
             snapshot: None,
             origin: Pos2::ZERO,
         }
@@ -93,14 +104,14 @@ impl Scene {
             );
             self.ed.selection_bar_ui(ui, &self.theme);
         });
-        if self.gpu {
-            crate::qa_render::upload(&mut out);
-        }
+        self.textures
+            .0
+            .append(std::mem::take(&mut out.textures_delta));
         if let Some(name) = self.snapshot.take() {
+            out.textures_delta = std::mem::take(&mut self.textures.0);
             crate::qa_render::save(&self.ctx, out, self.size.x, self.size.y, name);
             return;
         }
-        out.textures_delta.clear();
         self.labels.clear();
         fn visit(shape: &egui::Shape, clip: Rect, items: &mut Vec<(String, Rect)>) {
             match shape {
@@ -1282,7 +1293,6 @@ fn undo_after_hatching_gives_the_own_strokes_back() {
 fn look(w: f32, h: f32) -> Scene {
     let mut scene = Scene::new(w, h);
     scene.whole = true;
-    scene.gpu = true;
     scene.ed.selection_bar_top = false;
     scene.ed.zoom = 1.25;
     scene.ed.offset = vec2(230., 60.);

@@ -2,9 +2,8 @@
 use super::*;
 
 /// A pulse train under a constant: an open band above, closed pulses below.
-fn band(gpu: bool) -> (Scene, Axes) {
+fn band() -> (Scene, Axes) {
     let mut scene = look(1216., 800.);
-    scene.gpu = gpu;
     scene.formula("rect(t-0.5), T = 2", BLUE);
     scene.formula("1.7", RED);
     scene.ed.scribble_erase = true;
@@ -90,7 +89,7 @@ const DENSE: [[f64; 2]; 9] = [
 #[test]
 fn a_small_hatching_fills_its_wide_face() {
     for (name, corners) in [("flat", &FLAT), ("coarse", &COARSE)] {
-        let (mut scene, axes) = band(false);
+        let (mut scene, axes) = band();
         scene.ed.zoom = 2.4;
         scene.ed.chart_cache();
         let page = scene.ed.elements().to_vec();
@@ -106,7 +105,7 @@ fn a_small_hatching_fills_its_wide_face() {
 
 #[test]
 fn a_second_go_completes_the_hatching_instead_of_scratching_out_the_first() {
-    let (mut scene, axes) = band(false);
+    let (mut scene, axes) = band();
     scene.ed.zoom = 1.6;
     draw(&mut scene, &axes, &LOOSE);
     assert_eq!((ink(&scene), faces(&scene).len()), (1, 0));
@@ -121,7 +120,7 @@ fn a_second_go_completes_the_hatching_instead_of_scratching_out_the_first() {
     assert_eq!((ink(&scene), faces(&scene)), (0, vec![[2., 3.]]));
 
     // What has been standing there for a while is scratched out as before.
-    let (mut scene, axes) = band(false);
+    let (mut scene, axes) = band();
     scene.ed.zoom = 1.6;
     draw(&mut scene, &axes, &LOOSE);
     scene.ed.signal.waiting.clear();
@@ -131,7 +130,7 @@ fn a_second_go_completes_the_hatching_instead_of_scratching_out_the_first() {
 
 #[test]
 fn what_is_not_clear_stays_ink_and_one_tap_fills_the_face() {
-    let (mut scene, axes) = band(false);
+    let (mut scene, axes) = band();
     scene.ed.zoom = 1.6;
     draw(&mut scene, &axes, &LOOSE);
     scene.settle();
@@ -141,7 +140,7 @@ fn what_is_not_clear_stays_ink_and_one_tap_fills_the_face() {
     scene.ed.do_undo();
     assert_eq!((ink(&scene), faces(&scene).len()), (1, 0));
     // A letter of ordinary size is no question at all.
-    let (mut scene, axes) = band(false);
+    let (mut scene, axes) = band();
     let [n, o] = [0.12, 0.25];
     let letter = [[0., 0.], [0., o], [n, 0.], [n, o]].map(|p| [2.4 + p[0], 0.4 + p[1]]);
     draw(&mut scene, &axes, &letter);
@@ -152,7 +151,7 @@ fn what_is_not_clear_stays_ink_and_one_tap_fills_the_face() {
 #[test]
 #[ignore = "renders PNGs with the GPU"]
 fn chart_look_hatching() {
-    let (mut scene, axes) = band(true);
+    let (mut scene, axes) = band();
     draw(&mut scene, &axes, &LOOSE);
     scene.shot("chart-99-flaeche-anbieten");
 }
