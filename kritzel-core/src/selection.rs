@@ -846,7 +846,13 @@ pub fn transform(element: &Element, tf: Transform) -> Result<Element, String> {
             if tf.degrees != 0.0 {
                 g.rot = Some(g.rot.unwrap_or(0.0) + tf.degrees.to_radians());
             }
+            if let Element::Diagram(old) = element {
+                crate::chart_legend::carry(old, g);
+            }
             if tf.scale != 1.0 {
+                if let Some(size) = g.s.get("fps").and_then(|s| s.as_f64()) {
+                    g.s.insert("fps".into(), rounded(size * tf.scale).into());
+                }
                 if let Some(size) = g.s.get("ls").and_then(|s| s.as_f64()) {
                     g.s.insert(
                         "ls".into(),

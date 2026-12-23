@@ -225,59 +225,10 @@ impl Editor {
         painter.add(Shape::line(arc, Stroke::new(2.5, color)));
     }
 
-    /// One non-modal action shared by angle and chart recognition. Only the pill intercepts a tap.
-    pub(super) fn sketch_action(
-        &mut self,
-        ui: &Ui,
-        th: &Theme,
-        cx: &CanvasFrame,
-        at: [f64; 2],
-        until: u64,
-        label: &'static str,
-    ) -> bool {
-        let remaining = until.saturating_sub(cx.tip_time);
-        if remaining == 0 {
-            return false;
-        }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(remaining));
-        let point = cx.rect.clamp(cx.view.to_screen(at[0] as f32, at[1] as f32));
-        let above = point.y - cx.rect.top() > 74.;
-        let area = egui::Area::new(ui.scope_id().with(("sketch_action", label)))
-            .order(egui::Order::Foreground)
-            .fade_in(false)
-            .pivot(if above {
-                Align2::CENTER_BOTTOM
-            } else {
-                Align2::CENTER_TOP
-            })
-            .fixed_pos(point + vec2(0., if above { -20. } else { 20. }))
-            .constrain_to(cx.rect.shrink(6.))
-            .show(ui.ctx(), |ui| {
-                if cfg!(target_os = "android") {
-                    ui.spacing_mut().interact_size.y = 48.;
-                }
-                crate::widgets::button(
-                    ui,
-                    th,
-                    &mut self.text_icons,
-                    crate::widgets::Kind::Primary,
-                    Some("mi_Check"),
-                    label,
-                    true,
-                )
-                .clicked()
-            });
-        self.float_rects.push(area.response.rect);
-        area.inner
-    }
-
-    /// Offer at the corner, away from the tip. Only the last appended element is inspected.
-    pub(super) fn show_angle_confirmation(&mut self, ui: &egui::Ui, th: &Theme, cx: &CanvasFrame) {
-        let Some(offer) = &self.angle_confirmation else {
-            return;
-        };
-        let Some(angle) = self
+    /// Only the last appended element can own the angle action in the footer.
+    pub(super) fn remaining_angle(&mut self, now: u64) -> Option<u64> {
+        let offer = self.angle_confirmation.as_ref()?;
+        let Some(_) = self
             .elements()
             .last()
             .filter(|e| e.id() == Some(offer.id.as_str()) && !e.locked())
@@ -286,61 +237,35 @@ impl Editor {
                 _ => None,
             })
             .filter(|_| {
-                self.angle_suggestions
-                    && cx.tip_time < offer.until
-                    && offer.undo_len == self.undo.len()
-                    && cx.allow_start
-                    && ui.is_enabled()
-                    && !self.input_blocked
-                    && !self.read_only
+                self.angle_suggestions && now < offer.until && offer.undo_len == self.undo.len()
             })
         else {
             self.angle_confirmation = None;
-            return;
+            return None;
         };
-        let at = angle.vertex;
-        let until = offer.until;
-        if self.sketch_action(ui, th, cx, at, until, "Winkel anzeigen") {
-            self.angle_confirmation = None;
-            if let Some(Element::Shape(shape)) = self.elements_mut().last_mut() {
-                angle_shape::set_label(shape, true);
-                Mark::Auto.store(shape);
-                self.invalidate_shapes();
-                self.dirty = true;
-            }
+        Some(offer.until - now)
+    }
+
+    pub(super) fn accept_angle(&mut self) {
+        if self.angle_confirmation.take().is_some()
+            && let Some(Element::Shape(shape)) = self.elements_mut().last_mut()
+        {
+            angle_shape::set_label(shape, true);
+            Mark::Auto.store(shape);
+            self.invalidate_shapes();
+            self.dirty = true;
         }
     }
 
     /// "Keep handwriting" chip after a stroke became a shape. One tap undoes the shape and restores the ink.
-    pub(super) fn show_keep_ink(&mut self, ui: &mut egui::Ui, rect: Rect, th: &Theme) {
-        let Some(keep) = &self.keep_ink else { return };
-        if now_ms() > keep.until || self.undo.len() != keep.undo_len || self.live.is_some() {
+    pub(super) fn remaining_keep_ink(&mut self) -> Option<u64> {
+        let k = self.keep_ink.as_ref()?;
+        let left = k.until - now_ms();
+        if left <= 0 || self.undo.len() != k.undo_len || self.live.is_some() {
             self.keep_ink = None;
-            return;
+            return None;
         }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(500));
-        let action = egui::Area::new(ui.scope_id().with("keep_ink_chip"))
-            .order(egui::Order::Foreground)
-            .pivot(Align2::CENTER_BOTTOM)
-            .fixed_pos(rect.center_bottom() - vec2(0., 24.))
-            .constrain_to(rect)
-            .show(ui.ctx(), |ui| {
-                crate::widgets::button(
-                    ui,
-                    th,
-                    &mut self.text_icons,
-                    crate::widgets::Kind::Secondary,
-                    None,
-                    "↶ Handschrift behalten",
-                    true,
-                )
-                .clicked()
-            });
-        self.float_rects.push(action.response.rect);
-        if action.inner {
-            self.restore_ink();
-        }
+        Some(left as u64)
     }
 
     /// Undo the held shape and put the handwriting back in its place.
@@ -513,6 +438,9 @@ mod tests {
         samples: Vec<crate::pen::Sample>,
     ) -> Vec<String> {
         painted_frame(editor, ctx, now, samples, vec![])
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect()
     }
 
     fn painted_frame(
@@ -521,7 +449,7 @@ mod tests {
         now: u64,
         samples: Vec<crate::pen::Sample>,
         events: Vec<egui::Event>,
-    ) -> Vec<String> {
+    ) -> Vec<(String, Pos2)> {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 events,
@@ -546,9 +474,11 @@ mod tests {
         output.textures_delta.clear();
         let mut texts = Vec::new();
         for clipped in &output.shapes {
-            fn walk(shape: &egui::epaint::Shape, texts: &mut Vec<String>) {
+            fn walk(shape: &egui::epaint::Shape, texts: &mut Vec<(String, Pos2)>) {
                 match shape {
-                    egui::epaint::Shape::Text(t) => texts.push(t.galley.text().to_string()),
+                    egui::epaint::Shape::Text(t) => {
+                        texts.push((t.galley.text().to_string(), t.pos + t.galley.size() * 0.5))
+                    }
                     egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
                     _ => {}
                 }
@@ -878,8 +808,11 @@ mod tests {
         (ed, ctx)
     }
 
-    fn tap_confirmation(ed: &mut Editor, ctx: &egui::Context) {
-        let button = ed.float_rects.last().expect("confirmation button").center();
+    fn tap_confirmation(ed: &mut Editor, ctx: &egui::Context, label: &str) {
+        let (_, button) = painted_frame(ed, ctx, 660, vec![], vec![])
+            .into_iter()
+            .find(|(t, _)| t == label)
+            .expect("action in the strip");
         for (now, phase) in [(700, Phase::Down), (750, Phase::Up)] {
             painted_frame(
                 ed,
@@ -922,7 +855,7 @@ mod tests {
             ed.elements(),
             [Element::Stroke(_), Element::Stroke(_)]
         ));
-        tap_confirmation(&mut ed, &ctx);
+        tap_confirmation(&mut ed, &ctx, "Zeit x(t)");
         assert!(matches!(ed.elements(), [Element::Diagram(_)]));
         assert!(ed.live.is_none());
         ed.do_undo();
@@ -938,7 +871,7 @@ mod tests {
         painted_texts(&mut ed, &ctx, 610, vec![]);
         let texts = painted_texts(&mut ed, &ctx, 640, vec![]);
         assert!(!texts.iter().any(|t| t == "45°"), "{texts:?}");
-        tap_confirmation(&mut ed, &ctx);
+        tap_confirmation(&mut ed, &ctx, "Winkel anzeigen");
         let annotated = |ed: &Editor| {
             matches!(ed.elements(), [Element::Shape(shape)]
                 if angle_shape::shows_label(shape) && Mark::of(shape) == Mark::Auto

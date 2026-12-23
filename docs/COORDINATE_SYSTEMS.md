@@ -195,33 +195,25 @@ frequency response) was checked against the coordinate systems. In order of how 
 "Boxes with the formulas that belong to the graph, shown or hidden as you like; more like a table where you pick
 quickly" and "scribble a little and it paints the rest, cleverly, and writes the integral".
 
-- **Formula box.** A small table beside its chart on the page: it moves with the chart (offset stored relative to the
-  chart, so moving the chart takes it along), keeps a fixed compact UI size regardless of canvas zoom, caps its row
-  list height with Kritzel's smooth vertical scrolling, and while the chart is worked on a dashed line links the two.
-  Rows: each signal named `x₁(t)`, `x₂(t)`, … with its color and formula (exponents raised), the integral of a hatched
-  range `∫ₐᵇ x₁ dt = …`, each filled area `∫ₐᵇ (x₁ − x₃) dt = …` (or `min(x₁, x₂)` across crossing curves), then
-  `+ f(t) = …` and, in s-plane, z-plane and Bode charts, `H(s) = …` / `H(z) = …`. Tapping a row selects that signal on
-  the graph (hovering makes it glow); tapping it again or ✎ edits it in place, with the keypad right below the box.
-  The eye of a row decides whether it stays visible when the chart is not being worked on: then the box is a quiet
-  legend with only those rows. × hides the box; `ƒ(x)` (the tab at the chart's corner, or in the bar) shows it again.
+- **Formulas beside the chart** (this was a window of the app at first; since 2026-12-22 the formulas are part of the
+  drawing, section 11). Rows: each signal named `x₁(t)`, `x₂(t)`, … with its color and formula (exponents raised), the
+  integral of a hatched range `∫ₐᵇ x₁ dt = …`, each filled area `∫ₐᵇ (x₁ − x₃) dt = …` (or `min(x₁, x₂)` across
+  crossing curves) and, in s-plane, z-plane and Bode charts, `H(s) = …` / `H(z) = …`.
 - **Smart fill.** A scribble (back and forth, including horizontal strokes inside narrow peaks or with the highlighter)
   inside a coordinate system traces the full enclosed 2D face (`kritzel_core::signal_region`): upper and lower boundary
   curves switch seamlessly where curves cross (signals, drawn `LINE` shapes, the t axis), closing where upper meets
   lower, at a vertical line drawn into the chart (or an impulse) or at the end of the axis. The whole face is filled in
   the scribble's color, as a bucket fill shape just above the chart, and its integral appears in the formula box.
   Whenever a signal or axis changes (dragging handles, editing equations, moving/scaling the chart), every filled area
-  of that chart automatically refits its polygon and integral live (`signal_region::refit_chart_areas`). For four
-  seconds chips below the area offer the look: Glatt, Handschraffur, Kreuz, Leuchtstift.
+  of that chart automatically refits its polygon and integral live (`signal_region::refit_chart_areas`). Its look
+  (smooth, hand-hatched, crossed, highlighter) is chosen in the bar of the selected area.
 - **Straight lines and constants.** Any straight non-vertical stroke drawn into a chart (horizontal constant `y = c` or
   slanted line `m·t + c`, at any height and shallow or steep slope) is recognized as `Form::Line` (`"f": "line"`). For
   ~2.5 s after lift-off, chips near the line ask **Strecke** (point-to-point) vs **Durchgehende Gerade** (across the
   whole axis, plus **Rampe** when starting near `y = 0`). The selection bar also offers **Durchgehend** to toggle at
   any time.
-- **Just drawing.** Settings › Kurze Hinweise › "Formeln automatisch zeigen" (on by default): off, a fill does not
-  open the box and charts show no `ƒ(x)` tab; the box is then only opened from the bar.
-- **Own handwriting later.** Every formula of the box is drawn through one function (`formula_job`), so it can be
-  switched to the user's recorded handwriting (as the chart digits already use "Eigene Ziffern") without touching the
-  rows. Recording letters and operators is the next step for that.
+- **Just drawing.** Settings › Kurze Hinweise › "Formeln automatisch zeigen" (on by default): off, curves and fills
+  write no formula beside the chart until `ƒ(x)` in the bar asks for it.
 
 ## 3.9 Pen handles, picture menus, phasors and control engineering (user feedback 2026-12-18)
 
@@ -639,7 +631,7 @@ characteristic polynomial. Nothing runs per frame or while writing; the menu onl
 - Chart `s`: `"sk": {"seed": n, "rough": r}` (hand-drawn axes), `"xn"`, `"yn"` (axis names), `"hx"`/`"hy"` (hide x/y
   axis numbers), `"xp"` (π-scale x-axis), `"uc"` (unit circle `|z| = 1`), `"poles"`/`"zeros"` (complex coordinates),
   and `"xm"` (custom symbolic x-axis marks), `"tf"` (a typed transfer function, 2026-12-17; its poles and zeros
-  are stored in `poles`/`zeros` as well, moving one by hand clears `tf`), `"fp"` (formula box shown), `"fpa"` (its
+  are stored in `poles`/`zeros` as well, moving one by hand clears `tf`), `"fp"` (formulas shown), `"fpa"` (their
   offset from the chart's top right corner, page points) and `"fph"` (rows shown only while working on the chart:
   signal ids or `<id>#area`). Older versions ignore them.
 - Computed curves (`f: "sampled"`, 2026-12-18) may run in any direction (Nyquist curves, phasors) and carry
@@ -788,51 +780,167 @@ During a selection preview the transformed frame is the only selection overlay. 
 selection tint. A link between two separated frames uses a normalized ray in each direction and skips
 overlapping frames. The headless tests cover a long ray, coincident centers, and resizing s and z planes.
 
-## 11. Drawing intent, fill ownership and formula notes
+## 11. Drawing intent, fill ownership and formulas on the page
 
-Chart suggestions remain available alongside schematic tools. Components and actual wires are excluded.
-A held line keeps its geometric endpoints unless the user chooses a signal. A free straight stroke is tested
-for drift before fitting a periodic curve. The measurement label and its bracket open the same limits editor.
+Two rules decide every doubtful case. In doubt a stroke stays exactly as it was drawn. Everything the app does on its
+own can be taken back with one undo, which returns the user's own strokes.
 
-A recognized face is the preview for the scope question. Keeping handwriting rolls back recognition.
-A single face references its boundary IDs. Marking the same face again changes its appearance.
-Whole-curve shading and interval shading belong to the signal itself. Their visible limits also bound the
-signed integral. A zero-height face is dormant until its boundaries separate. Deleting a boundary prunes
-dependent faces in the same undo operation. Sine integrals use the analytic antiderivative.
+Nothing here opens a window over the drawing. The app has three places to say something: ink that is part of the page,
+the bar of the selected object, and one small strip at the bottom of the canvas.
 
-For a newly marked sine lobe without vertical dividers or other curves, the area stores the chosen
-extremum in cycles (`wavePeak`). This keeps the same half-wave selected when the period changes,
-even if it leaves the visible range and later returns. An amplitude sign change reverses its side.
-Older marks and regions between curves retain their geometric seed.
+### Formulas beside a chart
 
-The formula tab retains its hit area across the gap beside the chart. Tap a quiet legend to show controls.
-The chart stores the legend offset and optional width and maximum row-list height in `fpsize`.
-An entry independent of the variable creates a horizontal line. If necessary the vertical axis grows in
-the same edit. Formula lettering uses saved glyphs first and built-in handwriting where available.
+The formulas are part of the chart's drawing (`kritzel_core::chart_legend`, drawn by `diagram::build` like the axis
+names). They zoom, pan, print and adapt to the paper with it, and appear in thumbnails, PDF and SVG. The rows are
+derived from the curves and areas in the chart. They are stored with the chart so that every drawing path can write
+them, and brought up to date when the page changes (`refreshed`), without an undo step. Deleting a curve therefore
+takes its formula and its integral along. Before an export `refresh_notebook` does the same for pages nobody opened.
 
-The pen keypad replaces the selection or inserts at the caret. An invalid submission leaves the
-expression available for corrections. The keypad avoids the active field and moves clear of the chart
-when there is space. The page strip ignores presses through floating controls. Cancelling a
-selection releases the rectangle before the next stroke.
+- **Their place.** Right of the chart, else the nearest free place around it (`chart_legend::place`), never on writing,
+  on another chart or closer to another chart than to their own. On a crowded page they are written up to 30 % smaller
+  first. Formulas that already stand somewhere stay there when a row is added. A place or size the user chose is never
+  touched. New charts keep clear of the formulas of the others (`element_boxes`). The explanations of computed curves
+  are shortened to a word or two (`brief`).
+- **Resizing.** Formulas beside the chart follow its right edge, formulas below it its bottom edge (`carry`). While a
+  chart is dragged, turned or scaled, `signal::previewed` computes its curves and areas the way letting go leaves them,
+  so nothing slides off the axes or jumps at the end. The base line of a filled curve goes along with every mapping
+  (`map_shade_base`).
+- **Handwriting or print.** `Aa` in the bar switches the numbers and formulas of one chart. The last choice is the
+  default for new charts (setting "Diagramme in Druckschrift", off at first). Handwriting uses the user's recorded signs
+  first and the built-in letters (`hand_letters`) for the rest. Print uses the outlines in `print_letters.txt`
+  (`tools/print_letters.py`).
+- **Working on them.** With the chart selected, tap a row to select its curve and tap it again to type. The eye hides
+  a row, one grip moves the block, the other scales it. The controls disappear with the selection.
+- **Writing.** Write on the row of the selected curve or on the empty line below it with the pen, using separate
+  characters, for example `2t+1`, `x²`, `sin(π·t)` or `5`. The strokes stay where they were written. 780 ms after the
+  last one a worker reads them (`formula_ink`). A new stroke discards the running job. What cannot be read stays as
+  written and says so. Reading again after more strokes belongs to the same formula. Joined words and stacked fractions
+  are outside this recognizer's scope.
+- **Typing.** "Gleichung …" in the bar or a tap opens the same line for the keyboard and the pen keypad. If the line is
+  outside the view, the page scrolls to it. An invalid formula stays available for corrections. A constant creates a
+  horizontal line, and the vertical axis grows in the same undo step when the value lies outside.
 
-The finished layer adapts transparent chart meshes to paper and workspace colors independently.
-Triangles crossing the page boundary are split at the edge. Images and PDFs use an opposing outline
-without reading pixels back from the GPU. The original document colors and exported geometry stay intact.
+### Numbers and letters
 
-Run the desktop library tests matching `intent_` and the core signal tests. Page 17 of the signal
-example shows the scope choices, time measurement, signed area and formula legend.
+A number that a curve runs through moves to the free side of its tick, and the name of the x axis rises above the curve
+(`chart_numbers`). Letters are cut at their real corners (`hand_letters::pieces`), because the renderers round a pen line
+and took the tip off an A in small lettering. Ink that would be too close to
+the color of the paper is lightened or darkened, and over images and PDFs it gets an opposing outline.
+
+### Strokes that become curves
+
+A nearly level stroke is a constant and a wobbly straight one a line; only a stroke that really swings is fitted with a
+wave (`signal_recognition`, checked with thousands of simulated hands). A held line keeps its end points unless the user
+chooses a signal in the strip. An axis cross with a wave, drawn as plain ink, gets the offer "Als Diagramm: …", also with
+the circuit tools on and on squared paper. Components and wires are excluded. Offers disappear with the next stroke.
+
+### Hatching
+
+`kritzel_core::signal_hatch` is the only reader. It looks at the last strokes on pen lift and answers whether they hatch
+a face of the chart: one stroke back and forth, or at least three parallel ones side by side, as in a textbook. A scribble
+needs several turns and a good part of the face's height, so that an m or w beside a curve stays writing. The first
+slanted line inside a face stays ink until the next ones show what it was. `signal_region::find` then gives the face,
+bounded by all curves around it, and the hatching strokes disappear into the fill.
+
+The filled face is the preview. The strip asks how far the filling should reach (this face, all of the curve, or keep the
+strokes) and ignoring it keeps the face. A selected area asks the same question again. Further strokes with the same slant
+continue the hatching.
+
+A little hatching fills the rest of its face. Where only the end of the axis closes that face (a ramp, a decay), the
+strip also offers "Nur hier": as far as the hatching goes, with ends near a tick on that tick (`own_limits`). Under a
+normal density this is the default, because its whole area is always 1. The limits stay with the area (`from`, `to` in
+its `area` entry) through every change of the curve. Tapping the row of an area opens them for typing, `1,96 ; 4`; an
+empty side reaches to the end of the axis. Limits beyond a zero of the curve turn the area into the signed fill of the
+curve.
+
+A single face references its boundary IDs. Marking the same face again changes its appearance. Whole-curve shading and
+interval shading belong to the signal itself. Their visible limits also bound the signed integral. A zero-height face is
+dormant until its boundaries separate. Deleting a boundary prunes dependent faces in the same undo operation. Sine
+integrals use the analytic antiderivative.
+
+For a newly marked sine lobe without vertical dividers or other curves, the area stores the chosen extremum in cycles
+(`wavePeak`). This keeps the same half-wave selected when the period changes, even if it leaves the visible range and
+later returns. An amplitude sign change reverses its side. Older marks and regions between curves retain their geometric
+seed.
+
+### Bar, menus and strip
+
+The bar shows the parts of the chart as segments and a few named menus. A menu opens right below the bar, only as wide as
+its content, inside the free canvas. The bar keeps clear of the floating tool row and the side panels. The strip lies
+over the lower edge of the page, never moves the page and steps aside for the page and zoom pills. It is hidden while a
+stroke, a drag or a text entry is running. The blue bracket of a time measurement opens its limits in the same way as a
+formula. The page strip ignores presses through controls.
+
+The finished layer adapts transparent chart meshes to paper and workspace colors independently. Triangles crossing the
+page boundary are split at the edge. Images and PDFs use an opposing outline without reading pixels back from the GPU.
+The original document colors and exported geometry stay intact.
 
 ### Reproducing interaction checks
 
-The standard desktop tests include the two layouts where either a toolbar obscured the add action or
-a tap on a digit reached the page strip. Replay larger ranges with the following commands. Set the
-first seed and the number of rounds independently to isolate a failing case.
+The standard desktop tests include short layouts where a toolbar obscured the new line or a tap on a digit reached the
+page strip, 900 simulated hatchings, and letters written beside a curve. Replay larger ranges with the following
+commands. Set the first seed and the number of rounds independently to isolate a failing case.
 
 ```sh
-KRITZEL_CHART_FIRST=0 KRITZEL_CHART_ROUNDS=2048 cargo test -p kritzel-desktop --lib chart_pen_layout_matrix -- --ignored
+KRITZEL_CHART_FIRST=0 KRITZEL_CHART_ROUNDS=240 cargo test -p kritzel-desktop --lib chart_pen_layout_matrix -- --ignored
 KRITZEL_FUZZ_FIRST=16 KRITZEL_FUZZ_STEPS=192 cargo test -p kritzel-desktop --lib random_input_of_every_kind
 KRITZEL_TEST_PAGE_EDGE=1 KRITZEL_PAGES=4 cargo test -p kritzel-desktop --lib example_signals_snapshot -- --ignored
+cargo test --release -p kritzel-desktop --lib chart_lift_bench -- --ignored --nocapture
 ```
 
-The last command renders a transparent chart across the edge of white paper on a dark workspace
-to `target/onenote-qa/signale-4.png`.
+The third command renders a transparent chart across the edge of white paper on a dark workspace to
+`target/onenote-qa/signale-4.png`. The tests named `chart_look_*` render menus, formulas, questions and small windows to
+the same folder. Run one picture test per process. The last command measures lifting the pen in a chart (2026-12-23, desktop: a
+scribble 0.63 ms, a line 0.46 ms, writing 0.03 ms).
+
+## 12. Handwritten look, solutions and statistics (2026-12-23)
+
+### Looks drawn by hand
+
+Axes, ticks, curves and fills of a chart with handwriting swing a little, like lines drawn without a ruler
+(`kritzel_core::hand_line`), the same in the app, thumbnails, PDF and SVG. They all swing through one field fixed to the
+crossing of the axes, so a curve still meets the axis where it crosses it and nothing trembles while dragging. Only the
+drawing changes: values, handles and integrals use the exact curve. `Aa` switches the whole chart back to clean lines and
+print.
+
+### An area and its integral
+
+Each area gets a color of its own when another one is there already (`area_mark::color`). The integral is written in
+that color, and with two or more areas both carry the same letter, `A₁`, `A₂`.
+
+### A wave on empty paper
+
+The strip shows six small pictures of what the wave would become: seconds, angle in π, mains 50 Hz, `f(x)`, a sequence
+`x[k]` and axes without numbers (`signal_domain::Reading`). One tap makes the chart. For eight seconds another picture
+changes it, still as one undo step back to the ink. On a phone the tiles take the place of the selection bar meanwhile.
+
+### Impulses in one equation
+
+Impulses of one color are one signal with one equation, `x[k] = 2δ[k] + 3δ[k−1] − δ[k−2]` (`impulses`). Another color
+starts the next signal. The equation can be typed, too, also as a rule over `k`. Long sums go on in the next line, and
+the fill of a sequence is a sum `Σ x[k]`.
+
+### Typed formulas are signals
+
+`2·sin(2π·t)`, `rect((t−1)/2)` or `2·e^(−t)·ε(t)` become the signal form they are (`typed_signal`), with its handles,
+exact line spectrum, Laplace transform and solution. The text stays as typed while it says the same as the curve. Any
+other function stays an equation.
+
+### The way to a result
+
+After a transform the strip offers "Rechenweg dazu schreiben" for a moment; "Rechenweg" in the bar does it later or takes
+it away. The steps (`solution`) are rows of the chart's formulas, so they print, export and follow the source: z, Laplace
+and Fourier transforms, convolution, correlation, `h[k]` from `H(z)`, `H(z) = Y/X` and the regression line. Signals with
+more than a handful of values get no steps, because nobody would write them out.
+
+### Functions for drawn data
+
+- **System function H = Y/X.** Two sequences in one chart, the first as input: the fraction is cancelled, poles, zeros,
+  `h[k]` and stability follow.
+- **Line of best fit.** Dots or small crosses drawn into a chart are points (`statistics::drawn_points`). "Einfügen ›
+  Ausgleichsgerade" draws the line, its steps show means, sums, slope, offset and correlation. After more points the same
+  command moves the line.
+- **Normal distribution.** `N(μ; σ)` is a function like any other. A filled part of it reads `P(X ≥ 1,96) = 0,0250`.
+
+Limits: the steps cover the signal forms of the usual tables, not every typed equation. Magnitude axes name the sum of
+their lines `|X(f)|`, since the lines of a sine have phases.

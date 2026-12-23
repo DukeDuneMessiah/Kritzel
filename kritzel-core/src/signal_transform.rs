@@ -21,6 +21,11 @@ pub enum TransformedContent {
         label: String,
     },
     Signals(Vec<Signal>),
+    /// Impulses that make one signal with one equation, `y[k] = δ[k] + 2δ[k−1]`; `name` when it is not the usual one.
+    Impulses {
+        stems: Vec<Point>,
+        name: Option<&'static str>,
+    },
     /// Several curves with their own look (phasor arrows, a Nyquist curve with its mirror and the point −1).
     Curves(Vec<Curve>),
 }
@@ -78,11 +83,10 @@ pub struct TransformResult {
     pub content: TransformedContent,
 }
 
-/// Recognized diagonal hatching gesture underneath an existing signal curve.
+/// A curve and the range of it that was painted over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HatchMatch {
     pub signal_id: String,
-    pub stroke_ids: Vec<String>,
     /// `None` when the strokes span most of the signal (shade whole signal), `Some((lo, hi))` for a sub-interval.
     pub span: Option<(f64, f64)>,
 }
@@ -285,13 +289,20 @@ fn impulse_chart(stems: Vec<Point>, n: usize) -> TransformResult {
     spec.y = nice_y_axis(min_y, max_y, min_y >= -1e-6);
     spec.x_name = "k".into();
     spec.y_name = "h[k]".into();
-    TransformResult {
-        spec,
-        content: TransformedContent::Discrete {
+    // An answer that ends (all poles at 0) is written out, `h[k] = δ[k] + 2δ[k−1]`.
+    let ends = stems.iter().rev().take_while(|p| p[1].abs() < 1e-9).count();
+    let content = if ends >= 4 && stems.len() - ends <= crate::solution::MOST {
+        TransformedContent::Impulses {
+            stems: stems.into_iter().filter(|p| p[1].abs() > 1e-9).collect(),
+            name: Some("h"),
+        }
+    } else {
+        TransformedContent::Discrete {
             stems,
             label: "h[k]".into(),
-        },
-    }
+        }
+    };
+    TransformResult { spec, content }
 }
 
 // ---------- 2. z-Plane (LTI) → Frequency Response |H(e^{jΩ})| on [-π, π] ----------
@@ -342,6 +353,20 @@ pub fn zplane_to_freq_response(
 }
 
 // ---------- 3. Time Domain → Frequency Spectrum ----------
+
+/// The impulses (place, weight) of continuous signals: single ones and those of a train.
+fn impulse_list(signals: &[(&Shape, Signal)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for (shape, sig) in signals {
+        if sig.form == Form::Dirac {
+            out.push((sig.t0, sig.height));
+        } else if sig.form == Form::Discrete {
+            let stems = crate::impulses::of(shape).unwrap_or_default();
+            out.extend(stems.iter().map(|p| (p[0], p[1])));
+        }
+    }
+    out
+}
 
 fn eval_shape_at(shape: &Shape, sig: &Signal, t: f64) -> f64 {
     match sig.form {
@@ -425,7 +450,9 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
 
     // Case A: Discrete-time sequence → DTFT on [-π, π]
     let is_discrete = axes.geo().spec.role() == ChartRole::Discrete
-        || parsed.iter().any(|(_, s)| s.form == Form::Discrete);
+        || parsed
+            .iter()
+            .any(|(sh, s)| s.form == Form::Discrete && !crate::impulses::over_time(sh));
     if is_discrete {
         let mut samples: Vec<Point> = Vec::new();
         for &(sh, sig) in &parsed {
@@ -510,40 +537,10 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         let p = s.period.unwrap_or(2.0).max(1e-4);
         let f0 = 1.0 / p;
         let amp = s.height.abs() / 2.0;
-        let mut out = vec![
-            Signal {
-                form: Form::Dirac,
-                t0: -f0,
-                width: 1.0,
-                height: amp,
-                base: 0.0,
-                period: None,
-                from: None,
-                to: None,
-            },
-            Signal {
-                form: Form::Dirac,
-                t0: f0,
-                width: 1.0,
-                height: amp,
-                base: 0.0,
-                period: None,
-                from: None,
-                to: None,
-            },
-        ];
+        let mut lines = vec![[-f0, amp], [f0, amp]];
         let mut max_y = amp;
         if s.base.abs() > 1e-4 {
-            out.push(Signal {
-                form: Form::Dirac,
-                t0: 0.0,
-                width: 1.0,
-                height: s.base.abs(),
-                base: 0.0,
-                period: None,
-                from: None,
-                to: None,
-            });
+            lines.insert(1, [0.0, s.base.abs()]);
             max_y = max_y.max(s.base.abs());
         }
         let f_lim = (f0 * 2.5).max(2.0).ceil();
@@ -561,7 +558,10 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         };
         return Some(TransformResult {
             spec,
-            content: TransformedContent::Signals(out),
+            content: TransformedContent::Impulses {
+                stems: lines,
+                name: None,
+            },
         });
     }
 
@@ -577,11 +577,7 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
             (t, y)
         })
         .collect();
-    let diracs: Vec<(f64, f64)> = parsed
-        .iter()
-        .filter(|(_, s)| s.form == Form::Dirac)
-        .map(|(_, s)| (s.t0, s.height))
-        .collect();
+    let diracs = impulse_list(&parsed);
 
     let f_lim = (16.0 / span).clamp(2.0, 6.0).ceil();
     const M: usize = 256;
@@ -691,11 +687,7 @@ pub fn spectrum_to_time(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
             (f, y)
         })
         .collect();
-    let diracs: Vec<(f64, f64)> = parsed
-        .iter()
-        .filter(|(_, s)| s.form == Form::Dirac)
-        .map(|(_, s)| (s.t0, s.height))
-        .collect();
+    let diracs = impulse_list(&parsed);
 
     let t_lim = 4.0_f64;
     const NT: usize = 256;
@@ -1265,152 +1257,6 @@ fn stroke_bbox(pts: &[Point]) -> Option<(f64, f64, f64, f64)> {
     Some((l, t, r, b))
 }
 
-fn is_diagonal_hatch_stroke(pts: &[Point]) -> bool {
-    if pts.len() < 2 {
-        return false;
-    }
-    let first = pts[0];
-    let last = pts[pts.len() - 1];
-    let dx = last[0] - first[0];
-    let dy = last[1] - first[1];
-    let chord = dx.hypot(dy);
-    if !(5.0..=180.0).contains(&chord) {
-        return false;
-    }
-    let path_len: f64 = pts
-        .windows(2)
-        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-        .sum();
-    if path_len > chord * 1.45 {
-        return false;
-    }
-    let angle = dy.abs().atan2(dx.abs()).to_degrees();
-    (18.0..=76.0).contains(&angle)
-}
-
-/// Checks whether a single stroke is a continuous zig-zag hatch scribble (≥3 diagonal reversals).
-fn is_zigzag_hatch(pts: &[Point]) -> bool {
-    if pts.len() < 8 {
-        return false;
-    }
-    let mut reversals = 0usize;
-    let mut prev_dy = 0.0_f64;
-    for w in pts.windows(2) {
-        let dy = w[1][1] - w[0][1];
-        if dy.abs() < 2.0 {
-            continue;
-        }
-        if prev_dy * dy < 0.0 {
-            reversals += 1;
-        }
-        prev_dy = dy;
-    }
-    reversals >= 3
-}
-
-/// Detects when the user draws quick diagonal hatch lines (`///`) or a zig-zag scribble strictly between
-/// an existing signal curve and the x-axis (`y = 0`).
-pub fn recognize_hatch(
-    recent_strokes: &[&Stroke],
-    signals: &[&Shape],
-    axes: &Axes,
-) -> Option<HatchMatch> {
-    let newest = *recent_strokes.last()?;
-    let newest_pts = stroke_points(newest);
-    if newest_pts.len() < 2 {
-        return None;
-    }
-
-    // Collect either a single zig-zag hatch stroke, or the trailing run of 2–6 diagonal hatch strokes.
-    let mut group: Vec<&Stroke> = Vec::new();
-    if is_zigzag_hatch(&newest_pts) {
-        group.push(newest);
-    } else if is_diagonal_hatch_stroke(&newest_pts) {
-        for &st in recent_strokes.iter().rev().take(6) {
-            let pts = stroke_points(st);
-            if !is_diagonal_hatch_stroke(&pts) {
-                break;
-            }
-            if let Some(prev) = group.last() {
-                let prev_pts = stroke_points(prev);
-                let (pl, pt, pr, pb) = stroke_bbox(&prev_pts)?;
-                let (cl, ct, cr, cb) = stroke_bbox(&pts)?;
-                let gap_x = (cl - pr).max(pl - cr).max(0.0);
-                let gap_y = (ct - pb).max(pt - cb).max(0.0);
-                if gap_x.hypot(gap_y) > 48.0 {
-                    break;
-                }
-            }
-            group.push(st);
-        }
-        if group.len() < 2 {
-            return None;
-        }
-    } else {
-        return None;
-    }
-
-    // Compute axis-coordinate midpoints and horizontal span of the hatch strokes.
-    let mut mids: Vec<Point> = Vec::new();
-    let (mut min_t, mut max_t) = (f64::INFINITY, f64::NEG_INFINITY);
-    for &st in &group {
-        let pts = stroke_points(st);
-        let (l, t, r, b) = stroke_bbox(&pts)?;
-        let mid = axes.axis([(l + r) * 0.5, (t + b) * 0.5]);
-        mids.push(mid);
-        for p in pts {
-            let ap = axes.axis(p);
-            min_t = min_t.min(ap[0]);
-            max_t = max_t.max(ap[0]);
-        }
-    }
-    let (x0, x1) = axes.x_range();
-    if max_t < x0 || min_t > x1 {
-        return None;
-    }
-
-    // Match against a signal in this chart whose curve encloses the hatch midpoints between 0 and y(t).
-    let (y0, y1) = axes.y_range();
-    let tol_y = (y1 - y0).abs() * 0.12;
-    for &sh in signals {
-        let Some(sig) = Signal::of(sh) else {
-            continue;
-        };
-        if matches!(sig.form, Form::Dirac | Form::Discrete) {
-            continue;
-        }
-        let all_inside = mids.iter().all(|&[tm, ym]| {
-            let yv = eval_shape_at(sh, &sig, tm);
-            if yv.abs() < 1e-4 {
-                return false;
-            }
-            let lo = yv.min(0.0) - tol_y;
-            let hi = yv.max(0.0) + tol_y;
-            ym >= lo && ym <= hi
-        });
-        if all_inside {
-            let (s_lo, s_hi) = sig.range(axes);
-            let vis_lo = s_lo.max(x0);
-            let vis_hi = s_hi.min(x1);
-            let cover = (max_t - min_t) / (vis_hi - vis_lo).max(1e-6);
-            let span = if cover >= 0.65 {
-                None
-            } else {
-                let step = (axes.step_x() / 2.0).max(0.1);
-                let a = ((min_t / step).round() * step).clamp(vis_lo, vis_hi);
-                let b = ((max_t / step).round() * step).clamp(vis_lo, vis_hi);
-                (b - a > step * 0.25).then_some((a, b))
-            };
-            return Some(HatchMatch {
-                signal_id: sh.id.clone(),
-                stroke_ids: group.iter().map(|s| s.id.clone()).collect(),
-                span,
-            });
-        }
-    }
-    None
-}
-
 /// A highlighter stroke painted over the area between a curve and the time axis (2026-12-17, "colour the area under
 /// the sine and it becomes an integral"): most of its points lie between 0 and the curve. The span is the painted
 /// range, snapped to half steps; `None` when it covers nearly all of the visible curve.
@@ -1465,7 +1311,6 @@ pub fn recognize_fill(stroke: &Stroke, signals: &[&Shape], axes: &Axes) -> Optio
     let span = ((b - a) / (vis_hi - vis_lo).max(1e-9) < 0.95).then_some((a, b));
     Some(HatchMatch {
         signal_id: sh.id.clone(),
-        stroke_ids: vec![stroke.id.clone()],
         span,
     })
 }
@@ -1745,10 +1590,10 @@ mod tests {
             period: Some(2.),
             ..dc
         };
-        let TransformedContent::Signals(lines) = spectrum(sine) else {
+        let TransformedContent::Impulses { stems, .. } = spectrum(sine) else {
             panic!()
         };
-        assert_eq!(lines[0].height, 0.02);
+        assert_eq!(stems[0][1], 0.02);
         assert!(matches!(
             spectrum(Signal {
                 from: Some(0.),
@@ -1774,23 +1619,22 @@ mod tests {
         };
         let shape = sine.shape(&axes, "s1".into(), "BALLPOINT", 0, 2.0);
         let spec_res = time_to_spectrum(&[&shape], &axes).unwrap();
-        let TransformedContent::Signals(diracs) = spec_res.content else {
+        let TransformedContent::Impulses { stems, .. } = spec_res.content else {
             panic!("expected Dirac line spectrum");
         };
-        assert_eq!(diracs.len(), 2);
-        assert!((diracs[0].t0 - (-0.5)).abs() < 1e-6);
-        assert!((diracs[1].t0 - 0.5).abs() < 1e-6);
-        assert!((diracs[0].height - 1.0).abs() < 1e-6);
+        assert_eq!(stems, [[-0.5, 1.0], [0.5, 1.0]]);
 
         // Inverse transform of those two Dirac impulses returns 2·cos(π·t) (peak = 2 at t = 0).
         let freq_axes = make_axes(spec_res.spec);
-        let d_shapes: Vec<Shape> = diracs
-            .iter()
-            .enumerate()
-            .map(|(i, s)| s.shape(&freq_axes, format!("d{i}"), "BALLPOINT", 0, 2.0))
-            .collect();
-        let refs: Vec<&Shape> = d_shapes.iter().collect();
-        let time_res = spectrum_to_time(&refs, &freq_axes).unwrap();
+        let mut lines = Signal::new(Form::Discrete, 0.0, 1.0).shape(
+            &freq_axes,
+            "d".into(),
+            "BALLPOINT",
+            0,
+            2.0,
+        );
+        crate::impulses::set(&mut lines, &freq_axes, &stems);
+        let time_res = spectrum_to_time(&[&lines], &freq_axes).unwrap();
         let TransformedContent::Sampled { pts, .. } = time_res.content else {
             panic!("expected sampled time waveform");
         };
@@ -1803,27 +1647,6 @@ mod tests {
             "t=0 value was {}",
             at_zero[1]
         );
-    }
-
-    #[test]
-    fn hatch_gesture_recognizes_diagonal_strokes_under_rect() {
-        let axes = make_axes(Spec::signal());
-        let rect = Signal {
-            form: Form::Rect,
-            t0: 1.0,
-            width: 3.0,
-            height: 1.5,
-            base: 0.0,
-            period: None,
-            from: None,
-            to: None,
-        };
-        let shape = rect.shape(&axes, "r1".into(), "BALLPOINT", 0, 2.0);
-        let s1 = mk_stroke("h1", &[axes.page([1.4, 0.2]), axes.page([1.9, 1.0])]);
-        let s2 = mk_stroke("h2", &[axes.page([2.2, 0.2]), axes.page([2.7, 1.0])]);
-        let hit = recognize_hatch(&[&s1, &s2], &[&shape], &axes).unwrap();
-        assert_eq!(hit.signal_id, "r1");
-        assert_eq!(hit.stroke_ids.len(), 2);
     }
 
     #[test]

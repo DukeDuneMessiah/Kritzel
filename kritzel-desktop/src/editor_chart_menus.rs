@@ -9,7 +9,7 @@
 
 use super::*;
 use kritzel_core::signal::{self, Form, Preset};
-use kritzel_core::signal_domain::{self, Kind};
+use kritzel_core::signal_domain::{self, Kind, Reading};
 use std::f32::consts::PI;
 
 /// Size of a form tile and of a kind tile (larger on the tablet: 48 dp and more).
@@ -208,6 +208,13 @@ pub(super) fn paint_kind(p: &egui::Painter, r: Rect, kind: Kind, ink: Color32) {
     }
 }
 
+/// How many tiles go side by side, `most` at the widest: a low menu leaves the drawing visible.
+fn fitting(ui: &mut Ui, size: Vec2, most: usize) -> usize {
+    let columns = (((ui.available_width() + 6.0) / (size.x + 6.0)) as usize).clamp(2, most);
+    ui.set_width((size.x + 6.0) * columns as f32 - 6.0);
+    columns
+}
+
 /// Grid of signal form tiles, three in a row; the chosen one (if any) is marked. Returns the tapped form.
 pub(super) fn form_grid(
     ui: &mut Ui,
@@ -224,8 +231,8 @@ pub(super) fn form_grid(
     }
     let size = form_tile();
     let mut pick = None;
-    ui.set_width(size.x * 3.0 + 12.0);
-    for row in forms.chunks(3) {
+    let columns = fitting(ui, size, 5);
+    for row in forms.chunks(columns) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for &form in row {
@@ -249,7 +256,7 @@ pub(super) fn form_grid(
     pick
 }
 
-/// Grid of chart kind tiles, three in a row. With content only the kinds of the same family can be picked (the
+/// Grid of chart kind tiles. With content only the kinds of the same family can be picked (the
 /// others are greyed with the reason as their tooltip). Returns the tapped kind.
 pub(super) fn kind_grid(
     ui: &mut Ui,
@@ -260,8 +267,8 @@ pub(super) fn kind_grid(
     let size = kind_tile();
     let now = Kind::of(spec);
     let mut pick = None;
-    ui.set_width(size.x * 3.0 + 12.0);
-    for row in Kind::ALL.chunks(3) {
+    let columns = fitting(ui, size, 4);
+    for row in Kind::ALL.chunks(columns) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for &k in row {
@@ -290,6 +297,118 @@ pub(super) fn kind_grid(
         });
     }
     pick
+}
+
+fn reading_tile() -> Vec2 {
+    if cfg!(target_os = "android") {
+        vec2(104.0, 84.0)
+    } else {
+        vec2(94.0, 74.0)
+    }
+}
+
+/// Tiles side by side in this width: all, or even rows of them with room left for the ✕ beside.
+fn tile_columns(count: usize, width: f32) -> usize {
+    let fits = |n: &usize| *n as f32 * (reading_tile().x + 5.0) + 40.0 <= width;
+    (1..=3)
+        .map(|rows| count.div_ceil(rows))
+        .find(fits)
+        .unwrap_or(2)
+}
+
+/// The offer after a sketch: every way to read it as a picture of what one gets. Returns the tapped one.
+pub(super) fn reading_tiles(
+    ui: &mut Ui,
+    th: &Theme,
+    readings: &[Reading],
+    chosen: Option<Reading>,
+) -> Option<Reading> {
+    let columns = tile_columns(readings.len(), ui.available_width());
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        let rows = readings.chunks(columns);
+        rows.fold(None, |pick, row| {
+            ui.horizontal(|ui| tile_row(ui, th, row, chosen))
+                .inner
+                .or(pick)
+        })
+    })
+    .inner
+}
+
+fn tile_row(
+    ui: &mut Ui,
+    th: &Theme,
+    readings: &[Reading],
+    chosen: Option<Reading>,
+) -> Option<Reading> {
+    let mut pick = None;
+    for &reading in readings {
+        let on = chosen == Some(reading);
+        let paint = |p: &egui::Painter, r: Rect, ink: Color32| match reading.axis {
+            None if reading.numbers => paint_kind(p, r, reading.kind, ink),
+            _ => paint_wave(p, r, reading, ink, th.acc),
+        };
+        if crate::widgets::picture_tile(
+            ui,
+            th,
+            reading_tile(),
+            reading.label(),
+            "",
+            on,
+            true,
+            paint,
+        )
+        .on_hover_text(crate::i18n::tx(reading.hint()))
+        .clicked()
+        {
+            pick = Some(reading);
+        }
+    }
+    pick
+}
+
+/// Two periods of a wave over the axis it would get, with the numbers written there.
+fn paint_wave(p: &egui::Painter, r: Rect, reading: Reading, ink: Color32, accent: Color32) {
+    let axis = Stroke::new(1.1, ink.gamma_multiply(0.5));
+    let line = Stroke::new(1.8, accent);
+    let (left, end, middle) = (0.08, 0.84, 0.56);
+    arrow(p, at(r, 0.0, middle), at(r, 1.0, middle), axis);
+    arrow(p, at(r, left, 0.1), at(r, left, 1.05), axis);
+    let wave = |u: f32| middle + 0.4 * ((u - left) / (end - left) * 4.0 * PI).sin();
+    if reading.kind == Kind::Sequence {
+        for i in 0..=12 {
+            let u = left + (end - left) * i as f32 / 12.0;
+            p.line_segment([at(r, u, middle), at(r, u, wave(u))], line);
+            p.circle_filled(at(r, u, wave(u)), 1.8, accent);
+        }
+    } else {
+        let pts = (0..=48).map(|i| left + (end - left) * i as f32 / 48.0);
+        p.add(Shape::line(pts.map(|u| at(r, u, wave(u))).collect(), line));
+    }
+    let [one, two] = reading.ticks();
+    let text = |u: f32, align: egui::Align2, s: &str| {
+        let at = at(r, u, 0.0) + vec2(0.0, 3.0);
+        p.text(
+            at,
+            align,
+            s,
+            crate::theme::font(9.5, crate::theme::W::Medium),
+            ink,
+        );
+    };
+    for (u, s) in [((left + end) / 2.0, one), (end, two)] {
+        if !s.is_empty() {
+            p.line_segment(
+                [
+                    at(r, u, middle) - vec2(0.0, 2.5),
+                    at(r, u, middle) + vec2(0.0, 2.5),
+                ],
+                axis,
+            );
+            text(u, egui::Align2::CENTER_BOTTOM, s);
+        }
+    }
 }
 
 /// A small double arrow "⇄" for the transform button, drawn so it matches the other bar pictures.

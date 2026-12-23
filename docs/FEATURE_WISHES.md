@@ -1247,6 +1247,31 @@ fields and physical stylus checks. The current mesh and integral are bounded num
 3. Enter a constant beyond the visible scale. Move from the chart to its formula tab, edit a formula,
    resize the legend and check the saved size. Make the time measurement directly editable.
 4. Compare the chart across a page boundary, on light and dark paper, with an opaque backing and over images.
+5. Write a one-line formula directly beside the chart and update the graph after a pause. The recognizer supports
+   separate symbols and saved handwriting samples.
+
+## 2026-12-22 · Coordinate systems without pop-ups
+
+The formula window, the footer and the choice boxes of the previous round were replaced after user feedback ("I want to
+draw or write right in there").
+
+1. Formulas are part of the page, in the user's handwriting or in print (`Aa`), and zoom, print and export with it.
+2. One reader for hatching, whether scribbled or drawn as parallel lines. Letters beside a curve stay writing.
+3. One quiet strip at the lower edge for questions. In doubt the stroke stays as drawn.
+4. Numbers step aside for curves, and all lettering stays readable on every paper.
+5. Menus open below the bar in the size of their content, in both views and in small windows.
 
 Shared editor and model changes are documented in COORDINATE_SYSTEMS.md section 11.
-Freehand equation transcription and physical pen checks on each platform remain open.
+Physical pen checks on each platform, connected handwriting and stacked fractions remain open.
+
+## 2026-12-23 · Handwritten charts and solutions
+
+1. Charts look drawn by hand as a whole: axes, ticks, curves and fills, not only the numbers.
+2. An area and its integral share a color and a letter.
+3. A wave on empty paper offers pictures of the result instead of questions.
+4. Impulses of one color stand in one equation.
+5. Transforms can write the steps of the solution beside the result.
+6. `H(z) = Y/X`, a line of best fit through drawn points and probabilities under a normal density.
+
+Details are in COORDINATE_SYSTEMS.md section 12. Open: steps for typed equations that are no signal form, partial
+fractions of higher order, hypothesis tests with other distributions, and vector fields and surfaces drawn by pen.

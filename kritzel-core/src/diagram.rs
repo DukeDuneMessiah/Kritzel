@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 const GRID_MAIN: i64 = 0xFFCDD3DAu32 as i32 as i64;
 const GRID_FINE: i64 = 0xFFE6E9EDu32 as i32 as i64;
 const GRID_LOG: i64 = 0xFFDADFE4u32 as i32 as i64;
-const DEFAULT_COLOR: i64 = 0xFF1A1A1Au32 as i32 as i64;
+pub(crate) const DEFAULT_COLOR: i64 = 0xFF1A1A1Au32 as i32 as i64;
 const POLE_COLOR: i64 = 0xFFCB3A31u32 as i32 as i64;
 const ZERO_COLOR: i64 = 0xFF1769AAu32 as i32 as i64;
 const UNIT_CIRCLE_COLOR: i64 = 0xFF6B7280u32 as i32 as i64;
@@ -33,7 +33,9 @@ pub const GLYPH_PAGES: &[&str] = &[
     "ABCDEFGHIJKLM",
     "NOPQRSTUVWXYZ",
 ];
-const GAP: f64 = 0.16;
+pub(crate) const GAP: f64 = 0.16;
+/// Size of an index (`x₁`) beside its letter.
+const LOWERED: f64 = 0.62;
 
 /// High-level category of a chart, used by adaptive toolbars and domain transforms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,16 +101,29 @@ pub struct Spec {
     /// or `(z+1)/(z-0.5)` in a z-plane; its poles and zeros are in `poles`/`zeros`, the gain is kept here. Older
     /// versions ignore it.
     pub tf: String,
-    /// The formula list beside the chart is open (key `fp`, 2026-12-17): its signals' formulas, editable, and a row
-    /// to add one. Only the app shows it; it is not part of the drawing.
+    /// The formulas of the curves are written beside the chart (key `fp`), as part of the drawing (`chart_legend`).
     pub formulas: bool,
-    /// Where the formula box sits, as an offset in page points from the chart's top right corner (key `fpa`); absent:
-    /// right beside it. Moving the chart takes the box along.
+    /// Where they start, as an offset in page points from the chart's top right corner (key `fpa`); absent:
+    /// right beside it. Moving the chart takes them along.
     pub formulas_at: Option<[f64; 2]>,
-    /// Preferred legend width and maximum list height in display points.
-    pub formulas_size: Option<[f64; 2]>,
-    /// Rows of the formula box shown only while the chart is being worked on (key `fph`): signal ids, or
-    /// `<id>#area` for a signal's integral. The others stay visible like a legend.
+    /// Font size of the formulas in page points (key `fps`), when the user scaled them.
+    pub formulas_size: Option<f64>,
+    /// What is written there (key `fpr`): derived from the curves, recomputed by the editor (`chart_legend`).
+    pub legend: Vec<crate::chart_legend::Row>,
+    /// Where the app put the formulas itself (key `fpo`), as `formulas_at`; the user's own place wins.
+    pub formulas_auto: Option<[f64; 3]>,
+    /// Printed lettering (numbers, names, formulas) instead of handwriting (key `pr`).
+    pub print: bool,
+    /// Also the transform pair of every curve from the correspondence table (key `fpp`).
+    pub formula_pairs: bool,
+    /// How the result of a transform is found by hand, step by step (key `wy`, [`crate::solution`]).
+    pub way: Vec<crate::solution::Step>,
+    /// The steps are written with the formulas beside the chart (key `wyo`).
+    pub way_on: bool,
+    /// Numbers that stand aside for a curve ([`crate::chart_numbers`]); derived, never chosen by the user.
+    pub nudged: Vec<Nudge>,
+    /// Rows shown (faintly) only while the chart is being worked on (key `fph`): curve or area ids, or
+    /// `<id>#area` for a curve's integral.
     pub formulas_hidden: Vec<String>,
     /// A phasor plane (key `ph`, 2026-12-19): a complex plane that holds phasors, not poles and zeros, so it keeps
     /// its own bar and names even when its arrows are erased. Older versions show a complex plane.
@@ -165,6 +180,13 @@ impl Default for Spec {
             formulas: false,
             formulas_at: None,
             formulas_size: None,
+            legend: Vec::new(),
+            formulas_auto: None,
+            print: false,
+            formula_pairs: false,
+            way: Vec::new(),
+            way_on: false,
+            nudged: Vec::new(),
             formulas_hidden: Vec::new(),
             phasor: false,
             link: None,
@@ -303,6 +325,7 @@ impl Spec {
         self.help_grid = source.help_grid;
         self.sketch = source.sketch;
         self.color = source.color;
+        self.print = source.print;
         if (self.bode == 0) == (source.bode == 0) {
             self.grid = source.grid;
         }
@@ -394,6 +417,14 @@ impl Spec {
         } else {
             ChartRole::Function
         }
+    }
+
+    /// How far a number of an axis stands aside (digit heights).
+    pub fn nudge(&self, x: bool, v: f64) -> [f64; 2] {
+        self.nudged
+            .iter()
+            .find(|n| n.x == x && (n.v - v).abs() < 1e-9)
+            .map_or([0.0, 0.0], |n| n.by)
     }
 
     /// For a discrete-time LTI z-plane plot (`unit_circle`): BIBO-stable iff every pole lies strictly inside `|z| < 1`.
@@ -559,16 +590,32 @@ impl Spec {
                         .collect()
                 })
                 .unwrap_or_default(),
-            formulas_size: s.get("fpsize").and_then(Value::as_array).and_then(|a| {
-                let w = a.first()?.as_f64()?;
-                let h = a.get(1)?.as_f64()?;
-                (w.is_finite() && h.is_finite())
-                    .then_some([w.clamp(225., 820.), h.clamp(72., 800.)])
-            }),
+            formulas_size: s
+                .get("fps")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+                .map(|v| {
+                    let r = crate::chart_legend::SIZES;
+                    v.clamp(*r.start(), *r.end())
+                }),
+            legend: crate::chart_legend::read(s.get("fpr")),
+            print: flag("pr"),
+            formula_pairs: flag("fpp"),
+            way: crate::solution::read(s.get("wy")),
+            way_on: flag("wyo"),
+            nudged: (s.get("nd").and_then(Value::as_array))
+                .map(|a| a.iter().filter_map(Nudge::from_value).collect())
+                .unwrap_or_default(),
             formulas_at: s.get("fpa").and_then(Value::as_array).and_then(|a| {
                 let x = a.first()?.as_f64()?;
                 let y = a.get(1)?.as_f64()?;
                 (x.is_finite() && y.is_finite()).then_some([x, y])
+            }),
+            formulas_auto: s.get("fpo").and_then(Value::as_array).and_then(|a| {
+                let x = a.first()?.as_f64()?;
+                let y = a.get(1)?.as_f64()?;
+                let k = a.get(2).and_then(Value::as_f64).unwrap_or(1.0);
+                (x.is_finite() && y.is_finite()).then_some([x, y, k.clamp(0.5, 1.0)])
             }),
             poles: read_pairs(s.get("poles")),
             zeros: read_pairs(s.get("zeros")),
@@ -639,6 +686,9 @@ impl Spec {
             ("xp", self.x_pi),
             ("uc", self.unit_circle),
             ("fp", self.formulas),
+            ("fpp", self.formula_pairs),
+            ("wyo", self.way_on),
+            ("pr", self.print),
             ("ph", self.phasor),
         ] {
             if on {
@@ -673,10 +723,21 @@ impl Spec {
         } else {
             s.insert("fph".into(), serde_json::json!(self.formulas_hidden));
         }
-        if let Some(size) = self.formulas_size {
-            s.insert("fpsize".into(), serde_json::json!(size));
+        // The size of the former window beside the chart, in screen points.
+        s.remove("fpsize");
+        match self.formulas_size {
+            Some(size) => s.insert("fps".into(), json!((size * 10.0).round() / 10.0)),
+            None => s.remove("fps"),
+        };
+        if self.legend.is_empty() {
+            s.remove("fpr");
         } else {
-            s.remove("fpsize");
+            s.insert("fpr".into(), crate::chart_legend::write(&self.legend));
+        }
+        if self.way.is_empty() {
+            s.remove("wy");
+        } else {
+            s.insert("wy".into(), crate::solution::write(&self.way));
         }
         match self.formulas_at {
             Some([x, y]) => {
@@ -685,6 +746,29 @@ impl Spec {
             }
             None => {
                 s.remove("fpa");
+            }
+        }
+        if self.nudged.is_empty() {
+            s.remove("nd");
+        } else {
+            let list = self
+                .nudged
+                .iter()
+                .map(|n| serde_json::json!([i32::from(n.x), n.v, n.by[0], n.by[1]]))
+                .collect();
+            s.insert("nd".into(), Value::Array(list));
+        }
+        match self.formulas_auto {
+            Some([x, y, k]) => {
+                let r = |v: f64| (v * 10.0).round() / 10.0;
+                let mut at = serde_json::json!([r(x), r(y)]);
+                if let (true, Some(at)) = (k < 1.0, at.as_array_mut()) {
+                    at.push(k.into());
+                }
+                s.insert("fpo".into(), at);
+            }
+            None => {
+                s.remove("fpo");
             }
         }
         for (key, name) in [("xn", &self.x_name), ("yn", &self.y_name), ("tf", &self.tf)] {
@@ -990,9 +1074,69 @@ pub struct Glyph {
     pub strokes: Vec<Vec<f64>>,
 }
 
+/// Printed text of a chart (`Spec::print`): closed outlines, filled with the nonzero or even-odd rule alike.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Print {
+    pub color: i64,
+    pub rings: Vec<Vec<[f64; 2]>>,
+}
+
+impl Print {
+    /// The letters cut into triangles.
+    pub fn triangles(&self) -> crate::region_fill::Triangles {
+        use i_triangle::float::triangulatable::Triangulatable;
+        if self.rings.is_empty() {
+            return Default::default();
+        }
+        let tri = self.rings.triangulate().to_triangulation::<u32>();
+        crate::region_fill::Triangles {
+            points: tri.points,
+            indices: tri.indices,
+        }
+    }
+
+    /// As a filled area (`region_fill`), for the outputs that draw those already.
+    pub fn shape(&self, id: String) -> crate::model::Shape {
+        let flat = |r: &Vec<[f64; 2]>| r.iter().flatten().copied().collect::<Vec<f64>>();
+        let holes: Vec<Vec<f64>> = self.rings.iter().skip(1).map(flat).collect();
+        let mut extra = crate::model::Extra::new();
+        extra.insert(crate::region_fill::REGION_KEY.into(), true.into());
+        extra.insert(crate::region_fill::HOLES_KEY.into(), json!(holes));
+        crate::model::Shape {
+            id,
+            k: "POLY".into(),
+            pen: "BALLPOINT".into(),
+            c: self.color & 0x00ff_ffff,
+            w: 1.0,
+            p: self.rings.first().map(flat).unwrap_or_default(),
+            d: None,
+            f: Some(self.color),
+            extra,
+        }
+    }
+}
+
+/// Everything drawn for a chart: its strokes and, in printed lettering, the text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing {
+    pub strokes: Vec<Stroke>,
+    pub print: Vec<Print>,
+}
+
+impl From<Vec<Stroke>> for Drawing {
+    fn from(strokes: Vec<Stroke>) -> Self {
+        Drawing {
+            strokes,
+            print: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Glyphs {
     map: BTreeMap<char, Glyph>,
+    /// Printed letters instead of handwriting.
+    print: bool,
 }
 
 /// A recorded handwriting sets formulas too (`formula_text::typeset`): the layout asks it for text widths only and
@@ -1003,9 +1147,48 @@ impl crate::formula_text::Metrics for Glyphs {
     }
 }
 
+/// Scale, offset (in digit heights) and rings of a printed letter.
+pub(crate) type Outline = (f64, [f64; 2], &'static [Vec<[f64; 2]>]);
+
 impl Glyphs {
     pub fn new(map: BTreeMap<char, Glyph>) -> Self {
-        Glyphs { map }
+        Glyphs { map, print: false }
+    }
+
+    /// The printed lettering (`Spec::print`).
+    pub fn printed() -> &'static Glyphs {
+        static PRINTED: std::sync::LazyLock<Glyphs> = std::sync::LazyLock::new(|| Glyphs {
+            map: BTreeMap::new(),
+            print: true,
+        });
+        &PRINTED
+    }
+
+    pub fn is_printed(&self) -> bool {
+        self.print
+    }
+
+    /// The lettering of a chart: this handwriting, unless the chart is set to print.
+    pub fn for_chart(&self, spec: &Spec) -> &Glyphs {
+        if spec.print {
+            Self::printed()
+        } else {
+            self
+        }
+    }
+
+    /// Outlines of a printed letter: scale and offset (in digit heights) for lowered ones, and the rings.
+    pub(crate) fn outline(&self, c: char) -> Option<Outline> {
+        use crate::hand_letters::PRINT;
+        if !self.print {
+            return None;
+        }
+        let c = if c == '−' { '–' } else { c };
+        if let Some(o) = PRINT.get(&c) {
+            return Some((1.0, [0.0, 0.0], &o.rings));
+        }
+        let o = PRINT.get(&crate::formula_text::lowered(c)?)?;
+        Some((LOWERED, [0.02, 0.62], &o.rings))
     }
 
     /// Start a local edit without disturbing the other characters or the saved set on cancel.
@@ -1013,19 +1196,16 @@ impl Glyphs {
         &self.map
     }
 
-    /// Formula labels use the same handwriting as the axes. Build the
-    /// fallback strokes once and prefer the user's glyph for each character.
-    pub fn formula_glyph(&self, c: char) -> Option<&Glyph> {
-        static DEFAULTS: std::sync::LazyLock<BTreeMap<char, Glyph>> =
-            std::sync::LazyLock::new(|| {
-                let g = Glyphs::default();
-                GLYPH_PAGES
-                    .iter()
-                    .flat_map(|s| s.chars())
-                    .filter_map(|c| Some((c, g.glyph(c)?.into_owned())))
-                    .collect()
-            });
-        self.map.get(&c).or_else(|| DEFAULTS.get(&c))
+    /// The sign for `c` in this handwriting: recorded, or the built-in one. `None`: nothing to write (a space, an
+    /// emoji).
+    pub fn letter(&self, c: char) -> Option<std::borrow::Cow<'_, Glyph>> {
+        // One minus, however it was typed.
+        let c = if c == '−' && !self.map.contains_key(&c) {
+            '-'
+        } else {
+            c
+        };
+        self.glyph(c)
     }
 
     /// All ten digits are present.
@@ -1036,14 +1216,32 @@ impl Glyphs {
     /// Recorded character; otherwise the built-in handwriting (user wish 2026-12-14: no recording before the first
     /// chart).
     fn glyph(&self, c: char) -> Option<std::borrow::Cow<'_, Glyph>> {
+        if self.print {
+            use crate::hand_letters::PRINT;
+            // Only the width: the outlines are filled, not written.
+            let blank = |width: f64| {
+                Some(std::borrow::Cow::Owned(Glyph {
+                    width: width - GAP,
+                    strokes: Vec::new(),
+                }))
+            };
+            if let Some(o) = PRINT.get(&if c == '−' { '–' } else { c }) {
+                return blank(o.advance);
+            }
+            if let Some(o) = crate::formula_text::lowered(c).and_then(|c| PRINT.get(&c)) {
+                return blank(o.advance * LOWERED + 0.04);
+            }
+            if c == ' ' {
+                return blank(0.38);
+            }
+        }
         match self.map.get(&c) {
             Some(g) => Some(std::borrow::Cow::Borrowed(g)),
-            None if c == 'j' => Some(std::borrow::Cow::Owned(builtin_j())),
             // A subscript (`x₁`, `Aₙ`, `φ₁₂`): its base character, smaller and below the line (2026-12-20: axis
             // names lost their indices, `φ₁₂(τ)` showed as `φ ( )`).
             None if crate::formula_text::lowered(c).is_some() => {
                 let base = self.glyph(crate::formula_text::lowered(c)?)?;
-                const K: f64 = 0.62;
+                const K: f64 = LOWERED;
                 Some(std::borrow::Cow::Owned(Glyph {
                     width: base.width * K + 0.04,
                     strokes: base
@@ -1057,15 +1255,13 @@ impl Glyphs {
                         .collect(),
                 }))
             }
-            None => title_glyph(c).map(|(width, lines)| {
-                std::borrow::Cow::Owned(Glyph {
-                    width,
-                    strokes: lines
-                        .iter()
-                        .map(|l| l.iter().flat_map(|&(x, y)| [x, y]).collect())
-                        .collect(),
-                })
-            }),
+            None => {
+                if let Some(base) = crate::hand_letters::umlaut_base(c) {
+                    let base = self.glyph(base)?;
+                    return Some(std::borrow::Cow::Owned(crate::hand_letters::umlaut(&base)));
+                }
+                BUILT_IN.get(&c).map(std::borrow::Cow::Borrowed)
+            }
         }
     }
 
@@ -1097,7 +1293,7 @@ impl Glyphs {
                 .collect();
             map.insert(c, Glyph { width: w, strokes });
         }
-        Glyphs { map }
+        Glyphs::new(map)
     }
 
     /// For `glyphJson`; coordinates rounded to three places.
@@ -1190,16 +1386,38 @@ impl Glyphs {
     /// Sets the text with the baseline at `baseline`; `x` is the left edge.
     fn emit(&self, out: &mut Out, text: &str, x: f64, baseline: f64, size: f64, line_w: f64) {
         let mut cx = x;
+        // The same label is always written the same.
+        let mut hand = crate::hand_line::seed_of(text);
+        let pressure = |u: f64, v: f64, seed: u32| {
+            if self.print {
+                0.5
+            } else {
+                0.5 + 0.4 * crate::hand_line::hills(u * 1.7, v * 1.7, seed)
+            }
+        };
+        let line_w = if self.print {
+            size * crate::hand_letters::PRINT_PEN
+        } else {
+            line_w
+        };
         for ch in text.chars() {
             let g = self.glyph(ch);
+            if let Some((k, at, rings)) = self.outline(ch) {
+                let top = baseline - size;
+                out.print(out.color, rings, |[u, v]| {
+                    [cx + (at[0] + u * k) * size, top + (at[1] + v * k) * size]
+                });
+            }
             if let Some(g) = g.as_ref() {
                 let top = baseline - size;
-                for st in &g.strokes {
+                let quirk = crate::hand_letters::Quirk::next(&mut hand, self, ch);
+                for st in (g.strokes.iter()).flat_map(|s| crate::hand_letters::pieces(s)) {
                     let pts: Vec<f64> = st
-                        .as_chunks::<2>()
-                        .0
                         .iter()
-                        .flat_map(|p| [cx + p[0] * size, top + p[1] * size, 0.5])
+                        .flat_map(|&p| {
+                            let [u, v] = quirk.place(p);
+                            [cx + u * size, top + v * size, pressure(u, v, hand)]
+                        })
                         .collect();
                     if pts.len() >= 3 {
                         out.push(out.color, line_w, pts);
@@ -1213,17 +1431,109 @@ impl Glyphs {
 
 // ---------- Aufbau ----------
 
+/// A number of an axis that stands aside for a curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Nudge {
+    /// On the x axis (else the y axis), and the value it reads.
+    pub x: bool,
+    pub v: f64,
+    /// How far it moved, in digit heights.
+    pub by: [f64; 2],
+}
+
+impl Nudge {
+    /// Stands for the name of the axis, which steps aside like its numbers.
+    pub const NAME: f64 = f64::MAX;
+
+    fn from_value(v: &Value) -> Option<Nudge> {
+        let n: Vec<f64> = v.as_array()?.iter().filter_map(Value::as_f64).collect();
+        let [x, v, dx, dy] = n[..] else { return None };
+        (n.iter().all(|n| n.is_finite())).then_some(Nudge {
+            x: x != 0.0,
+            v,
+            by: [dx, dy],
+        })
+    }
+}
+
+/// A number of an axis at its usual place (page points of the unturned chart).
+pub(crate) struct Number {
+    pub x: bool,
+    pub v: f64,
+    pub left: f64,
+    pub baseline: f64,
+    pub width: f64,
+    /// Its tick on the axis.
+    pub at: [f64; 2],
+}
+
+/// The numbers a chart shows along its axes.
+pub(crate) fn numbers(d: &Geo, glyphs: &Glyphs) -> Vec<Number> {
+    let size = eff_size(d);
+    let glyphs = glyphs.for_chart(&d.spec);
+    let mut o = Out::new(d, size);
+    let (lw, axis_w) = pens(size);
+    make_xy(d, glyphs, &mut o, size, lw, axis_w);
+    o.numbers
+}
+
+/// Pen widths of the lettering and of the axes.
+fn pens(size: f64) -> (f64, f64) {
+    (0.45f64.max(size * 0.09), 0.6f64.max(size * 0.12))
+}
+
+/// Where the axes of an x/y chart cross, on the page of the unturned chart.
+fn crossing(d: &Geo) -> Option<[f64; 2]> {
+    let mut geo = d.clone();
+    geo.rot = 0.0;
+    let axes = crate::signal::Axes::from_geo(geo)?;
+    Some(axes.page(axes.origin()))
+}
+
 struct Out {
     prefix: String,
     list: Vec<Stroke>,
+    print: Vec<Print>,
     color: i64,
     /// Grid lines get thinner in small charts.
     grid_k: f64,
     /// Hand-drawn axes, ticks and arrows: seed and roughness; every line gets its own seed from it.
     sketch: Option<(u32, f64)>,
+    /// The hand that draws the axes (`hand_line`); a printed chart has none.
+    hand: Option<crate::hand_line::Hand>,
+    /// Lines drawn by it so far.
+    drawn: u32,
+    numbers: Vec<Number>,
 }
 
 impl Out {
+    fn new(d: &Geo, size: f64) -> Out {
+        Out {
+            prefix: d.id.clone(),
+            list: Vec::new(),
+            print: Vec::new(),
+            color: d.spec.color,
+            grid_k: (size / d.spec.label_size).clamp(0.3, 1.0),
+            sketch: d.spec.sketch,
+            hand: (!d.spec.print && d.spec.sketch.is_none()).then(|| {
+                crate::hand_line::Hand::new(crossing(d).unwrap_or([d.x, d.y]), &d.id, size)
+            }),
+            drawn: 0,
+            numbers: Vec::new(),
+        }
+    }
+
+    fn print(&mut self, color: i64, rings: &[Vec<[f64; 2]>], place: impl Fn([f64; 2]) -> [f64; 2]) {
+        let rings = rings.iter().map(|r| r.iter().map(|&p| place(p)).collect());
+        match self.print.last_mut().filter(|p| p.color == color) {
+            Some(last) => last.rings.extend(rings),
+            None => self.print.push(Print {
+                color,
+                rings: rings.collect(),
+            }),
+        }
+    }
+
     fn push(&mut self, color: i64, w: f64, p: Vec<f64>) {
         let id = format!("{}-{}", self.prefix, self.list.len() + 1);
         self.list.push(Stroke {
@@ -1247,6 +1557,15 @@ impl Out {
             for drawn in crate::sketch::polyline_paths(line_seed, rough, &path) {
                 let pts = drawn.iter().flat_map(|q| [q[0], q[1], 0.5]).collect();
                 self.push(col, w, pts);
+            }
+            return;
+        }
+        if let Some(hand) = self.hand.filter(|_| !grid) {
+            self.drawn += 1;
+            let salt = self.drawn;
+            let line = hand.line(p.as_chunks::<2>().0, salt);
+            for stroke in crate::hand_line::pressed(&line, salt) {
+                self.push(col, w, stroke);
             }
             return;
         }
@@ -1283,6 +1602,12 @@ impl Out {
             tx - len * (dx * ca + dy * sa),
             ty - len * (dy * ca - dx * sa),
         );
+        if self.hand.is_some() {
+            // In one go, as a hand does it.
+            let color = self.color;
+            self.poly(w, color, &[ax, ay, tx, ty, bx, by]);
+            return;
+        }
         self.line(ax, ay, tx, ty, w, None);
         self.line(bx, by, tx, ty, w, None);
     }
@@ -1806,20 +2131,24 @@ pub fn snap_point(d: &Geo, wx: f64, wy: f64) -> (f64, f64) {
     d.to_world(nx, ny)
 }
 
-/// Builds the strokes from the chart (axes, grid, digits), rotated around the center if rotated.
-/// Stroke IDs are called `<chart>-<number>`.
+/// Only the strokes of a chart's [`draw`]ing, always handwritten: for outputs that know nothing but pen strokes.
 pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
+    if !d.spec.print {
+        return draw(d, glyphs).strokes;
+    }
+    let mut written = d.clone();
+    written.spec.print = false;
+    draw(&written, &Glyphs::default()).strokes
+}
+
+/// Draws the chart: axes, grid, lettering and formulas, turned around its center.
+/// Stroke IDs are called `<chart>-<number>`.
+pub fn draw(d: &Geo, glyphs: &Glyphs) -> Drawing {
     let sp = &d.spec;
+    let glyphs = glyphs.for_chart(sp);
     let size = eff_size(d);
-    let mut o = Out {
-        prefix: d.id.clone(),
-        list: Vec::new(),
-        color: sp.color,
-        grid_k: (size / sp.label_size).clamp(0.3, 1.0),
-        sketch: sp.sketch,
-    };
-    let lw = 0.45f64.max(size * 0.09);
-    let axis_w = 0.6f64.max(size * 0.12);
+    let mut o = Out::new(d, size);
+    let (lw, axis_w) = pens(size);
     if sp.kind == 1 {
         if let Some(plot) = sp.integral {
             if sp.region.active(plot) {
@@ -1832,20 +2161,75 @@ pub fn build(d: &Geo, glyphs: &Glyphs) -> Vec<Stroke> {
         }
     } else {
         make_xy(d, glyphs, &mut o, size, lw, axis_w);
-    }
-    let mut list = o.list;
-    if d.rot != 0.0 {
-        let (sn, c) = d.rot.sin_cos();
-        let (cx, cy) = (d.cx(), d.cy());
-        for st in &mut list {
-            for p in st.p.as_chunks_mut::<3>().0 {
-                let (dx, dy) = (p[0] - cx, p[1] - cy);
-                p[0] = cx + dx * c - dy * sn;
-                p[1] = cy + dx * sn + dy * c;
+        if sp.formulas {
+            use crate::chart_legend::{ink, layout, Ink};
+            for at in layout(d, glyphs, false).rows {
+                let row = &sp.legend[at.row];
+                if let Some((letter, at)) = &row.mark {
+                    area_letter(d, glyphs, &mut o, (letter, *at), row.color, size);
+                }
+                for part in ink(glyphs, row, at.bounds.l, at.baseline, at.size) {
+                    match part {
+                        Ink::Line(line, w) => {
+                            let seed = o.list.len() as u32;
+                            let hills = crate::hand_line::hills;
+                            let press = |x: f64, y: f64| match o.hand {
+                                Some(_) => {
+                                    0.5 + 0.4 * hills(x - at.bounds.l, at.baseline - y, seed)
+                                }
+                                None => 0.5,
+                            };
+                            let p = line.into_iter().flat_map(|[x, y]| [x, y, press(x, y)]);
+                            let p = p.collect();
+                            o.push(row.color, w, p);
+                        }
+                        Ink::Area(rings) => o.print(row.color, &rings, |p| p),
+                    }
+                }
             }
         }
     }
-    list
+    let mut out = Drawing {
+        strokes: o.list,
+        print: o.print,
+    };
+    if d.rot != 0.0 {
+        let (sn, c) = d.rot.sin_cos();
+        let (cx, cy) = (d.cx(), d.cy());
+        let turn = |x: f64, y: f64| {
+            let (dx, dy) = (x - cx, y - cy);
+            [cx + dx * c - dy * sn, cy + dx * sn + dy * c]
+        };
+        for st in &mut out.strokes {
+            for p in st.p.as_chunks_mut::<3>().0 {
+                [p[0], p[1]] = turn(p[0], p[1]);
+            }
+        }
+        for p in out.print.iter_mut().flat_map(|p| &mut p.rings).flatten() {
+            *p = turn(p[0], p[1]);
+        }
+    }
+    out
+}
+
+/// The letter of an area, in the middle of it.
+fn area_letter(
+    d: &Geo,
+    g: &Glyphs,
+    o: &mut Out,
+    (letter, [x, y]): (&str, [f64; 2]),
+    color: i64,
+    size: f64,
+) {
+    let Some(p) = frame_of(d) else { return };
+    let (xa, ya) = (d.spec.x, d.spec.y);
+    let cx = p.px + frac(x, xa.min, xa.max, d.spec.x_log) * p.pw;
+    let cy = p.py + p.ph - frac(y, ya.min, ya.max, d.spec.y_log) * p.ph;
+    let ink = std::mem::replace(&mut o.color, color);
+    let size = size * 1.08;
+    let left = cx - g.width(letter, size) / 2.0;
+    g.emit(o, letter, left, cy + size * 0.42, size, pens(size).0);
+    o.color = ink;
 }
 
 fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
@@ -2023,18 +2407,34 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
             }
         }
         let ext = size * 0.8;
-        o.line(px, x_axis_y, px + pw + ext, x_axis_y, axis_w, None);
-        o.arrow(px + pw + ext, x_axis_y, 1.0, 0.0, size * 0.55, axis_w);
-        o.line(y_axis_x, py + ph, y_axis_x, py - ext, axis_w, None);
-        o.arrow(y_axis_x, py - ext, 0.0, -1.0, size * 0.55, axis_w);
+        // A hand starts a little before the first tick and draws a larger head.
+        let (early, head) = if o.hand.is_some() {
+            (size * 0.4, size * 0.62)
+        } else {
+            (0.0, size * 0.55)
+        };
+        o.line(px - early, x_axis_y, px + pw + ext, x_axis_y, axis_w, None);
+        o.arrow(px + pw + ext, x_axis_y, 1.0, 0.0, head, axis_w);
+        o.line(y_axis_x, py + ph + early, y_axis_x, py - ext, axis_w, None);
+        o.arrow(y_axis_x, py - ext, 0.0, -1.0, head, axis_w);
         // Axis names in handwriting: the x name above the end of its arrow, the y name beside the tip of its arrow.
         if !sp.x_name.is_empty() && !sp.hide_x_name {
             let w = g.width(&sp.x_name, size);
+            let (left, baseline) = (px + pw + ext - w, x_axis_y - size * 0.5);
+            o.numbers.push(Number {
+                x: true,
+                v: Nudge::NAME,
+                left,
+                baseline,
+                width: w,
+                at: [px + pw + ext, x_axis_y],
+            });
+            let [dx, dy] = sp.nudge(true, Nudge::NAME);
             g.emit(
                 o,
                 &sp.x_name,
-                px + pw + ext - w,
-                x_axis_y - size * 0.5,
+                left + dx * size,
+                baseline + dy * size,
                 size,
                 lw,
             );
@@ -2098,6 +2498,18 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
         return;
     }
     let tick = size * 0.28;
+    let number = |o: &mut Out, x: bool, v: f64, s: &str, left: f64, baseline: f64, at: [f64; 2]| {
+        let [dx, dy] = sp.nudge(x, v);
+        g.emit(o, s, left + dx * size, baseline + dy * size, size, lw);
+        o.numbers.push(Number {
+            x,
+            v,
+            left,
+            baseline,
+            width: g.width(s, size),
+            at,
+        });
+    };
     if sp.x_log {
         for k in xa.min.ceil() as i32..=xa.max.floor() as i32 {
             let xx = px + frac(10f64.powi(k), xa.min, xa.max, true) * pw;
@@ -2137,7 +2549,8 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 } else {
                     xx - g.width(&s, size) / 2.0
                 };
-                g.emit(o, &s, left, x_axis_y + tick + size * 1.15, size, lw);
+                let base = x_axis_y + tick + size * 1.15;
+                number(o, true, v, &s, left, base, [xx, x_axis_y]);
             }
         }
         // Custom symbolic marks on the x axis (e.g. -fc, 0, fc, fs/2, fs).
@@ -2160,7 +2573,8 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 } else {
                     xx - g.width(label, size) / 2.0
                 };
-                g.emit(o, label, left, x_axis_y + tick + size * 1.25, size, lw);
+                let base = x_axis_y + tick + size * 1.25;
+                number(o, true, *v, label, left, base, [xx, x_axis_y]);
             }
         }
     }
@@ -2193,14 +2607,8 @@ fn make_xy(d: &Geo, g: &Glyphs, o: &mut Out, size: f64, lw: f64, axis_w: f64) {
                 continue;
             }
             let s = y_label(sp, v, ya.step);
-            g.emit(
-                o,
-                &s,
-                y_axis_x - tick - size * 0.35 - g.width(&s, size),
-                yy + size * 0.5,
-                size,
-                lw,
-            );
+            let left = y_axis_x - tick - size * 0.35 - g.width(&s, size);
+            number(o, false, v, &s, left, yy + size * 0.5, [y_axis_x, yy]);
         }
     }
 }
@@ -2296,6 +2704,30 @@ fn bode_grid(
 
 /// Pen strokes of a character as points.
 type Lines = &'static [&'static [(f64, f64)]];
+
+/// The whole built-in handwriting, its points joined to pen lines: the signs of the axis titles below and those of
+/// `hand_letters`, which wins where both have one.
+static BUILT_IN: std::sync::LazyLock<BTreeMap<char, Glyph>> = std::sync::LazyLock::new(|| {
+    let mut map = crate::hand_letters::LETTERS.clone();
+    let titles = (' '..='~').chain("ΔτσκµμφΩω·∗°".chars());
+    for c in titles {
+        if let (Some((width, lines)), false) = (title_glyph(c), map.contains_key(&c)) {
+            let strokes = lines
+                .iter()
+                .map(|l| {
+                    let points: Vec<[f64; 2]> = l.iter().map(|&(x, y)| [x, y]).collect();
+                    crate::hand_letters::smooth(&points)
+                        .into_iter()
+                        .flatten()
+                        .collect()
+                })
+                .collect();
+            map.insert(c, Glyph { width, strokes });
+        }
+    }
+    map.insert('j', builtin_j());
+    map
+});
 
 /// Single-stroke handwriting for the titles: digit height 1, y = 0 top edge, y = 1 baseline.
 fn title_glyph(c: char) -> Option<(f64, Lines)> {
@@ -3048,6 +3480,21 @@ fn title_glyph(c: char) -> Option<(f64, Lines)> {
                 &[(0.05, 0.98), (0.48, 0.98)],
             ],
         ),
+        'J' => (
+            0.58,
+            &[
+                &[(0.12, 0.03), (0.55, 0.02)],
+                &[
+                    (0.43, 0.03),
+                    (0.42, 0.70),
+                    (0.39, 0.86),
+                    (0.30, 0.96),
+                    (0.17, 0.98),
+                    (0.07, 0.93),
+                    (0.02, 0.79),
+                ],
+            ],
+        ),
         'K' => (
             0.54,
             &[
@@ -3150,8 +3597,23 @@ fn emit_title(
     up: bool,
 ) {
     let mut cx = 0.0;
+    let lw = if glyphs.print {
+        size * crate::hand_letters::PRINT_PEN
+    } else {
+        lw
+    };
     for c in text.chars() {
         let g = glyphs.glyph(c);
+        if let Some((k, off, rings)) = glyphs.outline(c) {
+            o.print(o.color, rings, |[x, y]| {
+                let (u, v) = (cx + (off[0] + x * k) * size, (off[1] + y * k - 1.0) * size);
+                if up {
+                    [at.0 + v, at.1 - u]
+                } else {
+                    [at.0 + u, at.1 + v]
+                }
+            });
+        }
         if let Some(glyph) = &g {
             for st in &glyph.strokes {
                 let pts: Vec<f64> = st
@@ -3582,11 +4044,17 @@ mod tests {
             let d = geo(spec.clone());
             let strokes = build(&d, &g);
             let p = plot_of(&d).unwrap();
-            // Dotted grid lines are straight and run across the whole plot area.
+            // Dotted grid lines run straight across the whole plot area, as straight as a hand draws them.
             let dotted: Vec<_> = strokes.iter().filter(|s| s.d == Some(2)).collect();
             assert!(dotted.len() >= 4, "{}", dotted.len());
-            assert!(dotted.iter().all(|s| s.p.len() == 6
-                && ((s.p[0] - s.p[3]).abs() < 1e-9 || (s.p[1] - s.p[4]).abs() < 1e-9)));
+            let spread = |s: &Stroke, i: usize| {
+                let v = s.p.iter().skip(i).step_by(3);
+                v.clone().fold(f64::MIN, |m, v| m.max(*v)) - v.fold(f64::MAX, |m, v| m.min(*v))
+            };
+            assert!(dotted
+                .iter()
+                .all(|s| spread(s, 0).min(spread(s, 1)) < 4.0
+                    && spread(s, 0).max(spread(s, 1)) > 60.0));
             // Nothing leaves the chart, titles included.
             assert!(strokes
                 .iter()

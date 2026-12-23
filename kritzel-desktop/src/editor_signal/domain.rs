@@ -149,7 +149,7 @@ impl Editor {
         }
         if r != region(d) || Spec::from_map(&d.s).integral != Some(p) {
             self.snapshot();
-            self.edit_chart_quietly(&d.id, |s| {
+            self.edit_chart(&d.id, false, |s| {
                 s.region = r;
                 s.integral = Some(p);
             });

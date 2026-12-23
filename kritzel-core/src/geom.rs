@@ -800,6 +800,7 @@ pub fn map_element(
             }
             sh.p = p;
             sh.w = map_w(sh.w);
+            crate::signal::map_shade_base(sh, &f);
         }
         Element::Text(t) => {
             let (x, y) = f(t.x, t.y);

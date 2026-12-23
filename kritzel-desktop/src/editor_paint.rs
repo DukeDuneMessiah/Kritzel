@@ -302,6 +302,8 @@ impl Editor {
         let drag = preview
             .filter(|tf| !tf.reshapes())
             .map(|tf| vec2(tf.dx as f32, tf.dy as f32) * view.zoom);
+        // Coordinate systems with their curves and areas look during the gesture as they will when it ends.
+        let live = preview.map_or_else(Vec::new, |tf| self.live_charts(tf));
         let editing_shape = self.shape_touch.is_some() || self.image_touch.is_some();
         let stable = self.erase_session.is_none()
             && self.text_edit.is_none()
@@ -473,11 +475,13 @@ impl Editor {
                     continue;
                 }
                 if j == self.page
-                    && let Some(tf) = preview.filter(|_| {
-                        drag.is_none()
-                            || matches!(e, Element::Diagram(_))
-                            || matches!(e,Element::Shape(s) if s.k==kritzel_core::signal::KIND || s.extra.contains_key("area"))
-                    })
+                    && let Some(element) = live.iter().find(|e| e.id() == Some(id))
+                {
+                    finished.push(draw(element));
+                    continue;
+                }
+                if j == self.page
+                    && let Some(tf) = preview.filter(|_| drag.is_none())
                     && self.preview_moves(id)
                 {
                     if let Ok(element) = kritzel_core::selection::transform(e, tf) {
@@ -1429,7 +1433,13 @@ impl Editor {
                 None => p,
             })
             .collect();
-        painter.extend(Shape::dashed_line(&c, Stroke::new(1.5, th.acc), 6.0, 4.0));
+        // A curve of a coordinate system glows itself; a frame around it would only cross the numbers of the axes.
+        let curve = transform.is_none()
+            && (self.selected_touch_shape())
+                .is_some_and(|s| kritzel_core::signal::Signal::of(s).is_some());
+        if !curve {
+            painter.extend(Shape::dashed_line(&c, Stroke::new(1.5, th.acc), 6.0, 4.0));
+        }
         let turned = transform.is_some_and(|tf| tf.reshapes());
         if let Some(shape) = preview
             .or_else(|| self.selected_touch_shape())
@@ -1471,6 +1481,12 @@ impl Editor {
         {
             return;
         }
+        // Clear of the chart a curve or area belongs to, and of the formulas beside it.
+        let chart = self.chart_around_selection(view);
+        let r = chart.map_or(r, |c| r.union(c));
+        let r = self.legend_frame().map_or(r, |f| {
+            Rect::from_x_y_ranges(r.x_range(), r.union(f).y_range())
+        });
         // Above the rotation handle, not on it. The size comes from the last frame (`selection_bar_ui` measures it).
         let size = self.sel_bar_size;
         let above = r.top()
@@ -1481,13 +1497,15 @@ impl Editor {
                 (r.top() - handle + 8.0).max(34.0)
             } else if self.part_buttons().is_some() {
                 34.0
-            } else if self.selected_coordinate_system().is_some() {
+            } else if chart.is_some() || self.selected_coordinate_system().is_some() {
                 // Room for the move handle on the frame's corner.
                 14.0
             } else {
                 0.0
             };
         let below = r.bottom() + 16.0;
+        // Not under the tool row or the side panels that float over the page.
+        let rect = self.free_canvas(rect, size);
         let top = if above >= rect.top() + 8.0 {
             above
         } else if below + size.y <= rect.bottom() - 8.0 {
@@ -1509,7 +1527,30 @@ impl Editor {
             )
         };
         // It is drawn afterwards in `selection_bar_ui` (core `selection_bar` determines the buttons).
-        self.sel_bar = Some(Rect::from_min_size(pos2(left, top), size));
+        self.sel_bar = self.bar_beside_legend(Rect::from_min_size(pos2(left, top), size));
+    }
+
+    /// The part of the canvas that no floating panel covers, as far as a bar of this size still fits in.
+    fn free_canvas(&self, canvas: Rect, size: Vec2) -> Rect {
+        let mut free = canvas;
+        for r in self.float_rects.iter().filter(|r| r.intersects(canvas)) {
+            if r.width() > r.height() {
+                if r.bottom() < canvas.top() + canvas.height() * 0.25 {
+                    free.min.y = free.min.y.max(r.bottom());
+                }
+            } else if r.height() > canvas.height() * 0.4 {
+                if r.center().x < canvas.center().x {
+                    free.min.x = free.min.x.max(r.right() + 6.0);
+                } else {
+                    free.max.x = free.max.x.min(r.left() - 6.0);
+                }
+            }
+        }
+        if free.width() < size.x {
+            free.min.x = canvas.min.x;
+            free.max.x = canvas.max.x;
+        }
+        free
     }
 
     /// Eraser circle at the pointer with the effective radius.

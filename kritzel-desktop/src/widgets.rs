@@ -253,6 +253,48 @@ pub(crate) fn switch_row(ui: &mut Ui, th: &Theme, value: &mut bool, label: &str)
 
 /// Single-line text field in the app style: surface, hairline border, rounded like the chips, accent border while
 /// focused. `width` in points (`f32::INFINITY` fills the row).
+/// A text written straight on the page: no box, only the line it stands on (`th` fits the paper, `ink` is the pen).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn line_field(
+    ui: &mut Ui,
+    th: &Theme,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    size: f32,
+    ink: Color32,
+    error: bool,
+) -> Response {
+    let height = row_height().max(size * 1.5);
+    let (r, area) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let id = area.id.with("edit");
+    let y = r.bottom() - 4.0;
+    ui.painter().line_segment(
+        [egui::pos2(r.left(), y), egui::pos2(r.right(), y)],
+        Stroke::new(1.5, if error { th.err } else { th.acc }),
+    );
+    let edit = egui::TextEdit::singleline(text)
+        .id(id)
+        .hint_text(crate::i18n::tx(hint))
+        .font(font(size, W::Regular))
+        .text_color(ink)
+        .frame(egui::Frame::NONE)
+        .align(Align2::LEFT_CENTER);
+    let inner = r.shrink2(vec2(2.0, 2.0));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    // Caret and selection of the app's theme can vanish on the paper.
+    let look = child.visuals_mut();
+    look.text_cursor.stroke = Stroke::new(1.6, ink);
+    look.selection.bg_fill = th.acc.gamma_multiply(0.28);
+    look.selection.stroke = Stroke::new(1.0, ink);
+    child.spacing_mut().interact_size.y = inner.height();
+    child.add_sized(inner.size(), edit)
+}
+
 pub(crate) fn text_field(
     ui: &mut Ui,
     th: &Theme,
@@ -728,77 +770,7 @@ pub(crate) fn keypad_key() -> f32 {
     }
 }
 
-const KEYPAD_GAP: f32 = 5.;
-
-/// Prefer full-sized keys next to the panel. In a short split pane the
-/// whole panel may not fit together with the keypad. Protect the input row
-/// first and only reduce the dimension that would cover it.
-pub(crate) fn keypad_layout(
-    canvas: Rect,
-    panel: Rect,
-    field: Rect,
-    graph: Option<Rect>,
-    padding: egui::Vec2,
-    rows: &[&[&str]],
-) -> (egui::Pos2, egui::Vec2) {
-    let gap = KEYPAD_GAP;
-    let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1) as f32;
-    let n = rows.len().max(1) as f32;
-    let natural = keypad_key();
-    let space = |room: f32, count: f32| ((room - gap * (count - 1.)) / count).clamp(24., natural);
-    let key_w = space(canvas.width() - padding.x, cols);
-    let width = key_w * cols + gap * (cols - 1.) + padding.x;
-    let height = natural * n + gap * (n - 1.) + padding.y;
-    let right = canvas.right() - panel.right() - 6.;
-    let left = panel.left() - canvas.left() - 6.;
-    let mut key_h = natural;
-    let at = if canvas.bottom() - panel.bottom() >= height + 6. {
-        panel.left_bottom() + vec2(0., 6.)
-    } else if panel.top() - canvas.top() >= height + 6. {
-        panel.left_top() - vec2(0., height + 6.)
-    } else if right >= width {
-        panel.right_top() + vec2(6., 0.)
-    } else if left >= width {
-        panel.left_top() - vec2(width + 6., 0.)
-    } else {
-        let above = field.top() - canvas.top() - 8.;
-        let below = canvas.bottom() - field.bottom() - 8.;
-        key_h = space(above.max(below) - padding.y, n);
-        let y = if below >= above {
-            field.bottom() + 8.
-        } else {
-            field.top() - 8. - (key_h * n + gap * (n - 1.) + padding.y)
-        };
-        egui::pos2(panel.left(), y)
-    };
-    // Keep the graph in view while editing. Near the edge of a small window
-    // the input and its controls take priority over the preview.
-    let size = vec2(width, key_h * n + gap * (n - 1.) + padding.y);
-    let fit = |p: egui::Pos2| p.max(canvas.min).min((canvas.max - size).max(canvas.min));
-    let mut at = fit(at);
-    if let Some(plot) = graph.map(|r| r.expand(8.))
-        && plot.intersects(Rect::from_min_size(at, size))
-    {
-        let clear = [
-            egui::pos2(plot.right() + 1., at.y),
-            egui::pos2(plot.left() - size.x - 1., at.y),
-            egui::pos2(at.x, plot.bottom() + 1.),
-            egui::pos2(at.x, plot.top() - size.y - 1.),
-            panel.right_top() + vec2(6., 0.),
-            panel.left_top() - vec2(width + 6., 0.),
-        ];
-        at = clear
-            .into_iter()
-            .map(fit)
-            .filter(|&p| {
-                let pad = Rect::from_min_size(p, size);
-                !pad.intersects(plot) && !pad.intersects(panel) && !pad.intersects(field)
-            })
-            .min_by(|a, b| a.distance_sq(at).total_cmp(&b.distance_sq(at)))
-            .unwrap_or(at);
-    }
-    (at, vec2(key_w, key_h))
-}
+pub(crate) const KEYPAD_GAP: f32 = 5.;
 
 /// A keypad for entering numbers and formulas with the pen or a finger (user feedback 2026-12-17: "a number field
 /// I can use with the pen"): rows of keys, each a label; `"✓"` is drawn in the accent color. The rows share column widths. Returns the label of the key tapped in this frame.

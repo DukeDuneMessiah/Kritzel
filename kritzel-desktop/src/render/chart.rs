@@ -76,6 +76,27 @@ impl Backdrop {
             }
             _ => return shape,
         };
+        // Its formulas may stand beside the white backing, on the paper itself.
+        if white
+            && matches!(e, Element::Diagram(_))
+            && let Shape::Vec(parts) = &mut shape
+        {
+            for part in parts {
+                let center = part.visual_bounding_rect().center();
+                if opaque_plots.iter().any(|r| r.contains(center)) {
+                    Self {
+                        paper: Color32::WHITE,
+                        outside: Color32::WHITE,
+                        textured: false,
+                        ..self
+                    }
+                    .paint(part, ratio);
+                } else {
+                    self.paint(part, ratio);
+                }
+            }
+            return shape;
+        }
         // The legacy opaque chart has its own white backing, including outside the sheet.
         let surface = if white {
             Self {

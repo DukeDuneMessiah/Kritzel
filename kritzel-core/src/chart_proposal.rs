@@ -429,9 +429,16 @@ pub fn propose(last: &Element, previous: Option<&Element>, zoom: f64) -> Option<
         return None;
     }
     let scale = unit / sx;
-    spec.x.max = (w / sx + 0.5).ceil().max(2.);
-    let pw = (spec.x.max + 1.) * sx;
-    let chart = frame(spec, b.l - sx, mid - 2. * sy, pw, 4. * sy)?;
+    if signal.period.is_some() {
+        // A wave keeps the piece that was drawn, to a quarter period: it starts at the y axis.
+        spec.x.min = 0.;
+        spec.x.max = ((w / sx * 2.).round() / 2.).max(0.5);
+    } else {
+        spec.x.max = (w / sx + 0.5).ceil().max(2.);
+    }
+    let left = b.l + spec.x.min * sx;
+    let pw = (spec.x.max - spec.x.min) * sx;
+    let chart = frame(spec, left, mid - 2. * sy, pw, 4. * sy)?;
     signal.base = 0.;
     signal.height = signal.height.signum();
     signal.t0 *= scale;

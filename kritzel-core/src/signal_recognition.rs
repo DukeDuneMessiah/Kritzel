@@ -144,11 +144,11 @@ pub fn helper_line(
     };
     let zoom = zoom.clamp(0.05, 50.0);
     let reach = HELPER_REACH / zoom;
-    let on_curve = |p: Point| {
-        curves
-            .iter()
-            .any(|s| crate::signal::distance(s, p) <= reach)
-    };
+    // Beside or over the impulses of another signal stands a new impulse, not a line that reads off a value.
+    let read =
+        |s: &&&crate::model::Shape| found.form != Form::Dirac || crate::impulses::of(s).is_none();
+    let on_curve =
+        |p: Point| (curves.iter().filter(read)).any(|s| crate::signal::distance(s, p) <= reach);
     match found.form {
         Form::Dirac => {
             // The end away from the time axis.
@@ -345,6 +345,11 @@ fn sine(c: &Ctx, strict: bool) -> Option<Signal> {
     }?
     .left_to_right();
     if wave.slope.abs() > 0.15 {
+        return None;
+    }
+    // One arch is no wave: an endless one would invent all the rest.
+    let (lo, hi) = bounds(c.pts);
+    if hi[0] - lo[0] < 0.8 * wave.period {
         return None;
     }
     // y_screen = middle + amplitude · sin(phase + 2π (x − start) / period), value = −y_screen.
@@ -557,6 +562,22 @@ fn bend(pts: &[Point], p: &Piece) -> f64 {
     (first / n1 as f64 - second / n2 as f64).abs() / height
 }
 
+/// How far the raw points of a slope lie to one side of its chord on average, relative to its height: the side of a
+/// round arch (0.14), not of a tent.
+fn bow(pts: &[Point], p: &Piece) -> f64 {
+    let run = &pts[p.first.min(p.last)..=p.last.max(p.first)];
+    let (dx, dy) = (p.b[0] - p.a[0], p.b[1] - p.a[1]);
+    let chord = dx.hypot(dy);
+    if chord < 1e-9 || run.len() < 4 {
+        return 0.0;
+    }
+    let side: f64 = run
+        .iter()
+        .map(|q| ((q[1] - p.a[1]) * dx - (q[0] - p.a[0]) * dy) / chord)
+        .sum();
+    (side / run.len() as f64).abs() / chord
+}
+
 /// Spread of a list around its mean, relative to the mean.
 fn uneven(values: &[f64]) -> f64 {
     if values.len() < 2 {
@@ -594,6 +615,13 @@ fn pieces(c: &Ctx) -> Option<Signal> {
             let jump = core[0];
             let high = tail_level?;
             let base = lead_level.unwrap_or(jump.a[1]);
+            // The level goes on where the jump ends; after a peak it is something else (a quick decay).
+            if (jump.b[1] - high).abs() > 0.3 * (high - base).abs() {
+                return decay(c, &pts, &list).map(|mut s| {
+                    c.range(&mut s);
+                    s
+                });
+            }
             Signal {
                 form: Form::Step,
                 t0: c.t(jump_t(&jump)),
@@ -633,7 +661,10 @@ fn pieces(c: &Ctx) -> Option<Signal> {
         // A triangle pulse.
         "ud" | "du" => {
             let (s1, s2) = (core[0], core[1]);
-            if !straight(&s1) || !straight(&s2) {
+            // Round on both sides the same way: an arch, not a tent.
+            let round = bow(&pts, &s1).min(bow(&pts, &s2)) > 0.035
+                || bow(&pts, &s1) + bow(&pts, &s2) > 0.10;
+            if !straight(&s1) || !straight(&s2) || round {
                 return None;
             }
             let (start, apex, end) = (s1.a, s1.b, s2.b);
@@ -668,6 +699,23 @@ fn pieces(c: &Ctx) -> Option<Signal> {
             let t0 = c.t(s.a[0]);
             let t1 = c.t(s.b[0]);
             if t1 - t0 < c.unit[0] {
+                return None;
+            }
+            // A corner one meant to draw: a flat part and a clear climb. Anything less is a line with a shaky hand.
+            let (flat, rise) = (list[0].b[0] - list[0].a[0], (s.b[1] - s.a[1]).abs());
+            let steep = rise.atan2((s.b[0] - s.a[0]).abs()).to_degrees();
+            let (a, b) = (list[0].a, s.b);
+            let corner = crate::geom::seg_dist(s.a[0], s.a[1], a[0], a[1], b[0], b[1]);
+            if flat < 24.0 || rise < 24.0 || steep < 20.0 || corner < 0.08 * (b[0] - a[0]) {
+                return None;
+            }
+            // The stroke itself follows the two parts (a low wave does not).
+            let climb = (s.b[1] - base) / (s.b[0] - s.a[0]);
+            let off: f64 = pts
+                .iter()
+                .map(|q| (q[1] - base - climb * (q[0] - s.a[0]).max(0.0)).abs())
+                .sum();
+            if off / pts.len() as f64 > (0.08 * rise).max(3.0) {
                 return None;
             }
             Signal {
@@ -1006,23 +1054,23 @@ fn straight_line(c: &Ctx) -> Option<Signal> {
     if t_b - t_a < c.unit[0] {
         return None;
     }
-    let (va, vb) = if angle < 8.5 {
+    // How it runs as a whole decides between a constant and a slope, not where the tips happen to be.
+    let n = pts.len() as f64;
+    let mx = pts.iter().map(|p| p[0]).sum::<f64>() / n;
+    let my = pts.iter().map(|p| p[1]).sum::<f64>() / n;
+    let (mut sxx, mut sxy) = (0.0, 0.0);
+    for p in &pts {
+        let ex = p[0] - mx;
+        sxx += ex * ex;
+        sxy += ex * (p[1] - my);
+    }
+    let m = if sxx > 1e-9 { sxy / sxx } else { dy / dx };
+    let (va, vb) = if m.abs().atan().to_degrees() < 8.5 {
         // Horizontal constant: snap to the mean value so a slightly tilted hand stroke becomes exact y = c.
-        let mean_y = pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64;
-        let v = c.v(mean_y);
+        let v = c.v(my);
         (v, v)
     } else {
         // Least-squares fit so landing/lifting tremors at the ends do not skew the slope.
-        let n = pts.len() as f64;
-        let mx = pts.iter().map(|p| p[0]).sum::<f64>() / n;
-        let my = pts.iter().map(|p| p[1]).sum::<f64>() / n;
-        let (mut sxx, mut sxy) = (0.0, 0.0);
-        for p in &pts {
-            let ex = p[0] - mx;
-            sxx += ex * ex;
-            sxy += ex * (p[1] - my);
-        }
-        let m = if sxx > 1e-9 { sxy / sxx } else { dy / dx };
         let ya = my + m * (a[0] - mx);
         let yb = my + m * (b[0] - mx);
         (c.v(ya), c.v(yb))
@@ -1517,5 +1565,248 @@ mod tests {
         assert!(found.is_none_or(|f| helper_line(&tangent, &f, &a, &curves, false, 1.0)));
         // Anything straight with a dashed pen.
         assert!(helper(&beside, true));
+    }
+
+    /// A hand: draws a path (screen points, value upward) with a drift that bends it, tremor and a hook where the pen
+    /// lifts. `shaky` from 0 (ruler) to about 1.5 (in a hurry, on a tablet held in the other hand).
+    struct Hand(u64);
+
+    impl Hand {
+        fn next(&mut self) -> f64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+        fn within(&mut self, a: f64, b: f64) -> f64 {
+            a + (b - a) * self.next()
+        }
+        /// `path`: 0…1 → screen point relative to the origin of the axes.
+        fn draw(
+            &mut self,
+            a: &Axes,
+            zoom: f64,
+            shaky: f64,
+            path: &dyn Fn(f64) -> Point,
+        ) -> Vec<f64> {
+            let len: f64 = (0..200)
+                .map(|i| {
+                    let (p, q) = (path(i as f64 / 200.0), path((i + 1) as f64 / 200.0));
+                    (q[0] - p[0]).hypot(q[1] - p[1])
+                })
+                .sum();
+            let waves: Vec<[f64; 4]> = (0..4)
+                .map(|_| {
+                    let long = self.within(60.0, 420.0);
+                    // A long sway is larger than a short one.
+                    let size = shaky * self.within(0.2, 1.0) * (long / 160.0).min(1.6);
+                    [long, size, self.within(0.0, 6.3), self.within(-0.6, 0.6)]
+                })
+                .collect();
+            let hook = [
+                shaky * self.within(-5.0, 5.0),
+                shaky * self.within(-6.0, 6.0),
+            ];
+            let n = (len / 4.0).ceil().max(8.0) as usize;
+            let [sx, sy] = a.scale();
+            let o = a.origin();
+            let mut out = Vec::new();
+            for i in 0..=n {
+                let u = i as f64 / n as f64;
+                let [mut x, mut y] = path(u);
+                for [long, size, phase, lean] in &waves {
+                    let w = (u * len / long * std::f64::consts::TAU + phase).sin() * size;
+                    y += w;
+                    x += w * lean;
+                }
+                x += shaky * self.within(-0.4, 0.4);
+                y += shaky * self.within(-0.4, 0.4);
+                let end = ((u * len - (len - 9.0)) / 9.0).clamp(0.0, 1.0);
+                x += hook[0] * end;
+                y += hook[1] * end;
+                let q = a.page([o[0] + x / (sx * zoom), o[1] + y / (sy * zoom)]);
+                out.extend([q[0], q[1], 0.5]);
+            }
+            out
+        }
+    }
+
+    /// Makes one stroke of a gesture: a path from 0 to 1.
+    type Draw = dyn Fn(&mut Hand, f64) -> Box<dyn Fn(f64) -> Point>;
+
+    /// What `n` hands make of a gesture: counts per form (`ink` for none).
+    fn tally(n: u64, shaky: [f64; 2], gesture: &Draw) -> std::collections::BTreeMap<String, usize> {
+        let a = axes();
+        let mut out = std::collections::BTreeMap::new();
+        for seed in 1..=n {
+            let mut hand = Hand(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            for _ in 0..4 {
+                hand.next();
+            }
+            let zoom = hand.within(0.8, 2.6);
+            let s = hand.within(shaky[0], shaky[1]);
+            let path = gesture(&mut hand, zoom);
+            let ink = hand.draw(&a, zoom, s, &*path);
+            let name = match recognize(&ink, &a, zoom) {
+                None => "ink".to_owned(),
+                Some(s) if s.form == Form::Line && s.height == 0.0 => "Constant".to_owned(),
+                Some(s) => format!("{:?}{}", s.form, if s.period.is_some() { "~" } else { "" }),
+            };
+            *out.entry(name).or_insert(0) += 1;
+        }
+        out
+    }
+
+    /// In doubt a stroke stays ink: what is recognized must be what was meant, also with an unsteady hand.
+    #[test]
+    fn unsteady_hands_get_what_they_drew_or_keep_their_ink() {
+        let share = |n: &str, allowed: &[&str], least: f64| {
+            let g = gestures();
+            let (_, g) = g.iter().find(|(name, _)| *name == n).unwrap();
+            let got = tally(250, [0.0, 1.5], &**g);
+            let of = |names: &[&str]| -> usize { names.iter().filter_map(|k| got.get(*k)).sum() };
+            let wrong = 250 - of(allowed) - of(&["ink"]);
+            assert!(wrong <= 2, "{n}: {got:?}");
+            assert!(of(allowed) as f64 >= least * 250.0, "{n}: {got:?}");
+        };
+        share("flat 0-3 deg", &["Constant"], 0.98);
+        share("sloped 10-20", &["Line"], 0.98);
+        share("sloped 20-45", &["Line"], 0.88);
+        share("sine 1.5-4 waves", &["Sine~"], 0.98);
+        share("low sine", &["Sine~"], 0.8);
+        share("one arch", &[], 0.0);
+        share("flat then ramp", &["Ramp"], 0.95);
+        share("rect pulse", &["Rect"], 0.97);
+        share("decay", &["Exp"], 0.95);
+    }
+
+    #[test]
+    #[ignore = "prints what the recognizer makes of thousands of shaky strokes"]
+    fn hands_report() {
+        for (name, g) in &gestures() {
+            for shaky in [[0.0, 0.5], [0.5, 1.5], [1.5, 2.5]] {
+                println!("{name:18} {shaky:?}: {:?}", tally(2000, shaky, &**g));
+            }
+        }
+    }
+
+    type Gesture = Box<Draw>;
+
+    fn gestures() -> Vec<(&'static str, Gesture)> {
+        // Straight from (x, y) at an angle; lengths in page points times the zoom, as one draws in a chart.
+        fn line(lo: f64, hi: f64) -> Gesture {
+            Box::new(move |h, z| {
+                let len = h.within(110.0, 330.0) * z;
+                let ang = h.within(lo, hi).to_radians() * if h.next() < 0.5 { 1.0 } else { -1.0 };
+                let (x, y) = (h.within(-20.0, 20.0) * z, h.within(-30.0, 60.0) * z);
+                let turn = h.next() < 0.2;
+                Box::new(move |u| {
+                    let u = if turn { 1.0 - u } else { u };
+                    [x + u * len * ang.cos(), y + (u - 0.5) * len * ang.sin()]
+                })
+            })
+        }
+        let list: Vec<(&'static str, Gesture)> = vec![
+            ("flat 0-3 deg", line(0.0, 3.0)),
+            ("tilted 3-8", line(3.0, 8.0)),
+            ("sloped 10-20", line(10.0, 20.0)),
+            ("sloped 20-45", line(20.0, 45.0)),
+            (
+                "bowed line",
+                Box::new(|h, z| {
+                    let (len, bow) = (h.within(140.0, 330.0) * z, h.within(0.03, 0.06));
+                    let ang = h.within(0.0, 30.0).to_radians();
+                    Box::new(move |u| {
+                        let b = 4.0 * u * (1.0 - u) * bow * len;
+                        [
+                            u * len * ang.cos() - b * ang.sin(),
+                            u * len * ang.sin() + b * ang.cos() - 20.0,
+                        ]
+                    })
+                }),
+            ),
+            (
+                "sine 1.5-4 waves",
+                Box::new(|h, z| {
+                    let (len, n) = (h.within(200.0, 330.0) * z, h.within(1.5, 4.0));
+                    let (amp, ph) = (h.within(25.0, 60.0) * z, h.within(0.0, 6.3));
+                    Box::new(move |u| [u * len, amp * (u * n * std::f64::consts::TAU + ph).sin()])
+                }),
+            ),
+            (
+                "low sine",
+                Box::new(|h, z| {
+                    let (len, n) = (h.within(200.0, 330.0) * z, h.within(2.0, 4.0));
+                    let amp = h.within(12.0, 18.0) * z;
+                    Box::new(move |u| [u * len, amp * (u * n * std::f64::consts::TAU).sin()])
+                }),
+            ),
+            (
+                "one arch",
+                Box::new(|h, z| {
+                    let (len, amp) = (h.within(80.0, 200.0) * z, h.within(40.0, 90.0) * z);
+                    Box::new(move |u| [u * len, amp * (u * std::f64::consts::PI).sin()])
+                }),
+            ),
+            (
+                "flat then ramp",
+                Box::new(|h, z| {
+                    let (l1, l2) = (h.within(60.0, 120.0) * z, h.within(80.0, 150.0) * z);
+                    let ang = h.within(30.0, 50.0).to_radians();
+                    Box::new(move |u| {
+                        let d = u * (l1 + l2);
+                        if d < l1 {
+                            [d, 0.0]
+                        } else {
+                            [l1 + (d - l1) * ang.cos(), (d - l1) * ang.sin()]
+                        }
+                    })
+                }),
+            ),
+            (
+                "rect pulse",
+                Box::new(|h, z| {
+                    let (l1, w) = (h.within(30.0, 80.0) * z, h.within(50.0, 120.0) * z);
+                    let hi = h.within(45.0, 90.0) * z;
+                    let lens = [l1, hi, w, hi, l1];
+                    Box::new(move |u| {
+                        let mut d = u * lens.iter().sum::<f64>();
+                        let mut p = [0.0, 0.0];
+                        for (i, dir) in [[1., 0.], [0., 1.], [1., 0.], [0., -1.], [1., 0.]]
+                            .iter()
+                            .enumerate()
+                        {
+                            let s = d.min(lens[i]);
+                            p = [p[0] + dir[0] * s, p[1] + dir[1] * s];
+                            d -= s;
+                        }
+                        p
+                    })
+                }),
+            ),
+            (
+                "triangle pulse",
+                Box::new(|h, z| {
+                    let (w, hi) = (h.within(60.0, 110.0) * z, h.within(50.0, 90.0) * z);
+                    Box::new(move |u| [2.0 * w * u, hi * (1.0 - (2.0 * u - 1.0).abs())])
+                }),
+            ),
+            (
+                "decay",
+                Box::new(|h, z| {
+                    let (len, hi) = (h.within(150.0, 260.0) * z, h.within(60.0, 100.0) * z);
+                    let tau = h.within(0.15, 0.35);
+                    Box::new(move |u| {
+                        if u < 0.25 {
+                            [0.0, hi * u / 0.25]
+                        } else {
+                            let v = (u - 0.25) / 0.75;
+                            [v * len, hi * (-v / tau).exp()]
+                        }
+                    })
+                }),
+            ),
+        ];
+        list
     }
 }

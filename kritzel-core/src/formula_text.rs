@@ -755,17 +755,19 @@ impl Typesetter<'_> {
             }];
             let mut width = w;
             let (mut ascent, mut descent) = (-top, bottom);
+            // Clear of the hooks: a limit that touches one reads as part of the sign.
+            let (right, foot) = (w + 0.12 * s, w * 0.62 + 0.12 * s);
             if let Some(u) = up {
-                let base = top + u.ascent * 0.9;
+                let base = top + u.ascent * 0.72;
                 ascent = ascent.max(-base + u.ascent);
-                width = width.max(w * 0.85 + u.width);
-                items.extend(u.shifted(w * 0.85, base));
+                width = width.max(right + u.width);
+                items.extend(u.shifted(right, base));
             }
             if let Some(l) = lo {
-                let base = bottom - l.descent;
+                let base = bottom + l.ascent * 0.12;
                 descent = descent.max(base + l.descent);
-                width = width.max(w * 0.5 + l.width);
-                items.extend(l.shifted(w * 0.5, base));
+                width = width.max(foot + l.width);
+                items.extend(l.shifted(foot, base));
             }
             return Layout {
                 items,

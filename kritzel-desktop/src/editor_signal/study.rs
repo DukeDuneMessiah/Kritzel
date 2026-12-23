@@ -46,6 +46,7 @@ impl Editor {
             }
             return None;
         }
+        let names = self.names_of(signals);
         let operands: Vec<_> = signals
             .iter()
             .enumerate()
@@ -55,7 +56,7 @@ impl Editor {
         for (pos, &(i, x)) in operands.iter().enumerate() {
             for &(j, y) in &operands[pos + 1..] {
                 let dots = [argb(x.c as u32), argb(y.c as u32)];
-                let hint = format!("x{} + x{}", subscript(i + 1), subscript(j + 1));
+                let hint = format!("{} + {}", names[i], names[j]);
                 if row(ui, "Signale addieren", &hint, &dots) {
                     return Some(TransformMode::Overlay {
                         a: x.id.clone(),
@@ -63,7 +64,7 @@ impl Editor {
                         slide: false,
                     });
                 }
-                let hint = format!("x{}(τ) · x{}(t − τ)", subscript(i + 1), subscript(j + 1));
+                let hint = format!("{}(τ) · {}(t − τ)", names[i], names[j]);
                 if row(ui, "Faltung schrittweise ansehen", &hint, &dots) {
                     return Some(TransformMode::Overlay {
                         a: x.id.clone(),
@@ -84,13 +85,13 @@ impl Editor {
             if !compatible(&axes, &chart.axes) || axes.id() == chart.axes.id() {
                 continue;
             }
+            let theirs = chart_legend::names(&chart.signals, "t");
             for (a, x) in signals.iter().enumerate() {
                 for (b, y) in chart.signals.iter().enumerate() {
                     if !signal_domain::bode_operands(x, y) {
                         continue;
                     }
-                    let name =
-                        format!("x{} → #{} · x{}", subscript(a + 1), i + 1, subscript(b + 1));
+                    let name = format!("{} → #{} · {}", names[a], i + 1, theirs[b]);
                     if row(
                         ui,
                         "Bode mit anderem Diagramm",
@@ -185,7 +186,7 @@ impl Editor {
                 } else {
                     0
                 }];
-                self.edit_chart_quietly(&id, |s| s.study.points.push(p));
+                self.edit_chart(&id, false, |s| s.study.points.push(p));
             }
             self.selection_scene = None;
             self.invalidate_shapes();
@@ -244,7 +245,7 @@ impl Editor {
         s: &Spec,
         k: Kind,
     ) {
-        if k == Kind::Time && !s.x_log {
+        if k == Kind::Time && !s.x_log && s.study.bracket.is_some() {
             let pair = s.bracket_handles();
             let label = pair.map_or_else(
                 || "Δt".into(),
@@ -294,7 +295,7 @@ impl Editor {
             lk,
             title,
         );
-        sel_bar::menu(&resp, |ui| {
+        sel_bar::menu_sized(&resp, 340., |ui| {
             ui.set_min_width(270.);
             let pts = &s.study.points;
             let row = |ui: &mut Ui, name: &str, hint: &str| {

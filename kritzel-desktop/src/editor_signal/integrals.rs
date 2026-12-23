@@ -38,6 +38,26 @@ fn button(ui: &mut Ui, lk: sel_bar::Look, label: String, on: bool, tip: &str) ->
     )
 }
 
+/// The 3D integrals as rows of a menu.
+pub(super) fn model_rows(ui: &mut Ui, th: &Theme, separate: bool) -> Option<Integral> {
+    super::super::pointer::menu_caption(
+        ui,
+        th,
+        if separate {
+            "3D-Integral daneben einfügen"
+        } else {
+            "Leeres Diagramm in 3D-Integral umwandeln"
+        },
+    );
+    let mut pick = None;
+    for (kind, title, hint) in MODELS {
+        if crate::widgets::detail_row(ui, th, title, hint, &[], false, true).clicked() {
+            pick = Some(kind);
+        }
+    }
+    pick
+}
+
 fn models(
     ui: &mut Ui,
     lk: sel_bar::Look,
@@ -51,7 +71,7 @@ fn models(
         .map_or("3D", |m| m.1);
     let resp = button(ui, lk, format!("∬ {} ▾", tx(label)), false, tip);
     let mut pick = None;
-    sel_bar::menu(&resp, |ui| {
+    sel_bar::menu_sized(&resp, 340., |ui| {
         ui.set_min_width(255.);
         super::super::pointer::menu_caption(ui, th, tip);
         for (kind, title, hint) in MODELS {
@@ -94,7 +114,7 @@ impl Editor {
     }
 
     pub(super) fn write_plot(&mut self, id: &str, p: Plot) {
-        self.edit_chart_quietly(id, |s| {
+        self.edit_chart(id, false, |s| {
             s.kind = 1;
             s.integral = Some(p);
             s.sketch = None;
@@ -104,36 +124,23 @@ impl Editor {
         self.invalidate_shapes();
     }
 
-    pub(super) fn integral_insert(
-        &mut self,
-        ui: &mut Ui,
-        lk: sel_bar::Look,
-        th: &Theme,
-        d: &Diagram,
-        separate: bool,
-    ) {
-        let tip = if separate {
-            "3D-Integral daneben einfügen"
+    /// Puts a 3D integral beside chart `d`, or makes the empty chart one (`separate` false).
+    pub(super) fn insert_model(&mut self, d: &Diagram, kind: Integral, separate: bool) {
+        if separate {
+            self.insert_coordinate_system(Some((d.x, d.y + d.h + 16.)));
         } else {
-            "Leeres Diagramm in 3D-Integral umwandeln"
-        };
-        if let Some(kind) = models(ui, lk, th, None, tip) {
-            if separate {
-                self.insert_coordinate_system(Some((d.x, d.y + d.h + 16.)));
-            } else {
-                self.snapshot();
-            }
-            let id = self.sel[0].clone();
-            self.write_plot(
-                &id,
-                Plot {
-                    kind,
-                    ..Plot::default()
-                },
-            );
-            self.signal.integral_tool = None;
-            self.sel_bar = None;
+            self.snapshot();
         }
+        let id = self.sel[0].clone();
+        self.write_plot(
+            &id,
+            Plot {
+                kind,
+                ..Plot::default()
+            },
+        );
+        self.signal.integral_tool = None;
+        self.sel_bar = None;
     }
 
     pub(super) fn plot_mode(&self, id: &str, p: Plot) -> Adjust {
@@ -257,7 +264,7 @@ impl Editor {
                     false,
                     "Höhenfunktion wählen",
                 );
-                sel_bar::menu(&resp, |ui| {
+                sel_bar::menu_sized(&resp, 340., |ui| {
                     ui.set_min_width(225.);
                     for (name, expr) in [
                         ("Sattel", "(x²-y²)/2"),

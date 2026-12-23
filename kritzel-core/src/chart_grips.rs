@@ -67,6 +67,40 @@ pub fn axis_ends(axes: &Axes) -> [(AxisEnd, Point); 4] {
     ]
 }
 
+/// How far (screen points) the handle of an axis end sits beyond it, clear of the arrow tip, the number and the name.
+pub const AXIS_OUT: f64 = 15.0;
+
+/// [`AXIS_OUT`], and more at the ends without an arrow where the last number stands right at the end.
+fn distance(axes: &Axes, end: AxisEnd, px: f64) -> f64 {
+    let spec = &axes.geo().spec;
+    let size = diagram::eff_size(axes.geo()) / px.max(1e-9);
+    let (x0, _) = axes.x_range();
+    AXIS_OUT
+        + match end {
+            _ if spec.grid == 3 => 0.0,
+            // The number is centered below the end; the one of the other axis' crossing stands left of it.
+            AxisEnd::XMin if spec.hide_x_nums => 0.0,
+            AxisEnd::XMin if (axes.origin()[0] - x0).abs() < 1e-9 => size * 0.6,
+            AxisEnd::XMin => size * 0.3 * format!("{x0}").chars().take(6).count() as f64,
+            AxisEnd::YMin if !spec.hide_y_nums => 10.0,
+            _ => 0.0,
+        }
+}
+
+/// Where the handle of an axis end is: beyond the end, in the direction of the axis.
+fn beyond(axes: &Axes, end: AxisEnd, at: Point, px: f64) -> Point {
+    let ends = axis_ends(axes);
+    let other = match end {
+        AxisEnd::XMax => ends[1].1,
+        AxisEnd::XMin => ends[0].1,
+        AxisEnd::YMax => ends[3].1,
+        AxisEnd::YMin => ends[2].1,
+    };
+    let (dx, dy) = (at[0] - other[0], at[1] - other[1]);
+    let k = distance(axes, end, px) * px / dx.hypot(dy).max(1e-9);
+    [at[0] + dx * k, at[1] + dy * k]
+}
+
 /// Every handle with its page position. `px`: page points per screen point.
 pub fn grips(axes: &Axes, px: f64) -> Vec<(ChartGrip, Point)> {
     let g = axes.geo();
@@ -75,7 +109,7 @@ pub fn grips(axes: &Axes, px: f64) -> Vec<(ChartGrip, Point)> {
         (ChartGrip::Move, [g.x - out, g.y - out]),
         (ChartGrip::Resize, [g.x + g.w + out, g.y + g.h + out]),
     ];
-    list.extend(axis_ends(axes).map(|(end, p)| (ChartGrip::Axis(end), p)));
+    list.extend(axis_ends(axes).map(|(end, p)| (ChartGrip::Axis(end), beyond(axes, end, p, px))));
     list
 }
 
@@ -86,21 +120,21 @@ pub fn grip_at(axes: &Axes, p: Point, px: f64, reach: f64) -> Option<ChartGrip> 
     let px = px.max(1e-9);
     let origin = axes.page(axes.origin());
     // From an end toward the origin along the axis: at most AXIS_GRAB_LEN screen points, never past the middle.
-    let inward = |at: Point| -> Point {
+    let inward = |end: AxisEnd, at: Point| -> Point {
         let (dx, dy) = (origin[0] - at[0], origin[1] - at[1]);
         let len = dx.hypot(dy);
         if len < 1e-9 {
             return at;
         }
-        let take = (AXIS_GRAB_LEN * px).min(len * 0.5);
+        let take = ((distance(axes, end, px) + AXIS_GRAB_LEN) * px).min(len * 0.5);
         [at[0] + dx / len * take, at[1] + dy / len * take]
     };
     grips(axes, px)
         .into_iter()
         .filter_map(|(grip, at)| {
             let d = match grip {
-                ChartGrip::Axis(_) => {
-                    let inner = inward(at);
+                ChartGrip::Axis(end) => {
+                    let inner = inward(end, at);
                     crate::geom::seg_dist(p[0], p[1], at[0], at[1], inner[0], inner[1]) / px
                 }
                 _ => (p[0] - at[0]).hypot(p[1] - at[1]) / px,

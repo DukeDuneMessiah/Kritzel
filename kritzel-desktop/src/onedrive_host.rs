@@ -848,6 +848,8 @@ fn make_pdf(path: &Path, id: &str, data: &Path, pdf: &PdfSync) -> PdfOutcome {
             }
         }
     }
+    let glyphs = kritzel_core::diagram::Glyphs::from_json(&pdf.glyph_json);
+    kritzel_core::chart_legend::refresh_notebook(&mut file, &glyphs, &|w| crate::i18n::tx(w));
     let pages: Vec<usize> = (0..file.meta.pages.len()).collect();
     let mut options = pdf.options.clone();
     options.vector = true;
@@ -877,7 +879,7 @@ fn make_pdf(path: &Path, id: &str, data: &Path, pdf: &PdfSync) -> PdfOutcome {
             fonts: Some(crate::text_render::pdf_fonts()),
             covers: options.covers,
             comments: options.comments,
-            glyphs: Some(kritzel_core::diagram::Glyphs::from_json(&pdf.glyph_json)),
+            glyphs: Some(glyphs),
         },
     ) {
         Ok(bytes) => PdfOutcome::Made(bytes),

@@ -56,6 +56,8 @@ pub struct FlatStroke {
     /// RGBA. A highlighter's color is opaque; the target format applies its own transparency.
     pub color: [u8; 4],
     pub tool: Tool,
+    /// Line style like [`crate::model::Stroke::d`] (the unit circle of a z-plane is dashed).
+    pub dash: Option<i64>,
 }
 
 impl FlatStroke {
@@ -432,6 +434,7 @@ fn flat_stroke(s: &crate::model::Stroke, (dx, dy): (f64, f64)) -> Option<FlatStr
         points,
         color: opaque_if_marker(units::rgba(s.c), tool),
         tool,
+        dash: s.d,
     })
 }
 
@@ -475,6 +478,7 @@ fn flatten_element<'a>(
                         points: path.iter().map(|p| [p[0] + dx, p[1] + dy]).collect(),
                         color: opaque_if_marker(units::rgba(s.c), tool),
                         tool,
+                        dash: s.d,
                     }));
                 }
             }
@@ -582,10 +586,22 @@ fn flatten_element<'a>(
             Mode::Convert => {
                 used.insert((Content::Charts, true));
                 let geo = crate::diagram::Geo::from_element(d);
-                for s in crate::diagram::build(&geo, glyphs) {
-                    if let Some(stroke) = flat_stroke(&s, offset) {
+                // Printed letters are areas; a format without shapes gets them as handwriting.
+                let drawing = if decide(Content::Shapes) == Mode::Native {
+                    crate::diagram::draw(&geo, glyphs)
+                } else {
+                    crate::diagram::build(&geo, glyphs).into()
+                };
+                for s in &drawing.strokes {
+                    if let Some(stroke) = flat_stroke(s, offset) {
                         items.push(Item::Stroke(stroke));
                     }
+                }
+                for text in &drawing.print {
+                    items.push(Item::Shape(moved_shape(
+                        &text.shape(geo.id.clone()),
+                        offset,
+                    )));
                 }
             }
             Mode::Drop => {

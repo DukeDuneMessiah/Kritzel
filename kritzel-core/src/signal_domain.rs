@@ -5,8 +5,8 @@
 //! with nonsense axes, and an exponential cannot be inserted into a z-plane.
 
 use crate::diagram::{Axis, ChartRole, Spec};
-use crate::signal::{Axes, Form, Signal};
-use std::f64::consts::{FRAC_PI_2, PI};
+use crate::signal::{self, Axes, Form, Signal};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// The kind of a coordinate system as the user picks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,7 +187,12 @@ impl Kind {
     pub fn takes_equation(self) -> bool {
         matches!(
             self,
-            Kind::Time | Kind::Function | Kind::Spectrum | Kind::SpectrumFree | Kind::SpectrumNorm
+            Kind::Time
+                | Kind::Function
+                | Kind::Sequence
+                | Kind::Spectrum
+                | Kind::SpectrumFree
+                | Kind::SpectrumNorm
         )
     }
 
@@ -220,6 +225,15 @@ pub fn can_switch(from: &Spec, to: Kind, has_content: bool) -> bool {
 /// where they are), otherwise the preset is taken. Look (hand-drawn, color) is kept by the caller.
 pub fn switched(from: &Spec, to: Kind) -> Spec {
     let mut next = to.spec();
+    // The lettering and the formulas beside it stay as the user has them.
+    next.print = from.print;
+    next.transparent = from.transparent;
+    next.label_size = from.label_size;
+    next.formulas = from.formulas;
+    next.formulas_at = from.formulas_at;
+    next.formulas_auto = from.formulas_auto;
+    next.formulas_size = from.formulas_size;
+    next.formula_pairs = from.formula_pairs;
     if Kind::of(from).family() == to.family() {
         next.x = from.x;
         next.y = from.y;
@@ -338,10 +352,19 @@ pub fn bode_operands(input: &crate::model::Shape, output: &crate::model::Shape) 
     if x.form == Form::Discrete || y.form == Form::Discrete {
         return false;
     }
-    if x.from.is_none()
-        && x.to.is_none()
-        && (x.form == Form::Sine || (x.form == Form::Line && x.height == 0.))
-    {
+    // Something that has always been going on is no answer to anything: a line or formula that is not zero long
+    // before t = 0 says nothing about a system.
+    let ongoing = |sig: &Signal, shape: &crate::model::Shape| match sig.form {
+        Form::Line => sig.from.is_none() && sig.to.is_none(),
+        Form::Equation => crate::signal::equation(shape)
+            .and_then(crate::plot_expression::Expression::parse)
+            .is_none_or(|e| (1..=24).any(|k| e.at(-f64::from(k) * 1.37, 0.).abs() > 1e-6)),
+        _ => false,
+    };
+    if ongoing(&x, input) || ongoing(&y, output) {
+        return false;
+    }
+    if x.from.is_none() && x.to.is_none() && x.form == Form::Sine {
         return false;
     }
     !(x.period.is_some() && y.period.is_some())
@@ -357,6 +380,14 @@ pub enum Suggestion {
     PhasorTransfer(usize, usize),
     /// A transform of the menu.
     Transform(Transform),
+    /// `x₁ ∗ x₂` of two sequences (indices).
+    Convolve(usize, usize),
+    /// `H(z) = Y(z)/X(z)` of two sequences (indices of input and output).
+    System(usize, usize),
+    /// A sequence of impulses → `X(z)` with its poles and zeros in the unit circle.
+    ZTransform(usize),
+    /// A signal that starts at t = 0 → `X(s)` with its poles.
+    Laplace(usize),
 }
 
 /// What the user most likely wants next with these signals of a chart, best first, at most two: sines of one
@@ -406,9 +437,25 @@ pub fn suggest(spec: &Spec, shapes: &[&crate::model::Shape]) -> Vec<Suggestion> 
                     out.push(Suggestion::Phasors(vec![0]));
                 }
                 offer(Transform::Spectrum, &mut out);
+                if let [one] = shapes {
+                    if crate::solution::has_laplace(one) {
+                        out.push(Suggestion::Laplace(0));
+                    }
+                }
             }
         }
-        Kind::Sequence => offer(Transform::Spectrum, &mut out),
+        Kind::Sequence => {
+            let finite = |s: &crate::model::Shape| crate::solution::z_plane(s, "x").is_some();
+            match shapes {
+                [a, b, ..] if finite(a) && finite(b) => {
+                    out.push(Suggestion::Convolve(0, 1));
+                    out.push(Suggestion::System(0, 1));
+                }
+                [a] if finite(a) => out.push(Suggestion::ZTransform(0)),
+                _ => {}
+            }
+            offer(Transform::Spectrum, &mut out);
+        }
         Kind::Spectrum | Kind::SpectrumFree | Kind::SpectrumNorm => {
             offer(Transform::Inverse, &mut out)
         }
@@ -466,6 +513,127 @@ pub enum WaveAxis {
     Seconds,
     /// As drawn: one period is two units.
     Plain,
+    /// k of a sequence, eight samples per period.
+    Samples,
+}
+
+/// One way to read a sketch as a chart: a tile of the offer after drawing (user feedback 2026-12-22: one tap on a
+/// picture of the result instead of two questions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub kind: Kind,
+    /// The x axis of a drawn periodic wave.
+    pub axis: Option<WaveAxis>,
+    /// Numbers at the axes and the formula beside the chart; else bare axes for a sketch.
+    pub numbers: bool,
+}
+
+impl Reading {
+    pub const fn new(kind: Kind, axis: Option<WaveAxis>) -> Self {
+        Reading {
+            kind,
+            axis,
+            numbers: true,
+        }
+    }
+
+    const fn bare(axis: Option<WaveAxis>) -> Self {
+        Reading {
+            kind: Kind::Time,
+            axis,
+            numbers: false,
+        }
+    }
+
+    /// The tiles for a drawn wave.
+    pub const WAVE: [Reading; 6] = [
+        Reading::new(Kind::Time, Some(WaveAxis::Seconds)),
+        Reading::new(Kind::Time, Some(WaveAxis::Angle)),
+        Reading::new(Kind::Time, Some(WaveAxis::Mains)),
+        Reading::new(Kind::Function, Some(WaveAxis::Angle)),
+        Reading::new(Kind::Sequence, Some(WaveAxis::Samples)),
+        Reading::bare(Some(WaveAxis::Plain)),
+    ];
+
+    /// The tiles for every other sketch (drawn axes, a pulse).
+    pub const SKETCH: [Reading; 6] = [
+        Reading::new(Kind::Time, None),
+        Reading::new(Kind::Function, None),
+        Reading::new(Kind::Sequence, None),
+        Reading::new(Kind::Spectrum, None),
+        Reading::new(Kind::SpectrumNorm, None),
+        Reading::bare(None),
+    ];
+
+    /// Caption of its tile (German).
+    pub fn label(self) -> &'static str {
+        match (self.kind, self.axis) {
+            _ if !self.numbers => "ohne Zahlen",
+            (_, Some(WaveAxis::Seconds)) => "Sekunden",
+            (Kind::Time, Some(WaveAxis::Angle)) => "Winkel in π",
+            (_, Some(WaveAxis::Mains)) => "Netz 50 Hz",
+            (Kind::Function, _) => "Funktion f(x)",
+            (Kind::Sequence, _) => "Folge x[k]",
+            (Kind::Spectrum, _) => "Spektrum X(f)",
+            (Kind::SpectrumNorm, _) => "Spektrum X(Ω)",
+            _ => "Zeit x(t)",
+        }
+    }
+
+    /// What it gives (German), its tooltip.
+    pub fn hint(self) -> &'static str {
+        match self.axis {
+            _ if !self.numbers => "Nur die Achsen, ohne Zahlen und Formel",
+            Some(axis) => axis.hint(self.kind),
+            None => self.kind.hint(),
+        }
+    }
+
+    /// The numbers under one and two periods of the wave on its tile.
+    pub fn ticks(self) -> [&'static str; 2] {
+        match self.axis {
+            _ if !self.numbers => ["", ""],
+            Some(WaveAxis::Seconds) => ["1", "2"],
+            Some(WaveAxis::Mains) => ["20", "40"],
+            Some(WaveAxis::Samples) => ["8", "16"],
+            Some(WaveAxis::Angle) => ["2π", "4π"],
+            _ => ["2", "4"],
+        }
+    }
+
+    /// Leaves out the numbers and the formula, when chosen.
+    pub fn dress(self, spec: &mut Spec) {
+        if !self.numbers {
+            spec.hide_x_nums = true;
+            spec.hide_y_nums = true;
+            spec.formulas = false;
+        }
+    }
+}
+
+/// The rule of a sampled sine over k (`1,5·sin(π/4·(k−2))`), as one would type it for a sequence.
+pub fn sine_rule(sig: &Signal) -> Option<String> {
+    let period = sig.period.filter(|p| *p > 1e-9)?;
+    let height = signal::format_value(sig.height);
+    let factor = match height.as_str() {
+        "1" => String::new(),
+        "−1" | "-1" => "−".into(),
+        _ => format!("{height}·"),
+    };
+    let base = signal::format_value(sig.base);
+    let base = match base.strip_prefix(['−', '-']) {
+        Some(v) => format!(" − {v}"),
+        None if base == "0" => String::new(),
+        None => format!(" + {base}"),
+    };
+    let omega = crate::diagram::format_pi(TAU / period, FRAC_PI_2);
+    let shift = signal::format_value(sig.t0);
+    let k = match shift.strip_prefix(['−', '-']) {
+        _ if shift == "0" => "k".to_string(),
+        Some(v) => format!("(k + {v})"),
+        None => format!("(k − {shift})"),
+    };
+    Some(format!("{factor}sin({omega}·{k}){base}"))
 }
 
 impl WaveAxis {
@@ -496,6 +664,7 @@ impl WaveAxis {
             WaveAxis::Mains => "t in ms · 50 Hz",
             WaveAxis::Seconds => "t in s · T = 1 s",
             WaveAxis::Plain => "ohne Einheit",
+            WaveAxis::Samples => "k = 0, 1, 2 …",
         }
     }
 
@@ -509,6 +678,7 @@ impl WaveAxis {
             WaveAxis::Mains => "Periode 20 ms (Netz, 50 Hz), Achse t/ms",
             WaveAxis::Seconds => "Periode 1 s, Achse t/s",
             WaveAxis::Plain => "Periode 2, Achse ohne Einheit",
+            WaveAxis::Samples => "Abgetastet: 8 Werte pro Periode, Achse k",
         }
     }
 
@@ -519,6 +689,7 @@ impl WaveAxis {
             WaveAxis::Mains => (20.0, 5.0),
             WaveAxis::Seconds => (1.0, 0.25),
             WaveAxis::Plain => (2.0, 0.5),
+            WaveAxis::Samples => (8.0, 2.0),
         }
     }
 
@@ -530,14 +701,22 @@ impl WaveAxis {
             (WaveAxis::Mains, _) => "t/ms",
             (WaveAxis::Seconds, _) => "t/s",
             (WaveAxis::Plain, _) => "t",
+            (WaveAxis::Samples, _) => "k",
         }
     }
 }
 
 /// The chart and signal of a drawn periodic wave on the chosen x axis (`WaveAxis`): the axis is stretched so one
 /// period becomes the axis' period, starts and ends on whole ticks and gets the matching names; on the angle axis the
-/// phase snaps to 15°. `Plain` keeps the drawn numbers. Returns the new spec and signal.
-pub fn wave_axis(spec: &Spec, sig: Signal, kind: Kind, axis: WaveAxis) -> (Spec, Signal) {
+/// phase snaps to 15°. `Plain` keeps the drawn numbers. `width` is the length of the axis in page points: the ticks
+/// stand far enough apart for their numbers. Returns the new spec and signal.
+pub fn wave_axis(
+    spec: &Spec,
+    sig: Signal,
+    kind: Kind,
+    axis: WaveAxis,
+    width: f64,
+) -> (Spec, Signal) {
     let (mut next, scale) = offer_spec(spec, kind);
     let sig = scaled(sig, scale);
     let Some(period) = sig.period.filter(|p| *p > 0.0 && p.is_finite()) else {
@@ -549,16 +728,23 @@ pub fn wave_axis(spec: &Spec, sig: Signal, kind: Kind, axis: WaveAxis) -> (Spec,
     let (target, step) = axis.period_and_step();
     let factor = target / period;
     next.x = Axis {
-        min: (next.x.min * factor / step).floor() * step,
-        max: (next.x.max * factor / step).ceil() * step,
+        min: (next.x.min * factor / step + 1e-6).floor() * step,
+        max: (next.x.max * factor / step - 1e-6).ceil() * step,
         step,
     };
     next.x_pi = axis == WaveAxis::Angle;
+    let length = (next.x.max - next.x.min).max(1e-9);
+    let room = next.label_size * 2.8;
+    while next.x.step * width / length < room && next.x.step < length / 2.0 {
+        next.x.step *= 2.0;
+    }
     next.x_name = axis.x_name(kind).into();
     let mut sig = scaled(sig, factor);
     if axis == WaveAxis::Angle {
         let snap = target / 24.0;
         sig.t0 = ((sig.t0 / snap).round() * snap).rem_euclid(target);
+    } else if axis == WaveAxis::Samples {
+        sig.t0 = sig.t0.round().rem_euclid(target);
     }
     (next, sig)
 }
@@ -866,7 +1052,7 @@ mod tests {
             from: None,
             to: None,
         };
-        let (angle, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Angle);
+        let (angle, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Angle, 400.);
         assert!(angle.x_pi && angle.x_name == "ωt");
         assert!((s.period.unwrap() - 2.0 * PI).abs() < 1e-12);
         assert!((angle.x.step - FRAC_PI_2).abs() < 1e-12);
@@ -878,11 +1064,11 @@ mod tests {
             Kind::Time,
             "a π axis over ωt is still a time signal"
         );
-        let (mains, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Mains);
+        let (mains, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Mains, 400.);
         assert_eq!((mains.x_name.as_str(), mains.x.step), ("t/ms", 5.0));
         assert!((s.period.unwrap() - 20.0).abs() < 1e-9);
         assert_eq!(Kind::of(&mains), Kind::Time);
-        let (f, s) = wave_axis(&spec, sig, Kind::Function, WaveAxis::Angle);
+        let (f, s) = wave_axis(&spec, sig, Kind::Function, WaveAxis::Angle, 400.);
         assert!(f.x_pi && f.x_name == "x" && f.y_name == "y");
         assert_eq!(
             Kind::of(&f),
@@ -890,7 +1076,7 @@ mod tests {
             "y = sin(x) with x in π is a function"
         );
         assert!((s.period.unwrap() - 2.0 * PI).abs() < 1e-12);
-        let (plain, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Plain);
+        let (plain, s) = wave_axis(&spec, sig, Kind::Time, WaveAxis::Plain, 400.);
         assert_eq!((plain.x, s), (spec.x, sig));
     }
 

@@ -74,6 +74,10 @@ impl Editor {
                     continue;
                 }
             }
+            if self.formula_sample(ui, s, &cx) {
+                newest = Some(Instant::now());
+                continue;
+            }
             if self
                 .signal_owner()
                 .is_some_and(|owner| owner != s.src || s.phase == Phase::Down)
@@ -226,6 +230,7 @@ impl Editor {
             && !self.card_rects.iter().any(|r| r.contains(pos))
             && !self.sel_bar.is_some_and(|b| b.contains(pos))
             && !self.signal.pad.is_some_and(|r| r.contains(pos))
+            && !self.signal.strip.is_some_and(|r| r.contains(pos))
             && !self.signal.panels.iter().any(|(_, r)| r.contains(pos))
             && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
             && !self.study.tape_bar.is_some_and(|bar| bar.contains(pos))
@@ -259,6 +264,7 @@ impl Editor {
         let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
         // A lost mouse release must not take the next pen's move and lift.
         self.pointer.rect = None;
+        self.cancel_formula_work();
         self.angle_confirmation = None;
         self.signal.offer = None;
         self.cancel_signal_entry();

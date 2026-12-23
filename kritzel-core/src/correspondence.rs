@@ -39,6 +39,36 @@ impl Table {
 pub fn row(shape: &Shape, name: &str) -> Option<(Table, String)> {
     let sig = Signal::of(shape)?;
     let big = capital(name);
+    if crate::impulses::over_time(shape) {
+        // One term per impulse: `X(s) = 2 + 3·e^(−s)`.
+        let stems = crate::impulses::of(shape)?;
+        let ahead = stems.iter().any(|p| p[0] < -1e-9);
+        if stems.is_empty() || stems.len() > 6 {
+            return None;
+        }
+        let terms: Vec<String> = stems
+            .iter()
+            .enumerate()
+            .map(|(i, &[t, w])| {
+                let size = if i > 0 { w.abs() } else { w };
+                let term = if ahead {
+                    format!("{}{}", factor(size), fourier_shift(t))
+                } else {
+                    top(size, t)
+                };
+                match i {
+                    0 => term,
+                    _ => format!(" {} {term}", sign(w)),
+                }
+            })
+            .collect();
+        let body = terms.concat();
+        return Some(if ahead {
+            (Table::Fourier, format!("{big}(f) = {body}"))
+        } else {
+            (Table::Laplace, format!("{big}(s) = {body}"))
+        });
+    }
     if sig.form == Form::Discrete {
         let stems: Vec<[f64; 2]> = signal::discrete_stems(shape)
             .into_iter()

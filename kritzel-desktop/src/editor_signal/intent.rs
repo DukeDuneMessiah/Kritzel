@@ -1,14 +1,19 @@
 //! Decisions that need an explicit tap. The existing face is the on-page preview.
 //! A scope change belongs to the same recognition undo step.
 use super::*;
-use crate::widgets::{Kind as Button, button};
+use crate::widgets::chip;
 use kritzel_core::signal_region::boundaries;
 
 pub(super) struct Question {
     page: String,
     undo: usize,
     chart: String,
+    look: Option<AreaLook>,
     prompt: Prompt,
+    /// Asked about an area selected later, not about a hatching just drawn: an answer is an undo step of its own.
+    later: bool,
+    /// Where the hatching itself ends, when the face goes on far beyond it.
+    pub(super) here: [Option<f64>; 2],
 }
 
 enum Prompt {
@@ -20,7 +25,6 @@ enum Prompt {
         style: Shade,
         full_face: bool,
     },
-    Measure([String; 2]),
 }
 
 #[derive(Debug, PartialEq)]
@@ -28,11 +32,19 @@ pub(super) enum Answer {
     Face,
     Ink,
     Shade(String, Option<(f64, f64)>),
-    Measure(Option<[f64; 2]>),
-    Close,
+    /// Only as far as the hatching itself goes.
+    Here,
+}
+
+impl Question {
+    /// Asked about what was just drawn (not about an area selected later).
+    pub(super) fn is_fresh(&self) -> bool {
+        !self.later
+    }
 }
 
 impl Editor {
+    #[cfg(test)]
     pub(in crate::editor) fn chart_question_open(&self) -> bool {
         self.signal.question.is_some()
     }
@@ -43,6 +55,8 @@ impl Editor {
         face: Option<String>,
         sources: Vec<String>,
         stroke: &kritzel_core::model::Stroke,
+        look: Option<AreaLook>,
+        color: i64,
     ) {
         if sources.is_empty() {
             return;
@@ -86,11 +100,14 @@ impl Editor {
             page: self.page_ref().id.clone(),
             undo: self.undo.len(),
             chart: axes.id().into(),
+            look,
+            later: false,
+            here: [None; 2],
             prompt: Prompt::Fill {
                 face,
                 sources,
                 interval: (a, b),
-                color: stroke.c,
+                color: color | 0xFF00_0000,
                 style,
                 full_face,
             },
@@ -108,8 +125,9 @@ impl Editor {
         })
     }
 
+    /// Opens the length of the Δt bracket for typing, on the bracket itself.
     pub(super) fn edit_bracket(&mut self, id: String) -> bool {
-        let Some(pair) = self.elements().iter().find_map(|e| match e {
+        let Some([a, b]) = self.elements().iter().find_map(|e| match e {
             Element::Diagram(d) if d.id == id && !e.locked() => Spec::from_map(&d.s).study.bracket,
             _ => None,
         }) else {
@@ -117,13 +135,94 @@ impl Editor {
         };
         self.sel = vec![id.clone()];
         self.sel_bar = None;
+        self.enter_value(&id, Field::Bracket, signal::format_value((b - a).abs()));
+        if let Some(e) = self.signal.entry.as_mut() {
+            e.panel = Some(id);
+        }
+        true
+    }
+
+    /// A typed length keeps the left end of the bracket where it is. One that does not fit changes nothing.
+    pub(super) fn save_duration(&mut self, chart: &str, text: &str) -> bool {
+        let Some(c) = self
+            .chart_cache()
+            .iter()
+            .find(|c| c.axes.id() == chart)
+            .cloned()
+        else {
+            return false;
+        };
+        let (Some([a, b]), Some(length)) = (c.axes.geo().spec.study.bracket, number_value(text))
+        else {
+            return false;
+        };
+        let (start, (lo, hi)) = (a.min(b), c.axes.x_range());
+        let end = start + length;
+        if !(length > 0. && start >= lo - 1e-9 && end <= hi + 1e-9) {
+            self.signal.reason = Some("So lang ist die Achse nicht.");
+            return false;
+        }
+        self.edit_chart(chart, true, |s| s.study.bracket = Some([start, end]));
+        true
+    }
+
+    /// An area that is selected gets the same choices as right after hatching it.
+    pub(super) fn ask_selected_area(&mut self) {
+        let [id] = self.sel.as_slice() else {
+            self.signal.asked_area = None;
+            return;
+        };
+        if self.signal.asked_area.as_ref() == Some(id) {
+            return;
+        }
+        let id = id.clone();
+        self.signal.asked_area = None;
+        let found = self.chart_cache().iter().find_map(|c| {
+            let area = c.areas.iter().find(|a| a.id == id)?;
+            let info = area.extra.get("area")?;
+            let sources: Vec<String> = c
+                .signals
+                .iter()
+                .filter(|s| boundaries(info).any(|n| n == s.id))
+                .map(|s| s.id.clone())
+                .collect();
+            let interval = (info["a"].as_f64()?, info["b"].as_f64()?);
+            let color = area.f.unwrap_or(area.c) | 0xFF00_0000;
+            Some((c.axes.id().to_owned(), sources, interval, color))
+        });
+        let Some((chart, sources, interval, color)) = found else {
+            return;
+        };
+        self.signal.asked_area = Some(id.clone());
         self.signal.question = Some(Question {
             page: self.page_ref().id.clone(),
             undo: self.undo.len(),
-            chart: id,
-            prompt: Prompt::Measure(pair.map(|v| v.to_string())),
+            chart,
+            look: Some(self.area_look(&id)),
+            later: true,
+            here: [None; 2],
+            prompt: Prompt::Fill {
+                face: Some(id),
+                sources,
+                interval,
+                color: color as u32 as i32 as i64,
+                style: Shade::Solid,
+                full_face: false,
+            },
         });
-        true
+    }
+
+    fn area_look(&self, id: &str) -> AreaLook {
+        use kritzel_core::sketch::{FillStyle, Sketch};
+        let Some(Element::Shape(s)) = self.elements().iter().find(|e| e.id() == Some(id)) else {
+            return AreaLook::Smooth;
+        };
+        match Sketch::of(s).map(|k| k.fill) {
+            Some(FillStyle::Cross) => AreaLook::Cross,
+            Some(_) => AreaLook::Hatch,
+            None if s.f.is_some_and(|f| (f >> 24) & 0xff == 0x38) => AreaLook::Highlighter,
+            None => AreaLook::Smooth,
+        }
     }
 
     pub(super) fn answer_chart(&mut self, answer: Answer) {
@@ -133,9 +232,23 @@ impl Editor {
         if self.read_only || q.page != self.page_ref().id || q.undo != self.undo.len() {
             return;
         }
+        if q.later && answer != Answer::Ink {
+            self.snapshot();
+        }
         match (q.prompt, answer) {
+            (Prompt::Fill { face: Some(id), .. }, Answer::Here) => {
+                for e in self.elements_mut() {
+                    if let Element::Shape(s) = e
+                        && s.id == id
+                        && let Some(area) = s.extra.get_mut("area")
+                    {
+                        kritzel_core::signal_region::set_limits(area, q.here);
+                    }
+                }
+                self.refit_chart_areas(&q.chart);
+                self.dirty = true;
+            }
             (Prompt::Fill { .. }, Answer::Ink) => {
-                self.signal.area_offer = None;
                 self.do_undo();
             }
             (
@@ -159,9 +272,6 @@ impl Editor {
                 {
                     signal::set_shade(s, &axes, Shade::None, None);
                     self.invalidate_shapes();
-                }
-                if let Some(o) = &mut self.signal.area_offer {
-                    o.until = now_ms() as u64 + OFFER_MS;
                 }
             }
             (
@@ -202,191 +312,177 @@ impl Editor {
                         || !boundaries(area).any(|n| n == id)
                         || boundaries(area).any(|n| n != id)
                 });
-                self.signal.area_offer = None;
                 self.selection_scene = None;
                 self.dirty = true;
-                self.invalidate_shapes();
-            }
-            (Prompt::Measure(_), Answer::Measure(pair)) => {
-                self.snapshot();
-                self.edit_chart_quietly(&q.chart, |s| s.study.bracket = pair);
                 self.invalidate_shapes();
             }
             _ => {}
         }
     }
 
-    pub(in crate::editor) fn chart_question_ui(&mut self, ui: &Ui, th: &Theme, icons: &mut Icons) {
+    pub(super) fn expire_chart_controls(&mut self) {
+        if self.signal.question.as_ref().is_some_and(|q| {
+            self.read_only || q.page != self.page_ref().id || q.undo != self.undo.len()
+        }) {
+            self.signal.question = None;
+        }
+    }
+
+    /// How far a hatching reaches and how it looks. The area itself already shows the answer that is lit.
+    pub(super) fn fill_choices(&mut self, ui: &mut Ui, th: &Theme) {
         let Some(mut q) = self.signal.question.take() else {
             return;
         };
-        if self.read_only || q.page != self.page_ref().id || q.undo != self.undo.len() {
-            return;
-        }
         let Some(chart) = self.chart_cache().iter().find(|c| c.axes.id() == q.chart) else {
             return;
         };
+        let var = chart_legend::variable(&chart.axes.geo().spec);
+        let paper = th.surface;
+        // What reaches further: the whole of each curve the area touches.
+        let Prompt::Fill {
+            face,
+            sources,
+            interval,
+            full_face,
+            ..
+        } = &q.prompt;
         let mut answer = None;
-        let modal = crate::material::card(
-            ui.ctx(),
-            th,
-            egui::Id::unique(("chart_question", &q.chart)),
-            390.,
-            |ui| match &mut q.prompt {
-                Prompt::Measure(text) => {
-                    crate::material::card_title(
-                        ui,
-                        th,
-                        "Zeitintervall Δt",
-                        Some("Ziehe die Enden der Messklammer oder gib die Grenzen ein."),
+        let mut restyle = None;
+        let one = sources.len() == 1;
+        let names = chart_legend::names(&chart.signals, var);
+        let wide = |id: &String| {
+            let (i, shape) = chart
+                .signals
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.id == *id)?;
+            let sig = Signal::of(shape)?;
+            let name = names[i].clone();
+            let (a, b) = sig.visible_span(&chart.axes, Some(*interval));
+            Some((name, argb(shape.c as u32), a, b))
+        };
+        if face.is_some() {
+            if !*full_face && chip(ui, th, true, "Nur diese").clicked() {
+                answer = Some(Answer::Face);
+            }
+        } else if let Some((id, (_, _, a, b))) = sources
+            .first()
+            .and_then(|id| Some((id, wide(id)?)))
+            .filter(|(_, (_, _, a, b))| b - a > 1e-5)
+            && chip(ui, th, true, "Nur hier").clicked()
+        {
+            answer = Some(Answer::Shade(id.clone(), Some((a, b))));
+        }
+        if q.here != [None; 2]
+            && chip(ui, th, false, "Nur hier")
+                .on_hover_text(crate::i18n::tx("Nur so weit, wie schraffiert ist"))
+                .clicked()
+        {
+            answer = Some(Answer::Here);
+        }
+        for id in sources {
+            let Some((name, color, _, _)) = wide(id) else {
+                continue;
+            };
+            ui.push_id(id, |ui| {
+                let label = if one {
+                    crate::i18n::tx("Alle")
+                } else {
+                    format!("{} {name}", crate::i18n::tx("Alle von"))
+                };
+                if !one {
+                    let (r, _) = ui.allocate_exact_size(
+                        vec2(10., crate::widgets::row_height()),
+                        Sense::hover(),
                     );
-                    let (lo, hi) = chart.axes.x_range();
-                    let mut pair = [0.; 2];
-                    let mut valid = true;
-                    for (i, v) in text.iter_mut().enumerate() {
-                        crate::widgets::row(ui, |ui| {
-                            ui.label(format!("t{} =", if i == 0 { "₁" } else { "₂" }));
-                            crate::widgets::text_field(ui, th, v, "", 145.);
-                        });
-                        if let Some(n) = number_value(v).filter(|n| (lo..=hi).contains(n)) {
-                            pair[i] = n;
-                        } else {
-                            valid = false;
-                        }
-                    }
-                    valid &= pair[0] < pair[1];
-                    if valid {
-                        ui.label(format!("Δt = {}", signal::format_value(pair[1] - pair[0])));
-                    } else {
-                        ui.colored_label(
-                            th.err,
-                            crate::i18n::tx("Wähle zwei aufsteigende Werte innerhalb der Achse."),
-                        );
-                    }
-                    if button(
-                        ui,
-                        th,
-                        icons,
-                        Button::Secondary,
-                        None,
-                        "Messklammer entfernen",
-                        true,
-                    )
+                    ui.painter().circle_filled(
+                        r.center(),
+                        4.,
+                        crate::render::chart::readable(color, paper, 3.),
+                    );
+                }
+                if chip(ui, th, *full_face, &label)
+                    .on_hover_text(crate::i18n::tx("Jede Fläche unter der ganzen Kurve"))
                     .clicked()
-                    {
-                        answer = Some(Answer::Measure(None));
-                    }
-                    match crate::material::card_buttons(
-                        ui,
-                        th,
-                        Some("Abbrechen"),
-                        "Übernehmen",
-                        false,
-                    ) {
-                        Some(true) if valid => answer = Some(Answer::Measure(Some(pair))),
-                        Some(false) => answer = Some(Answer::Close),
-                        _ => {}
-                    }
+                {
+                    answer = Some(Answer::Shade(id.clone(), None));
                 }
-                Prompt::Fill {
-                    face,
-                    sources,
-                    interval,
-                    full_face,
-                    ..
-                } => {
-                    crate::material::card_title(
-                        ui,
-                        th,
-                        "Welche Fläche möchtest du füllen?",
-                        Some(
-                            "Die Füllung folgt der Funktion. Bei der ganzen Kurve zählen auch die Abschnitte unter der Achse.",
-                        ),
-                    );
-                    if face.is_some()
-                        && !*full_face
-                        && button(
-                            ui,
-                            th,
-                            icons,
-                            Button::Primary,
-                            None,
-                            "Nur diese Fläche",
-                            true,
-                        )
-                        .clicked()
-                    {
-                        answer = Some(Answer::Face);
-                    }
-                    for id in sources {
-                        let Some(shape) = chart.signals.iter().find(|s| s.id == *id) else {
-                            continue;
-                        };
-                        let Some(sig) = Signal::of(shape) else {
-                            continue;
-                        };
-                        let constant = sig.form == Form::Line && sig.height == 0.;
-                        let label = match sig.form {
-                            Form::Sine => "Alle Flächen des Sinus",
-                            Form::Line if constant => "Gesamte Konstante",
-                            Form::Line => "Gesamte Gerade",
-                            _ => "Alle Flächen der Funktion",
-                        };
-                        ui.add_space(4.);
-                        if let Some(formula) =
-                            signal::formula_of(shape, &chart.axes.geo().spec.x_name)
-                        {
-                            ui.label(
-                                egui::RichText::new(formula)
-                                    .color(th.ink)
-                                    .font(font(14., W::Medium)),
-                            );
-                        }
-                        if (constant || face.is_none() || *full_face)
-                            && interval.1 - interval.0 > 1e-5
-                        {
-                            let (a, b) = sig.visible_span(&chart.axes, Some(*interval));
-                            if b > a
-                                && button(
-                                    ui,
-                                    th,
-                                    icons,
-                                    Button::Secondary,
-                                    None,
-                                    &format!(
-                                        "{}  [{} … {}]",
-                                        crate::i18n::tx("Nur markierter Abschnitt"),
-                                        signal::format_value(a),
-                                        signal::format_value(b)
-                                    ),
-                                    true,
-                                )
-                                .clicked()
-                            {
-                                answer = Some(Answer::Shade(id.clone(), Some((a, b))));
-                            }
-                        }
-                        if button(ui, th, icons, Button::Secondary, None, label, true).clicked() {
-                            answer = Some(Answer::Shade(id.clone(), None));
-                        }
-                    }
-                    ui.add_space(6.);
-                    if crate::widgets::chip(ui, th, false, "Handschrift behalten").clicked() {
-                        answer = Some(Answer::Ink);
-                    }
-                }
-            },
-        );
-        if modal.should_close() && answer.is_none() {
-            answer = Some(if matches!(q.prompt, Prompt::Fill { .. }) {
-                Answer::Ink
-            } else {
-                Answer::Close
             });
+        }
+        if let (Some(id), Some(current)) = (face, &mut q.look) {
+            for look in AreaLook::ALL {
+                let on = *current == look;
+                if crate::widgets::painted_icon_button(ui, th, on, look.label(), |p, at, ink| {
+                    paint_look(p, at, look, ink)
+                })
+                .clicked()
+                {
+                    *current = look;
+                    restyle = Some((id.clone(), look));
+                }
+            }
+        }
+        if !q.later
+            && chip(ui, th, false, "Strich behalten")
+                .on_hover_text(crate::i18n::tx("So lassen, wie es gezeichnet ist"))
+                .clicked()
+        {
+            answer = Some(Answer::Ink);
+        }
+        let done = crate::widgets::icon_button(
+            ui,
+            th,
+            &mut self.text_icons,
+            "mi_Close",
+            false,
+            "Ausblenden",
+        )
+        .clicked();
+        if let Some((id, look)) = restyle {
+            self.next_id += 1;
+            let seed = self.next_id as u32;
+            if q.later {
+                self.snapshot();
+                q.undo = self.undo.len();
+            }
+            if let Some(Element::Shape(s)) =
+                self.elements_mut().iter_mut().find(|e| e.id() == Some(&id))
+            {
+                set_area_look(s, look, seed);
+                self.dirty = true;
+                self.invalidate_shapes();
+            }
+        }
+        if done {
+            return;
         }
         self.signal.question = Some(q);
         if let Some(a) = answer {
             self.answer_chart(a);
         }
     }
+}
+
+/// A look of a filled area as a small picture.
+fn paint_look(p: &egui::Painter, at: Pos2, look: AreaLook, ink: Color32) {
+    let r = Rect::from_center_size(at, vec2(16., 16.));
+    let line = Stroke::new(1.3, ink);
+    match look {
+        AreaLook::Smooth => {
+            p.rect_filled(r, 3., ink.gamma_multiply(0.45));
+        }
+        AreaLook::Highlighter => {
+            p.rect_filled(r, 3., ink.gamma_multiply(0.18));
+        }
+        AreaLook::Hatch | AreaLook::Cross => {
+            for k in [-5., 0., 5.] {
+                let d = 8. - f32::abs(k) * 0.5;
+                p.line_segment([at + vec2(k - d, d), at + vec2(k + d, -d)], line);
+                if look == AreaLook::Cross {
+                    p.line_segment([at + vec2(k - d, -d), at + vec2(k + d, d)], line);
+                }
+            }
+        }
+    }
+    p.rect_stroke(r, 3., line, egui::StrokeKind::Outside);
 }

@@ -2604,7 +2604,12 @@ fn render_section(
                 c.switch(
                     &mut s.chart_formulas,
                     "Formeln automatisch zeigen",
-                    Some("Eine ausgemalte Fläche zeigt ihr Integral in der Formelbox, ein Diagramm sein ƒ(x)-Schild. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste."),
+                    Some("Kurven und ausgemalte Flächen schreiben ihre Formel neben das Diagramm. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste."),
+                );
+                c.switch(
+                    &mut s.chart_print,
+                    "Diagramme in Druckschrift",
+                    Some("Zahlen und Formeln neuer Diagramme stehen in Druckschrift statt in Handschrift. Jedes Diagramm lässt sich mit „Aa“ in der Leiste umschalten."),
                 );
             });
             let mut open_digit_rec = false;

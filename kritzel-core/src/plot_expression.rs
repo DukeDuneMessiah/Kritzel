@@ -15,6 +15,48 @@ enum Op {
 
 pub struct Expression(Vec<Op>);
 
+/// An expression as one writes it and as the keypad types it: `1.5*sin(pi*t)` becomes `1,5·sin(π·t)`. It reads as
+/// the same function.
+pub fn as_written(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let letter = |i: usize| chars.get(i).is_some_and(|c| c.is_alphabetic());
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let alone = (i == 0 || !letter(i - 1)) && !letter(i + 2);
+        match chars[i] {
+            'p' if chars.get(i + 1) == Some(&'i') && alone => {
+                out.push('π');
+                i += 1;
+            }
+            '*' => out.push('·'),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    crate::locale::decimal(&out)
+}
+
+/// A formula beside a chart: the step is `ε(t)`, the exponential `e^(…)`, as one writes them.
+pub fn handwritten(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let begins = !out.ends_with(char::is_alphabetic) || out.ends_with(['t', 'x']);
+        let found = [("exp(", "e^("), ("step(", "ε("), ("u(", "ε(")]
+            .into_iter()
+            .find(|(name, _)| begins && rest.starts_with(name));
+        if let Some((name, sign)) = found {
+            out.push_str(sign);
+            rest = &rest[name.len()..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
 impl Expression {
     pub fn parse(input: &str) -> Option<Self> {
         Self::parse_impl(input, false)
@@ -32,6 +74,10 @@ impl Expression {
             .to_ascii_lowercase()
             .replace(['·', '×'], "*")
             .replace('π', "(pi)")
+            .replace("ε", "u")
+            .replace("σ(", "u(")
+            .replace("ωt", "x")
+            .replace("ω*t", "x")
             .replace(['ω', 'Ω'], "x")
             .replace('−', "-")
             .replace('²', "^2");
@@ -66,6 +112,8 @@ impl Expression {
                             | "f(t)"
                             | "x(t)"
                             | "y(t)"
+                            | "p(t)"
+                            | "j(t)"
                             | "u(t)"
                             | "h(t)"
                             | "x(f)"
@@ -203,6 +251,23 @@ impl Parser<'_> {
                     "t" | "f" | "k" | "w" if !self.xy => self.ops.push(Op::X),
                     "pi" => self.ops.push(Op::Num(PI)),
                     "e" => self.ops.push(Op::Num(E)),
+                    // The normal density N(μ; σ).
+                    "n" if !self.xy => {
+                        self.ops.push(Op::X);
+                        for (end, action) in [
+                            (b';', (|a, b| a - b) as BinaryOp),
+                            (b')', crate::statistics::density),
+                        ] {
+                            if end == b';' {
+                                (self.next()? == b'(').then_some(())?;
+                                self.rest = &self.rest[1..];
+                            }
+                            self.expr(0, depth + 1)?;
+                            (self.next()? == end).then_some(())?;
+                            self.rest = &self.rest[1..];
+                            self.ops.push(Op::Binary(action));
+                        }
+                    }
                     _ => {
                         if self.next()? != b'(' {
                             return None;
@@ -312,5 +377,30 @@ mod tests {
             assert!(Expression::parse(bad).is_none(), "{bad}");
         }
         assert!(!Expression::parse("1/x").unwrap().value(0.).is_finite());
+    }
+
+    #[test]
+    fn a_written_expression_is_the_same_function() {
+        for text in [
+            "1.5*sin(pi*t)",
+            "2*exp(-0.5*t)",
+            "0.25*t+0.2",
+            "sin(2*pi*(t-0.25))",
+        ] {
+            let written = as_written(text);
+            assert!(
+                !written.contains(['*', 'i']) || written.contains("sin"),
+                "{written}"
+            );
+            let (a, b) = (
+                Expression::parse(text).unwrap(),
+                Expression::parse(&written).unwrap(),
+            );
+            for k in -8..=8 {
+                let x = f64::from(k) * 0.37;
+                assert_eq!(a.at(x, 0.0), b.at(x, 0.0), "{written} at {x}");
+            }
+        }
+        assert_eq!(as_written("1.5*sin(pi*t)"), "1,5·sin(π·t)");
     }
 }

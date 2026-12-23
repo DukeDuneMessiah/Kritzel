@@ -244,6 +244,25 @@ fn pattern(out: &mut String, tpl: &str, w: f64, h: f64, spacing: f64, paper: u32
     out.push_str("</g>\n");
 }
 
+/// `stroke-dasharray` of a line style, empty for a solid line.
+fn dash_attr(kind: Option<i64>, width: f64) -> String {
+    match kind.unwrap_or(0) & 0xF {
+        1 => format!(
+            " stroke-dasharray=\"{} {}\"",
+            num(width * 3.0),
+            num(width * 2.0)
+        ),
+        2 => format!(" stroke-dasharray=\"0 {}\"", num(width * 2.0)),
+        3 => format!(
+            " stroke-dasharray=\"{} {} 0 {}\"",
+            num(width * 3.0),
+            num(width * 2.0),
+            num(width * 2.0)
+        ),
+        _ => String::new(),
+    }
+}
+
 fn stroke(out: &mut String, s: &FlatStroke) {
     let (color, mut alpha) = paint(s.color);
     let marker = s.tool == super::builder::Tool::Highlighter;
@@ -253,13 +272,16 @@ fn stroke(out: &mut String, s: &FlatStroke) {
     if s.points.is_empty() || alpha <= 0.0 {
         return;
     }
-    if marker || s.uniform() || s.points.len() < 3 {
+    let width = s.max_width().max(0.1);
+    // A dashed line has one width: a new one would start the pattern again.
+    let dash = dash_attr(s.dash, width);
+    if marker || s.uniform() || s.points.len() < 3 || !dash.is_empty() {
         let _ = writeln!(
             out,
             "<path d=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" \
-             stroke-linejoin=\"round\"{}/>",
+             stroke-linejoin=\"round\"{dash}{}/>",
             path_data(&s.points),
-            num(s.max_width().max(0.1)),
+            num(width),
             opacity_attr("stroke-opacity", alpha)
         );
         return;
@@ -397,6 +419,17 @@ fn shape(out: &mut String, s: &Shape) {
         }
     }
     let paths = crate::geom::base_paths(s);
+    // The filled area under a curve of a coordinate system.
+    let (polygons, area_color) = crate::signal::drawn_fill(s);
+    let (area_fill, area_alpha) = paint(units::rgba(area_color));
+    for poly in polygons.iter().filter(|p| p.len() >= 3) {
+        let _ = writeln!(
+            out,
+            "<path d=\"{} Z\" fill=\"{area_fill}\"{}/>",
+            path_data(poly),
+            opacity_attr("fill-opacity", area_alpha)
+        );
+    }
     // A hand-drawn shape with a pattern fill: hatch lines instead of a filled area (`sketch`).
     let pattern = crate::sketch::pattern_fill(s);
     if let Some((lines, color, line_width)) = &pattern {
@@ -430,21 +463,7 @@ fn shape(out: &mut String, s: &Shape) {
     if alpha <= 0.0 {
         return;
     }
-    let dash = match s.d.unwrap_or(0) & 0xF {
-        1 => format!(
-            " stroke-dasharray=\"{} {}\"",
-            num(width * 3.0),
-            num(width * 2.0)
-        ),
-        2 => format!(" stroke-dasharray=\"0 {}\"", num(width * 2.0)),
-        3 => format!(
-            " stroke-dasharray=\"{} {} 0 {}\"",
-            num(width * 3.0),
-            num(width * 2.0),
-            num(width * 2.0)
-        ),
-        _ => String::new(),
-    };
+    let dash = dash_attr(s.d, width);
     let drawn = crate::sketch::drawn_paths(s, crate::geom::visible_paths(s).unwrap_or(paths));
     for path in drawn.iter().filter(|p| p.len() >= 2) {
         let _ = writeln!(

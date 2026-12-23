@@ -296,4 +296,44 @@ mod tests {
         output.textures_delta.clear();
         assert!(compared > 400, "{compared} lines");
     }
+
+    /// Every word typed in the example notebook arrives in its PDF, with π, ω, ₛ and arrows as the app shows them.
+    /// `KRITZEL_PDF_OUT` names a file to look at the result.
+    #[test]
+    fn the_example_notebook_keeps_every_sign_in_its_pdf() {
+        use kritzel_core::{model::Element, pdf_export, pdf_overlay};
+        let bytes = include_bytes!("../../claude/beispiele/signale/Beispiel Signale.kritzel");
+        let file = kritzel_core::archive::KritzelFile::read(bytes).unwrap();
+        let pages: Vec<usize> = (0..file.meta.pages.len()).collect();
+        let options = pdf_export::ExportOptions {
+            vector: true,
+            ..Default::default()
+        };
+        let file = pdf_export::prepare(&file, &pages, &options);
+        let pdf = pdf_overlay::export_vector_with(
+            &file,
+            &pdf_overlay::VectorOptions {
+                fonts: Some(pdf_fonts()),
+                glyphs: Some(Default::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if let Ok(path) = std::env::var("KRITZEL_PDF_OUT") {
+            std::fs::write(path, &pdf).unwrap();
+        }
+        let pdf = Arc::new(pdf);
+        let mut signs = std::collections::BTreeSet::new();
+        for (i, page) in file.meta.pages.iter().enumerate() {
+            let read = kritzel_core::pdf::page_text(pdf.clone(), i).unwrap();
+            for e in &file.pages[&page.id].elements {
+                let Element::Text(t) = e else { continue };
+                for word in t.text.split_whitespace() {
+                    assert!(read.contains(word), "page {}: {word:?} is missing", i + 1);
+                }
+                signs.extend(t.text.chars().filter(|c| *c > '\u{ff}'));
+            }
+        }
+        assert!(signs.contains(&'π') && signs.contains(&'→'), "{signs:?}");
+    }
 }

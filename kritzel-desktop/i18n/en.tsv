@@ -1,6 +1,19 @@
 # German interface text (key) TAB English. Placeholders: {} in order, {0} {1} … to reorder. \n = line break.
+Aliasing	Aliasing
+Durchtritt bei 0 dB	Crossover at 0 dB
 Einstellungen	Settings
+Gibbs: ≈ 9 % Überschwingen	Gibbs: ≈ 9 % overshoot
 Hex-Wert, z. B. #2F6BFF oder #F80	Hex value, e.g. #2F6BFF or #F80
+Instabil ab	Unstable from
+Kein Durchtritt	No crossover
+Länge	Length
+Mit K = 1 instabil	Unstable with K = 1
+Mit K = 1 stabil	Stable with K = 1
+Pole für K = 0 … ∞	Poles for K = 0 … ∞
+Scheinbar	Apparent
+Sprungantwort	Step response
+Stabil ab	Stable from
+Symmetrisch	Balanced
 ungültig	invalid
 noch leer	still empty
 leer	empty
@@ -2058,7 +2071,6 @@ Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Fo
 Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile.	Lines snap in 45° steps (0°, 45°, 90° …), shapes snap to other shapes, with guide lines. Off: everything is completely free, also when dragging a held shape. Also available through the magnet in the tool row.
 Bildschirmpunkte: wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	Screen points: how close a point or edge has to be to snap.
 Lang hilft, wenn beim Schreiben versehentlich Formen entstehen.	Long helps if shapes appear by accident while writing.
-↶ Handschrift behalten	↶ Keep handwriting
 Kurzbefehl Strg+Alt+K	Shortcut Ctrl+Alt+K
 Startet einen Bildschirmausschnitt aus jedem Programm, solange Kritzel läuft. Rahmen mit dem Stift ziehen; der Ausschnitt kommt so gross wie am Bildschirm ins offene Heft.	Starts a screen clip from any program while Kritzel is running. Drag a frame with the pen; the clip goes into the open notebook at the size it had on screen.
 Mit der Stifttaste	With the pen button
@@ -3392,46 +3404,23 @@ Formel zu lang	Formula too long
 Formel eingeben	Enter a formula
 H ist null	H is zero
 Formeln	Formulas
-Formelbox neben dem Diagramm zeigen	Show the formula box beside the chart
-Formelbox ausblenden (ƒ(x) zeigt sie wieder)	Hide the formula box (ƒ(x) shows it again)
-Formelbox neben dem Diagramm zeigen oder ausblenden	Show or hide the formula box beside the chart
 Formel ändern	Edit the formula
-Bleibt sichtbar, auch wenn nicht am Diagramm gearbeitet wird	Stays visible when the chart is not being worked on
-Nur sichtbar, während am Diagramm gearbeitet wird	Only visible while the chart is being worked on
-Gleichung hinzufügen	Add an equation
 Übertragungsfunktion eintippen	Type the transfer function
-ƒ(x) Formeln	ƒ(x) Formulas
 Handschraffur	Hand hatching
 Leuchtstift	Highlighter
 Formeln automatisch zeigen	Show formulas automatically
-Eine ausgemalte Fläche zeigt ihr Integral in der Formelbox, ein Diagramm sein ƒ(x)-Schild. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste.	A filled area shows its integral in the formula box, a chart its ƒ(x) tab. Off: just drawing, formulas via ƒ(x) in the bar.
-Tippe die Formel mit den Tasten unten oder mit der Tastatur, dann bestätigen	Type the formula with the keys below or the keyboard, then confirm
-Tippe die Gleichung mit den Tasten unten oder mit der Tastatur, dann bestätigen	Type the equation with the keys below or the keyboard, then confirm
-Tippe die Zahl mit den Tasten unten (auch 2π oder 1/4), dann bestätigen	Type the number with the keys below (also 2π or 1/4), then confirm
-Berechnete Kurve: Farbe und Strichart ändern; ▦ Diagramm wählt alles	Computed curve: change color and line style; ▦ Chart selects everything
-Tippe die Formel an, um sie zu ändern; ▦ Diagramm wählt alles	Tap the formula to change it; ▦ Chart selects everything
-Ziehe die Linie zum Verschieben; ▦ Diagramm wählt alles	Drag the line to move it; ▦ Chart selects everything
 Im Diagramm ziehen: A = Höhe, T = Periode, Linie = verschieben – oder Zahl antippen	Drag in the chart: A = height, T = period, line = move – or tap a number
 Im Diagramm ziehen: Punkte ändern Höhe und Breite, „+“ macht periodisch, Linie verschiebt	Drag in the chart: points change height and width, “+” makes it periodic, the line moves it
-× zeichnen = Pol, ○ = Nullstelle, ziehen verschiebt – oder H(z) eintippen	Draw × = pole, ○ = zero, drag to move – or type H(z)
-× zeichnen = Pol, ○ = Nullstelle, ziehen verschiebt – oder H(s) eintippen	Draw × = pole, ○ = zero, drag to move – or type H(s)
-H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)	Typing H(s) draws the curve; drawn lines stay ink (asymptotes)
 Einfach hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt	Just draw into it: rectangle, Dirac, step, sine … are recognized
 Tippe oben ein Signal an, um nur es zu ändern; Umwandeln setzt das Ergebnis daneben	Tap a signal above to change only it; Transform puts the result beside it
 Strecke	Segment
 Konstante	Constant
 Punkt zu Punkt	Point to point
 Durchgehende Gerade	Full line
-Über die ganze Achse	Across the whole axis
-Ab diesem Punkt, davor konstant	From this point on, flat before
 Wert der Konstante eingeben	Enter constant value
 Steigung eingeben	Enter slope
 Durchgehend	Full axis
 Durchgehende Gerade oder Strecke (Punkt zu Punkt)	Full line or point-to-point segment
-Ziehen: A = Höhe, T = Periode, Linie = verschieben	Drag: A = height, T = period, line = move
-Ziehen: Punkte = Höhe und Breite, Linie = verschieben, „+“ = periodisch	Drag: points = height and width, line = move, “+” = periodic
-Hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt · Griffe: oben links verschieben, unten rechts Größe, Pfeilspitzen verlängern	Draw into it: rectangle, Dirac, step, sine … are recognized · Handles: top left moves, bottom right resizes, arrow tips extend
-Kurve antippen wählt nur sie · Griffe: oben links verschieben, unten rechts Größe, Pfeilspitzen verlängern	Tap a curve to pick only it · Handles: top left moves, bottom right resizes, arrow tips extend
 Signal ändern zu (Lage, Breite und Höhe bleiben)	Change signal to (position, width and height stay)
 Einfügen – oder einfach hineinzeichnen	Insert – or simply draw into it
 Keins	None
@@ -3493,8 +3482,6 @@ von	from
 Spektrum frei	Free spectrum
 Zeiger	Phasors
 Sinus als Zeiger A·e^(jφ)	Sine as a phasor A·e^(jφ)
-Die Zeiger folgen ihren Sinussignalen: ändere die Sinus, die Zeiger ziehen mit	The phasors follow their sine signals: change the sines and the phasors move along
-Zeiger entstehen aus Sinussignalen: im Zeitdiagramm „Zeigerdiagramm“ wählen	Phasors come from sine signals: choose “Phasor diagram” in the time chart
 Gitter, Zahlen, Aussehen und Achsen	Grid, numbers, look and axes
 „Nur Achsen“ zeigt keine Zahlen	“Axes only” shows no numbers
 Achsen: Name, von, bis, Schritt	Axes: name, from, to, step
@@ -3560,7 +3547,8 @@ Nur ungerade n	Odd n only
 An Sprüngen bleibt ≈ 9 % Überschwingen (Gibbs)	At jumps ≈ 9 % overshoot remains (Gibbs)
 Abtasten	Sample
 f_s = 10·f₀: Folge x[k], Abtasttheorem erfüllt	f_s = 10·f₀: sequence x[k], sampling theorem holds
-Folge x[k] = x(k·T_s) und die Abtastwerte im Signal	Sequence x[k] = x(k·T_s) and the samples on the signal
+Folge x[k] = x(k·Tₛ) und die Abtastwerte im Signal	Sequence x[k] = x(k·Tₛ) and the samples on the signal
+Nicht lesbar – weiterschreiben oder tippen	Not readable – keep writing or type
 f_s = 1,25·f₀ < 2·f₀: der Sinus erscheint langsamer	f_s = 1.25·f₀ < 2·f₀: the sine appears slower
 Zu viele Abtastwerte für dieses Koordinatensystem.	Too many samples for this coordinate system.
 Abtastung	Sampling
@@ -3633,7 +3621,6 @@ Letzten Punkt entfernen	Remove last point
 Dreieck zeigen	Show delta
 Stern zeigen	Show star
 Letzte zwei Zeiger A und B	Last two phasors A and B
-Werte in dieser Reihenfolge mit ; trennen	Enter values in this order, separated by ;
 Werte und Einheiten prüfen	Check values and units
 Linear rekonstruieren	Reconstruct linearly
 Werte halten	Zero-order hold
@@ -3673,18 +3660,92 @@ Glocke	Bell
 Grenzen eingeben	Enter limits
 Grenzen prüfen. Es gilt a < b und g(x) ≤ h(x).	Check bounds. Use a < b and g(x) ≤ h(x).
 Von a bis b, unten g(x), oben h(x). Beispiel 0 ; 1 ; x² ; x	From a to b, lower g(x), upper h(x). Example 0 ; 1 ; x² ; x
-Zeitintervall Δt	Time interval Δt
-Ziehe die Enden der Messklammer oder gib die Grenzen ein.	Drag the measurement endpoints or enter the limits.
-Wähle zwei aufsteigende Werte innerhalb der Achse.	Choose two increasing values within the axis range.
 Messklammer entfernen	Remove measurement
-Welche Fläche möchtest du füllen?	Which area do you want to fill?
-Die Füllung folgt der Funktion. Bei der ganzen Kurve zählen auch die Abschnitte unter der Achse.	The fill follows the function. The entire curve includes sections below the axis.
-Nur diese Fläche	Just this area
-Alle Flächen des Sinus	All lobes of the sine
-Gesamte Konstante	Entire constant
-Gesamte Gerade	Entire line
-Alle Flächen der Funktion	All areas of the function
-Nur markierter Abschnitt	Marked interval only
 Handschrift behalten	Keep handwriting
-In Diagramm umwandeln?	Convert to a chart?
 Formeln vergrössern oder verkleinern	Resize formulas
+Ausblenden	Hide
+Letzten Strich entfernen	Remove the last stroke
+Füllung entfernen	Remove fill
+Die Punkte liegen genau übereinander.	The points stand exactly above each other.
+Rechenweg	Steps
+Rechenweg dazu schreiben	Write down the steps
+Schritt für Schritt neben das Diagramm schreiben	Write it step by step beside the chart
+Einfügen ▾	Insert ▾
+Umwandeln ▾	Convert ▾
+Normalverteilung N(μ; σ)	Normal distribution N(μ; σ)
+Ausgemalte Fläche = Wahrscheinlichkeit, z. B. P-Wert	Filled area = probability, e.g. P-value
+Ausgleichsgerade	Line of best fit
+Durch {} gezeichnete Punkte	Through {} drawn points
+Zeichne zuerst drei Punkte • oder Kreuze × hinein	First draw three dots • or crosses × into it
+Eine Dauer in der Zeichnung ausmessen	Measure a duration in the drawing
+Formeln neben das Diagramm schreiben oder ausblenden	Write the formulas beside the chart or hide them
+Beschriftung	Lettering
+Druckschrift	Print
+Transformierte zu jeder Formel	Transform of every formula
+Faltung der beiden Folgen (daneben)	Convolution of the two sequences (beside it)
+Systemfunktion H(z) aus Eingang und Ausgang (daneben)	System function H(z) from input and output (beside it)
+z-Transformation: Pole und Nullstellen im Einheitskreis (daneben)	z-transform: poles and zeros in the unit circle (beside it)
+Laplace-Transformation mit Polen und Nullstellen (daneben)	Laplace transform with poles and zeros (beside it)
+So lassen, wie es gezeichnet ist	Leave it as drawn
+Strich behalten	Keep stroke
+Eine Zahl grösser als null eingeben	Enter a number greater than zero
+Pole und Nullstellen im Einheitskreis	Poles and zeros in the unit circle
+Laplace-Transformation	Laplace transform
+Pole und Nullstellen in der s-Ebene	Poles and zeros in the s-plane
+Systemfunktion	System function
+Aus Eingang und Ausgang: Pole, Nullstellen, h[k]	From input and output: poles, zeros, h[k]
+Impulse	Impulses
+So lang ist die Achse nicht.	The axis is not that long.
+Alle von	All of
+Nur diese	Only this one
+Nur hier	Only here
+Jede Fläche unter der ganzen Kurve	Every area under the whole curve
+Druckschrift – antippen für Handschrift	Print – tap for handwriting
+Handschrift – antippen für Druckschrift	Handwriting – tap for print
+Formel ändern (oder mit dem Stift darauf schreiben)	Change formula (or write on it with the pen)
+antippen und tippen	tap and type
+schreiben oder antippen	write or tap
+schreiben	write
+Diagramme in Druckschrift	Charts in print
+Zahlen und Formeln neuer Diagramme stehen in Druckschrift statt in Handschrift. Jedes Diagramm lässt sich mit „Aa“ in der Leiste umschalten.	Numbers and formulas of new charts are printed instead of handwritten. Every chart can be switched with “Aa” in its bar.
+Kurven und ausgemalte Flächen schreiben ihre Formel neben das Diagramm. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste.	Curves and filled areas write their formula beside the chart. Off: drawing only, formulas through ƒ(x) in the bar.
+Sekunden	Seconds
+Winkel in π	Angle in π
+Netz 50 Hz	Mains 50 Hz
+Funktion f(x)	Function f(x)
+Spektrum X(f)	Spectrum X(f)
+Spektrum X(Ω)	Spectrum X(Ω)
+Zeit x(t)	Time x(t)
+ohne Zahlen	no numbers
+Nur die Achsen, ohne Zahlen und Formel	Only the axes, without numbers and formula
+Abgetastet: 8 Werte pro Periode, Achse k	Sampled: 8 values per period, axis k
+Verschiebungssatz	Shifting theorem
+Erweitern	Expanding
+Erweitern mit #	Expanding by #
+Kürzen	Cancelling
+Kürzen mit #	Cancelling by #
+Nullstellen	Zeros
+Pole	Poles
+Keine Pole	No poles
+ROC	ROC
+# spiegeln, um k schieben, Produkte addieren	Mirror #, shift by k, add the products
+Orte addieren, Gewichte multiplizieren	Add the places, multiply the weights
+Probe	Check
+Paare zusammenfassen	Combine pairs
+Differenzengleichung	Difference equation
+Partialbrüche	Partial fractions
+Rücktransformation	Inverse transform
+Grenzstabil	Marginally stable
+Verschoben um t₀	Shifted by t₀
+Euler	Euler
+Faltung wird Produkt	Convolution becomes a product
+Partielle Integration	Integration by parts
+Konvergiert für	Converges for
+Ausgleichsgerade durch # Punkte	Line of best fit through # points
+Mittelwerte	Means
+Achsenabschnitt	Intercept
+Korrelation	Correlation
+Grenzen	Limits
+Nur so weit, wie schraffiert ist	Only as far as it is hatched
+Zwei Zahlen eingeben, die kleinere zuerst: 1 ; 2	Enter two numbers, the smaller one first: 1 ; 2
+Die Grenzen liegen ausserhalb der Achse	The limits lie outside the axis

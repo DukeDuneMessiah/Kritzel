@@ -59,7 +59,8 @@ impl Look {
             on: Color32::from_white_alpha(52),
             line: Color32::from_white_alpha(46),
             danger: Color32::from_rgb(0xF8, 0x71, 0x71),
-            border: None,
+            // Keeps its edge on dark paper; on white paper nobody sees it.
+            border: Some(Color32::from_white_alpha(40)),
             radius: 12,
             btn: 32.0,
             icon: 20.0,
@@ -256,6 +257,11 @@ pub(super) fn icon_text_button(
 
 /// Small menu below the button; closes only on a click outside.
 pub(super) fn menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
+    menu_sized(resp, f32::INFINITY, add);
+}
+
+/// [`menu`] at most `width` wide, so that it covers no more of the drawing than it needs.
+pub(super) fn menu_sized(resp: &Response, width: f32, add: impl FnOnce(&mut Ui)) {
     // egui flips a menu up when it fits above and not below; one that fits neither way scrolls inside the larger
     // room instead of running off the screen (user test 2026-12-18: the chart kind menu near the bottom edge).
     let screen = resp.ctx.content_rect();
@@ -267,6 +273,9 @@ pub(super) fn menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
         .gap(6.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            ui.set_max_width(width.min(ui.available_width()));
+            // egui gives a popup 400 points at first, however much room there is.
+            ui.set_max_height(room);
             crate::wheel_scroll::vertical(
                 ui,
                 "sel_bar_menu",
@@ -279,6 +288,14 @@ pub(super) fn menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
 /// Whether the menu of this bar button is open.
 pub(super) fn menu_open(resp: &Response) -> bool {
     egui::Popup::is_id_open(&resp.ctx, egui::Popup::default_response_id(resp))
+}
+
+/// Words between the buttons of the bar, on the same middle line.
+pub(super) fn caption(ui: &mut Ui, lk: Look, text: &str) {
+    let galley = (ui.painter()).layout_no_wrap(text.to_owned(), font(13.0, W::Semi), lk.ink);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 6.0, lk.btn), Sense::hover());
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, lk.ink);
 }
 
 pub(super) fn separator(ui: &mut Ui, lk: Look) {
@@ -572,12 +589,16 @@ impl Editor {
     /// measured size is remembered for the position in the next frame.
     pub(super) fn selection_bar_ui(&mut self, ui: &mut Ui, th: &Theme) {
         let Some(bar) = self.sel_bar else {
-            self.signal.pad = None;
             return;
         };
         if self.input_blocked {
             self.sel_bar = None;
             self.signal.pad = None;
+            return;
+        }
+        // On a phone there is one place for two bars: while the tiles of a sketch can still be switched they have it.
+        if self.signal.tiles_cover(bar) {
+            self.sel_bar = None;
             return;
         }
         let layout = self.sel_layout();
@@ -608,7 +629,7 @@ impl Editor {
                 lk.frame().show(ui, |ui| {
                     // A coordinate system or one of its signals gets its own layout (user feedback 2026-12-17):
                     // row 1 says what is selected, row 2 holds only what can be done there and wraps instead of
-                    // running off the screen, row 3 says in words what is possible.
+                    // running off the screen.
                     if chart_bar {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
@@ -636,7 +657,7 @@ impl Editor {
                                 return;
                             }
                             ui.horizontal_wrapped(|ui| {
-                                ui.set_max_width(max_w.min(620.0));
+                                ui.set_max_width(max_w.min(700.0));
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 // Axes are set in the chart's "Ansicht" menu, not in a dialog (2026-12-19).
                                 let groups: Vec<Vec<_>> = layout
@@ -665,16 +686,6 @@ impl Editor {
                                 }
                                 self.signal_buttons(ui, lk, th);
                             });
-                            if let Some(hint) = self.signal_hint() {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(crate::i18n::tx(hint))
-                                            .font(font(12.0, W::Medium))
-                                            .color(lk.ink.gamma_multiply(0.72)),
-                                    )
-                                    .wrap(),
-                                );
-                            }
                         });
                         return;
                     }
@@ -744,7 +755,6 @@ impl Editor {
             ctx.request_repaint();
         }
         self.sel_bar = Some(measured);
-        self.signal_keypad_ui(&ctx, th, measured, lk);
         if let Some(command) = command {
             self.apply_touch_command(command);
             self.dirty = true;

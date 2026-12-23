@@ -727,8 +727,12 @@ fn diagram(
         }
         o.content.push_str("h f Q\n");
     }
-    for st in crate::diagram::build(&geo, glyphs) {
+    let drawing = crate::diagram::draw(&geo, glyphs);
+    for st in drawing.strokes {
         draw(o, &Element::Stroke(st), file);
+    }
+    for text in &drawing.print {
+        draw(o, &Element::Shape(text.shape(geo.id.clone())), file);
     }
 }
 
@@ -1822,6 +1826,21 @@ fn draw(o: &mut Overlay, element: &Element, file: &KritzelFile) {
     }
 }
 
+/// Dash pattern of a line, as on screen; empty for a solid one.
+fn dash_op(kind: Option<i64>, width: f64) -> String {
+    match kind.unwrap_or(0) & 15 {
+        1 => format!(" [{} {}] 0 d", fmt(width * 6.), fmt(width * 3.)),
+        2 => format!(" [0 {}] 0 d", fmt(width * 2.)),
+        3 => format!(
+            " [{} {} 0 {}] 0 d",
+            fmt(width * 6.),
+            fmt(width * 3.),
+            fmt(width * 3.)
+        ),
+        _ => String::new(),
+    }
+}
+
 fn stroke(o: &mut Overlay, s: &Stroke) {
     let (rgb, mut alpha) = argb(s.c);
     let marker = s.pen == "HIGHLIGHTER";
@@ -1857,9 +1876,23 @@ fn stroke(o: &mut Overlay, s: &Stroke) {
     o.content.push_str("q 1 J 1 j\n");
     set_alpha(o, alpha);
     color_op(o, rgb, "RG");
-    if marker || line.len() == 1 {
-        let width = line.iter().map(|p| p.radius).fold(0.0, f32::max) * 2.0 / SCALE;
-        let _ = write!(o.content, "{} w {} m", fmt(width as f64), at(&line[0]));
+    // A dashed line has one width: a new one would start the pattern again.
+    let dash = |width: f32| dash_op(s.d, f64::from(width));
+    if marker || line.len() == 1 || !dash(1.0).is_empty() {
+        let radii = line.iter().map(|p| p.radius);
+        let radius = if marker {
+            radii.fold(0.0, f32::max)
+        } else {
+            radii.sum::<f32>() / line.len() as f32
+        };
+        let width = radius * 2.0 / SCALE;
+        let _ = write!(
+            o.content,
+            "{} w{} {} m",
+            fmt(width as f64),
+            dash(width),
+            at(&line[0])
+        );
         if line.len() == 1 {
             let _ = write!(o.content, " {} l", at(&line[0]));
         }
@@ -1901,6 +1934,24 @@ fn signal_dash_styles_are_scoped_to_the_pdf_path() {
         assert_eq!(out.content.contains("] 0 d"), kind != 0);
         assert!(out.content.ends_with("Q\n"));
     }
+    // The unit circle of a z-plane is a dashed stroke.
+    let mut line = Stroke {
+        id: "s".into(),
+        pen: "BALLPOINT".into(),
+        c: -1,
+        w: 1.,
+        p: vec![0., 0., 0.5, 30., 0., 0.5, 60., 0., 0.5],
+        d: Some(1),
+        extra: Default::default(),
+    };
+    let dashed = |line: &Stroke| {
+        let mut out = Overlay::default();
+        stroke(&mut out, line);
+        out.content.contains("] 0 d")
+    };
+    assert!(dashed(&line));
+    line.d = None;
+    assert!(!dashed(&line));
 }
 
 fn shape(o: &mut Overlay, s: &Shape) {
@@ -2031,6 +2082,16 @@ fn shape(o: &mut Overlay, s: &Shape) {
         return;
     }
     o.content.push_str("q 1 J 1 j\n");
+    // The filled area under a curve of a coordinate system.
+    let (polygons, argb_fill) = crate::signal::drawn_fill(s);
+    if !polygons.is_empty() {
+        let (frgb, falpha) = argb(argb_fill);
+        set_alpha(o, falpha);
+        color_op(o, frgb, "rg");
+        for poly in polygons.iter().filter(|p| p.len() >= 3) {
+            let _ = writeln!(o.content, "{} h f", path_ops(poly));
+        }
+    }
     // A hand-drawn shape with a pattern fill: hatch lines instead of a filled area (`sketch`).
     let pattern = crate::sketch::pattern_fill(s);
     if let Some((lines, color, line_width)) = &pattern {
@@ -2062,24 +2123,7 @@ fn shape(o: &mut Overlay, s: &Shape) {
         color_op(o, rgb, "RG");
         let _ = write!(o.content, "{} w", fmt(width));
         if s.k == crate::signal::KIND {
-            match s.d.unwrap_or(0) & 15 {
-                1 => {
-                    let _ = write!(o.content, " [{} {}] 0 d", fmt(width * 6.), fmt(width * 3.));
-                }
-                2 => {
-                    let _ = write!(o.content, " [0 {}] 0 d", fmt(width * 2.));
-                }
-                3 => {
-                    let _ = write!(
-                        o.content,
-                        " [{} {} 0 {}] 0 d",
-                        fmt(width * 6.),
-                        fmt(width * 3.),
-                        fmt(width * 3.)
-                    );
-                }
-                _ => {}
-            }
+            o.content.push_str(&dash_op(s.d, width));
         }
         for path in &drawn {
             if path.len() >= 2 {

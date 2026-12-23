@@ -80,34 +80,53 @@ pub fn is_scribble(pts: &[Point]) -> bool {
         .windows(2)
         .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
         .sum();
-    let count_turns = |axis: usize| -> usize {
-        let mut turns = 0;
-        // Measure the excursion since the last extremum. At high sample
-        // rates each individual delta can be smaller than the noise floor.
-        let mut extreme = pts[0][axis];
-        let mut direction = 0;
-        for p in &pts[1..] {
-            let d = p[axis] - extreme;
-            let next = if d > 0. { 1 } else { -1 };
-            if next == direction {
-                extreme = p[axis];
-            } else if d.abs() >= diag * 0.055 {
-                if direction != 0 {
-                    turns += 1;
-                }
-                extreme = p[axis];
-                direction = next;
-            }
-        }
-        turns
-    };
-    let x_turns = count_turns(0);
-    let y_turns = count_turns(1);
+    let (x_turns, y_turns) = (turns_along(pts, 0, diag), turns_along(pts, 1, diag));
     let tall = (b - t) > (r - l);
     x_turns >= 3
         || (x_turns >= 2 && (y_turns >= 3 || length > diag * 2.5))
         || (tall && y_turns >= 3)
         || length > diag * 3.0
+}
+
+/// How often the stroke turns back along one axis.
+fn turns_along(pts: &[Point], axis: usize, diag: f64) -> usize {
+    let mut turns = 0;
+    // Measure the excursion since the last extremum. At high sample rates each individual delta can be smaller than
+    // the noise floor.
+    let mut extreme = pts[0][axis];
+    let mut direction = 0;
+    for p in &pts[1..] {
+        let d = p[axis] - extreme;
+        let next = if d > 0. { 1 } else { -1 };
+        if next == direction {
+            extreme = p[axis];
+        } else if d.abs() >= diag * 0.055 {
+            if direction != 0 {
+                turns += 1;
+            }
+            extreme = p[axis];
+            direction = next;
+        }
+    }
+    turns
+}
+
+/// How often a stroke turns back, sideways or up and down, whichever is more.
+pub(crate) fn turns(pts: &[Point]) -> usize {
+    if pts.len() < 3 {
+        return 0;
+    }
+    let (lo, hi) = pts
+        .iter()
+        .fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| {
+            (
+                [l[0].min(p[0]), l[1].min(p[1])],
+                [h[0].max(p[0]), h[1].max(p[1])],
+            )
+        });
+    // Only real strokes back count, not the wobble of a line.
+    let diag = 4.0 * (hi[0] - lo[0]).hypot(hi[1] - lo[1]).max(1e-9);
+    turns_along(pts, 0, diag).max(turns_along(pts, 1, diag))
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -487,7 +506,7 @@ fn trace_face(
 }
 
 /// Evaluates the upper and lower envelope of `region.polygon` at `t` (for checking whether scribble points lie inside).
-fn region_bounds_at(region: &Region, t: f64, tol: f64) -> Option<(f64, f64)> {
+pub(crate) fn region_bounds_at(region: &Region, t: f64, tol: f64) -> Option<(f64, f64)> {
     if t < region.a - tol || t > region.b + tol || region.polygon.len() < 4 {
         return None;
     }
@@ -828,6 +847,116 @@ fn curves_and_bounds<'a>(
     (curves, bounds)
 }
 
+/// Where the hatching itself ends, when the face goes on far beyond it. A lobe or the face between two curves closes
+/// at its corners; under a bell or a ramp only the end of the axis closes it, and the integral from 1,5 on is asked
+/// for just as often as the whole. Ends that lie near a tick take it. `None`: that side reaches as far as the face.
+pub fn own_limits(
+    region: &Region,
+    scribble: &[Point],
+    axes: &Axes,
+    curves: &[Curve],
+    bounds: &[Bound],
+) -> [Option<f64>; 2] {
+    let one = |list: &[Option<String>]| (list.len() == 1).then(|| list[0].clone());
+    let id = match (one(&region.uppers), one(&region.lowers)) {
+        (Some(Some(id)), Some(None)) | (Some(None), Some(Some(id))) => id,
+        _ => return [None; 2],
+    };
+    let Some(curve) = curves.iter().find(|c| c.id.as_ref() == Some(&id)) else {
+        return [None; 2];
+    };
+    let (x0, x1) = axes.x_range();
+    let (width, step, near) = (region.b - region.a, axes.step_x(), (x1 - x0) * 1e-3);
+    let drawn = |at: f64| bounds.iter().any(|b| (b.t - at).abs() < near);
+    let open = [region.a <= x0 + near, region.b >= x1 - near];
+    if !(open[0] && !drawn(region.a)) && !(open[1] && !drawn(region.b)) {
+        return [None; 2];
+    }
+    let height = |t: f64| at_curve(curve, t).map_or(0.0, f64::abs);
+    let highest = |from: f64, to: f64| {
+        (0..=60)
+            .map(|i| height(from + (to - from) * f64::from(i) / 60.0))
+            .fold(0.0, f64::max)
+    };
+    let top = highest(region.a, region.b);
+    let snapped = |t: f64| {
+        let tick = (2.0 * t / step).round() * step / 2.0;
+        if (tick - t).abs() <= 0.15 * step {
+            tick
+        } else {
+            (10.0 * t / step).round() * step / 10.0
+        }
+    };
+    let (l, r) = scribble
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, r), p| {
+            (l.min(p[0]), r.max(p[0]))
+        });
+    // Left out on purpose: a good part of the face, and one where there is something to hatch.
+    let left_out = |from: f64, to: f64| {
+        to - from > (0.2 * width).max(0.5 * step) && highest(from, to) > 0.1 * top
+    };
+    let from = left_out(region.a, l).then(|| snapped(l));
+    let to = left_out(r, region.b).then(|| snapped(r));
+    match (from, to) {
+        (Some(a), Some(b)) if b <= a => [None; 2],
+        limits => limits.into(),
+    }
+}
+
+/// The same face cut off at limits of its own.
+pub fn limited(
+    region: Region,
+    limits: [Option<f64>; 2],
+    curves: &[Curve],
+    bounds: &[Bound],
+    x: (f64, f64),
+) -> Region {
+    let [from, to] = limits;
+    if from.is_none() && to.is_none() {
+        return region;
+    }
+    let (a, b) = (from.unwrap_or(region.a), to.unwrap_or(region.b));
+    let mut all = bounds.to_vec();
+    all.extend(limits.into_iter().flatten().map(walls));
+    let (up, lo) = (region.upper.as_deref(), region.lower.as_deref());
+    refit(a, b, None, up, lo, curves, &all, x).unwrap_or(region)
+}
+
+fn walls(t: f64) -> Bound {
+    Bound {
+        t,
+        lo: f64::NEG_INFINITY,
+        hi: f64::INFINITY,
+    }
+}
+
+/// The limits an area was given (`own_limits`, or typed).
+pub fn limits_of(area: &Value) -> [Option<f64>; 2] {
+    ["from", "to"].map(|key| {
+        area.get(key)
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+    })
+}
+
+/// Gives an area limits of its own; [`refit_chart_areas`] then cuts it.
+pub fn set_limits(area: &mut Value, limits: [Option<f64>; 2]) {
+    let Some(area) = area.as_object_mut() else {
+        return;
+    };
+    for (key, limit) in ["from", "to"].into_iter().zip(limits) {
+        match limit {
+            Some(v) => area.insert(key.into(), json!(v)),
+            None => area.remove(key),
+        };
+    }
+    if limits.iter().any(Option::is_some) {
+        // No longer the whole crest.
+        area.remove("wavePeak");
+    }
+}
+
 /// Writes a computed `Region` into a filled-area shape (`p` in page points, `extra["area"]` metadata).
 pub fn write_area_meta(shape: &mut Shape, axes: &Axes, region: &Region) {
     let (y0, y1) = axes.y_range();
@@ -861,6 +990,7 @@ pub fn write_area_meta(shape: &mut Shape, axes: &Axes, region: &Region) {
     obj.insert("seed".into(), json!([region.seed[0], region.seed[1]]));
     obj.insert("A".into(), json!(region.area));
     shape.extra.insert("area".into(), Value::Object(obj));
+    crate::hand_line::Hand::store(shape, axes);
 }
 
 /// When a mark singles out a sine half-wave, remember which crest or trough
@@ -1071,11 +1201,17 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
                     _ => None,
                 })
             });
+        let limits = limits_of(info);
         let next = if let Some((id, s, phase)) = peak {
             wave_face(id, s, phase, &axes)
         } else {
-            let (curves, bounds) =
+            let (curves, mut bounds) =
                 curves_and_bounds(elements, &axes, None, &|id| own.contains(&id));
+            // Between limits of its own the face is wherever they are, not where it was.
+            let [from, to] = limits;
+            let (a, b) = (from.unwrap_or(a), to.unwrap_or(b));
+            let seed = seed.filter(|p| p[0] > a && p[0] < b);
+            bounds.extend(limits.into_iter().flatten().map(walls));
             refit(
                 a,
                 b,
@@ -1087,10 +1223,10 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
                 (x0, x1),
             )
         };
-        updates.push((index, next, peak.map(|(_, _, phase)| phase)));
+        updates.push((index, next, peak.map(|(_, _, phase)| phase), limits));
     }
     let mut changed = false;
-    for (index, next, peak) in updates {
+    for (index, next, peak, limits) in updates {
         if let Element::Shape(shape) = &mut elements[index] {
             let old_points = std::mem::take(&mut shape.p);
             // The face can vanish temporarily (zero amplitude or a clipped domain).
@@ -1106,6 +1242,9 @@ pub fn refit_chart_areas(elements: &mut [Element], chart_id: &str) -> bool {
             write_area_meta(shape, &axes, &next);
             if let Some(phase) = peak {
                 shape.extra.get_mut("area").unwrap()["wavePeak"] = json!(phase);
+            }
+            if let Some(area) = shape.extra.get_mut("area") {
+                set_limits(area, limits);
             }
             changed |= shape.p != old_points || old_info.as_ref() != shape.extra.get("area");
         }

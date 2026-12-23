@@ -18,7 +18,6 @@ mod export_as_dialog;
 mod export_dialog;
 mod folder_dialog;
 mod folder_mirror;
-mod formula_view;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_capture;
 mod host;
@@ -2444,6 +2443,11 @@ impl eframe::App for App {
             ed.chart_suggestions = self.cfg.settings.chart_suggestions;
             ed.angle_suggestions = self.cfg.settings.angle_suggestions;
             ed.chart_formulas = self.cfg.settings.chart_formulas;
+            if let Some(print) = ed.take_chart_print() {
+                self.cfg.settings.chart_print = print;
+                let _ = self.cfg.save();
+            }
+            ed.chart_print = self.cfg.settings.chart_print;
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
@@ -2908,11 +2912,7 @@ impl eframe::App for App {
                         dpi: 200,
                         ..self.cfg.settings.pdf_export.clone()
                     };
-                    let file = kritzel_core::pdf_export::prepare(
-                        &ed.file,
-                        &[ed.current_page_index()],
-                        &options,
-                    );
+                    let file = ed.export_copy(&[ed.current_page_index()], &options);
                     let mut job = pdf_export::PdfExport::new(
                         std::path::PathBuf::new(),
                         ed.file.meta.title.clone(),
@@ -3074,7 +3074,7 @@ impl eframe::App for App {
                     } else {
                         request.options.pages.clone()
                     };
-                    let file = kritzel_core::pdf_export::prepare(&ed.file, &pages, &options);
+                    let file = ed.export_copy(&pages, &options);
                     let mut job = pdf_export::PdfExport::new(
                         path,
                         ed.file.meta.title.clone(),
@@ -3124,19 +3124,16 @@ impl eframe::App for App {
                             o,
                         );
                         // A notebook that is exactly one PDF: onto the original, the background stays vector.
-                        let original = (o.vector
-                            && o.pdf_backgrounds
-                            && !o.covers
-                            && blocker.is_some())
-                        .then(|| {
-                            let file =
-                                kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
-                            kritzel_core::pdf_overlay::export_on_original(
-                                &file,
-                                Some(&text_render::pdf_fonts()),
-                            )
-                        })
-                        .flatten();
+                        let original =
+                            (o.vector && o.pdf_backgrounds && !o.covers && blocker.is_some())
+                                .then(|| {
+                                    let file = ed.export_copy(&request.pages, o);
+                                    kritzel_core::pdf_overlay::export_on_original(
+                                        &file,
+                                        Some(&text_render::pdf_fonts()),
+                                    )
+                                })
+                                .flatten();
                         if let Some(result) = original {
                             let result =
                                 result.and_then(|bytes| crate::host::write_linked(&path, &bytes));
@@ -3165,8 +3162,7 @@ impl eframe::App for App {
                                 Err(error) => error,
                             });
                         } else {
-                            let file =
-                                kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
+                            let file = ed.export_copy(&request.pages, o);
                             let mut job = pdf_export::PdfExport::new(
                                 path,
                                 ed.file.meta.title.clone(),
@@ -4212,7 +4208,7 @@ fn export_vector(
     let o = &request.options;
     // A notebook that is exactly one PDF also works in the browser: Kritzel's content onto the original.
     if o.pdf_backgrounds && !o.covers {
-        let file = kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
+        let file = ed.export_copy(&request.pages, o);
         if let Some(result) =
             kritzel_core::pdf_overlay::export_on_original(&file, Some(&text_render::pdf_fonts()))
         {
@@ -4227,7 +4223,7 @@ fn export_vector(
             "{reason} Im Browser geht die Bild-Ausgabe noch nicht; „PDF-Hintergründe“ ausschalten oder am Desktop exportieren."
         ));
     }
-    let file = kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
+    let file = ed.export_copy(&request.pages, o);
     kritzel_core::pdf_overlay::export_vector_with(
         &file,
         &kritzel_core::pdf_overlay::VectorOptions {

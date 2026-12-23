@@ -78,6 +78,21 @@ pub(crate) fn part<'a>(shape: &'a Shape, sig: Signal, window: (f64, f64)) -> Par
         )
     };
     let mut impulses = Vec::new();
+    if crate::impulses::over_time(shape) {
+        let list = crate::impulses::of(shape).unwrap_or_default();
+        let extent = (
+            list.first().map_or(inf, |p| p[0]),
+            list.last().map_or(-inf, |p| p[0]),
+        );
+        return Part {
+            impulses: list.iter().map(|p| (p[0], p[1])).collect(),
+            curve: None,
+            support: (inf, -inf),
+            extent,
+            period: None,
+            impulsive: true,
+        };
+    }
     if sig.form == Form::Dirac {
         let (lo, hi) = limit(match periodic {
             Some(_) => (-inf, inf),
@@ -208,17 +223,20 @@ fn integral(p: &Part, square: bool) -> Option<f64> {
     Some(curve + weights)
 }
 
+/// `φ₁₂` for x₁ and x₂, `φ_{xh}` for x and h, plain `φ` for one signal with itself.
+pub fn correlation_name([a, b]: [&str; 2]) -> String {
+    match (index(a), index(b)) {
+        (i, j) if !i.is_empty() && !j.is_empty() => format!("φ{i}{j}"),
+        _ if a == b => "φ".into(),
+        _ => format!("φ_{{{a}{b}}}"),
+    }
+}
+
 /// `x₁` → `₁`: the subscript of a name, for `φ₁₂`.
 fn index(name: &str) -> String {
-    let sub: String = name
-        .chars()
+    name.chars()
         .filter(|c| ('\u{2080}'..='\u{2089}').contains(c))
-        .collect();
-    if sub.is_empty() {
-        name.to_owned()
-    } else {
-        sub
-    }
+        .collect()
 }
 
 /// Two periodic signals of one period without impulses: correlated over one period (power).
@@ -248,7 +266,9 @@ pub fn exists(a: &Shape, b: &Shape, op: Operation) -> bool {
     let (Some(sa), Some(sb)) = (Signal::of(a), Signal::of(b)) else {
         return false;
     };
-    match (sa.form == Form::Discrete, sb.form == Form::Discrete) {
+    let sequence =
+        |s: &Shape, sig: Signal| sig.form == Form::Discrete && !crate::impulses::over_time(s);
+    match (sequence(a, sa), sequence(b, sb)) {
         (true, true) => return true,
         (false, false) => {}
         _ => return false,
@@ -269,7 +289,9 @@ pub fn combine(
 ) -> Option<TransformResult> {
     let (sa, sb) = (Signal::of(a)?, Signal::of(b)?);
     let spec = &axes.geo().spec;
-    match (sa.form == Form::Discrete, sb.form == Form::Discrete) {
+    let sequence =
+        |s: &Shape, sig: Signal| sig.form == Form::Discrete && !crate::impulses::over_time(s);
+    match (sequence(a, sa), sequence(b, sb)) {
         (true, true) => return sequences(a, b, sa, sb, names, op, spec),
         (false, false) => {}
         _ => return None,
@@ -336,24 +358,30 @@ fn sample(p: &Part, g0: f64, dt: f64, n: usize) -> Vec<f64> {
         .collect()
 }
 
-/// Impulses as arrows from 0 to their weight, named `w·δ(t − s)`.
+/// Impulses as arrows from 0 to their weight; the first one brings their sum, `y(t) = δ(t) + 2δ(t−1)`.
 fn impulse_curves(list: &[(f64, f64)], var: &str) -> Vec<Curve> {
+    let mut sum = Some(impulse_sum(list, var));
     list.iter()
         .filter(|(_, w)| w.abs() > 1e-12)
         .map(|&(s, w)| {
-            let weight = if (w - 1.0).abs() < 1e-9 {
-                String::new()
-            } else {
-                format!("{}·", format_three(w))
-            };
-            let mut c = Curve::new(
-                vec![[s, 0.0], [s, w]],
-                format!("{weight}δ({})", shifted(var, s)),
-            );
+            let mut c = Curve::new(vec![[s, 0.0], [s, w]], sum.take().unwrap_or_default());
             c.arrow = ArrowAt::End;
             c
         })
         .collect()
+}
+
+/// Impulses as one signal of this name.
+fn written(list: &[(f64, f64)], name: &'static str) -> TransformedContent {
+    TransformedContent::Impulses {
+        stems: list.iter().map(|&(t, w)| [t, w]).collect(),
+        name: Some(name),
+    }
+}
+
+fn impulse_sum(list: &[(f64, f64)], var: &str) -> String {
+    let list: Vec<Point> = list.iter().map(|&(t, w)| [t, w]).collect();
+    crate::impulses::formula(&list, var)
 }
 
 /// Joins impulses at one place (`δ(t − 1)` twice is `2·δ(t − 1)`).
@@ -530,17 +558,7 @@ fn convolve(
         }
         curves.push(c);
     }
-    let mut arrows = impulse_curves(&impulses, var);
-    if !has_curve {
-        if let Some(first) = arrows.first_mut() {
-            first.rows.push((
-                "Impulse falten: Orte addieren, Gewichte multiplizieren".into(),
-                format!("y({var}) = ({y_name})({var})"),
-            ));
-        }
-    }
-    curves.append(&mut arrows);
-    if curves.is_empty() {
+    if impulses.is_empty() && curves.is_empty() {
         return None;
     }
     let lo = ys
@@ -572,10 +590,15 @@ fn convolve(
     spec.y = fine_axis(lo, hi.max(lo + 1e-9));
     spec.x_name = time.to_owned();
     spec.y_name = format!("y({var})");
-    Some(TransformResult {
-        spec,
-        content: TransformedContent::Curves(curves),
-    })
+    let content = if has_curve {
+        curves.extend(impulse_curves(&impulses, var));
+        TransformedContent::Curves(curves)
+    } else {
+        let list = |p: &Part| -> Vec<Point> { p.impulses.iter().map(|&(t, w)| [t, w]).collect() };
+        spec.way = crate::solution::shifting_steps(&list(pa), &list(pb), names, var);
+        written(&impulses, "y")
+    };
+    Some(TransformResult { spec, content })
 }
 
 fn correlate(
@@ -644,7 +667,7 @@ fn correlate(
             .collect(),
     );
     let auto = names[0] == names[1];
-    let phi = format!("φ{}{}", index(names[0]), index(names[1]));
+    let phi = correlation_name(names);
     let pts: Vec<Point> = taus.iter().zip(&ys).map(|(&t, &y)| [t, y]).collect();
     let has_curve = pa.curve.is_some() || pb.curve.is_some();
     let mut curves = Vec::new();
@@ -670,8 +693,7 @@ fn correlate(
         }
         curves.push(c);
     }
-    curves.extend(impulse_curves(&impulses, "τ"));
-    if curves.is_empty() {
+    if impulses.is_empty() && curves.is_empty() {
         return None;
     }
     let lo = ys
@@ -689,10 +711,13 @@ fn correlate(
     spec.y = fine_axis(lo, hi.max(lo + 1e-9));
     spec.x_name = shift_name(time);
     spec.y_name = format!("{phi}(τ)");
-    Some(TransformResult {
-        spec,
-        content: TransformedContent::Curves(curves),
-    })
+    let content = if curves.is_empty() {
+        written(&impulses, "φ")
+    } else {
+        curves.extend(impulse_curves(&impulses, "τ"));
+        TransformedContent::Curves(curves)
+    };
+    Some(TransformResult { spec, content })
 }
 
 /// The shift where two signals match best: the largest positive value of their cross-correlation.
@@ -749,7 +774,7 @@ fn power_correlation(
         .map(|k| [k as f64 * dt, at(k)])
         .collect();
     let auto = names[0] == names[1];
-    let phi = format!("φ{}{}", index(names[0]), index(names[1]));
+    let phi = correlation_name(names);
     let mut c = Curve::new(pts.clone(), format!("{phi}(τ)"));
     c.rows.push((
         "Über eine Periode gemittelt".into(),
@@ -830,7 +855,7 @@ fn sequences(
             )
         }
         Operation::Correlation => {
-            let phi = format!("φ{}{}[κ]", index(names[0]), index(names[1]));
+            let phi = format!("{}[κ]", correlation_name(names));
             (
                 format!("{phi} = Σ {}[k]·{}[k + κ]", names[0], names[1]),
                 phi,
@@ -851,10 +876,22 @@ fn sequences(
     spec.x_name = x_name;
     spec.y_name = y_name;
     spec.sketch = source.sketch;
-    Some(TransformResult {
-        spec,
-        content: TransformedContent::Discrete { stems, label },
-    })
+    // A short result is written out, `y[k] = δ[k] + 3δ[k−1]`; how it is found stands in the steps.
+    let some = stems.iter().filter(|p| p[1].abs() > 1e-9).count();
+    let content = if (1..=crate::solution::MOST).contains(&some) {
+        let name = match op {
+            Operation::Convolution => "y",
+            Operation::Correlation => "φ",
+        };
+        spec.y_name = crate::chart_legend::call(name, &spec.x_name);
+        TransformedContent::Impulses {
+            stems,
+            name: Some(name),
+        }
+    } else {
+        TransformedContent::Discrete { stems, label }
+    };
+    Some(TransformResult { spec, content })
 }
 
 #[cfg(test)]
@@ -927,10 +964,17 @@ mod tests {
         assert!((value_at(&c.pts, 1.5).unwrap() - 2.0).abs() < 1e-9);
         assert!(value_at(&c.pts, 0.5).unwrap().abs() < 1e-9);
         let both = combine(&delta, &delta, ["x₁", "x₁"], Operation::Convolution, &axes).unwrap();
-        let arrows = curves(&both);
-        assert_eq!(arrows.len(), 1);
-        assert_eq!(arrows[0].label, "4·δ(t − 2)");
-        assert_eq!(arrows[0].arrow, ArrowAt::End);
+        let TransformedContent::Impulses { stems, name } = &both.content else {
+            panic!()
+        };
+        assert_eq!((stems.as_slice(), *name), (&[[2.0, 4.0]][..], Some("y")));
+        // Impulses beside a pulse: arrows, their sum written once.
+        let mut both = shape_of(Signal::new(Form::Discrete, 0.0, 1.0), "t");
+        crate::impulses::set(&mut both, &axes, &[[0.0, 1.0], [1.0, 3.0]]);
+        let r = combine(&both, &pulse, ["x₁", "x₂"], Operation::Convolution, &axes).unwrap();
+        let c = &curves(&r)[0];
+        assert!((value_at(&c.pts, 0.5).unwrap() - 1.0).abs() < 1e-9);
+        assert!((value_at(&c.pts, 1.5).unwrap() - 3.0).abs() < 1e-9);
     }
 
     #[test]
@@ -1011,7 +1055,9 @@ mod tests {
 
     #[test]
     fn sequences_convolve_into_a_sequence() {
-        let axes = Axes::of(&chart()).unwrap();
+        let mut sheet = chart();
+        Spec::discrete().write_into(&mut sheet.s);
+        let axes = Axes::of(&sheet).unwrap();
         let seq = |id: &str, vals: &[f64]| {
             let mut sh = shape_of(Signal::new(Form::Discrete, 0.0, 1.0), id);
             let stems: Vec<Point> = vals
@@ -1025,10 +1071,10 @@ mod tests {
         let x = seq("x", &[1.0, 1.0]);
         let h = seq("h", &[1.0, 2.0, 1.0]);
         let r = combine(&x, &h, ["x₁", "x₂"], Operation::Convolution, &axes).unwrap();
-        let TransformedContent::Discrete { stems, label } = &r.content else {
+        let TransformedContent::Impulses { stems, name } = &r.content else {
             panic!()
         };
-        assert_eq!(label, "(x₁ ∗ x₂)[k] = Σ x₁[i]·x₂[k − i]");
+        assert_eq!(*name, Some("y"));
         let vals: Vec<f64> = stems.iter().map(|p| p[1]).collect();
         assert_eq!(vals, vec![1.0, 3.0, 3.0, 1.0]);
     }

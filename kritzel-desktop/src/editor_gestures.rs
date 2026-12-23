@@ -264,6 +264,7 @@ impl Editor {
     }
 
     pub(super) fn cancel_canvas_input(&mut self) {
+        self.cancel_formula_work();
         self.pointer.rect = None;
         self.link_click = None;
         self.comment_tool_drag = None;
@@ -1425,6 +1426,28 @@ mod cancel_tests {
                 ed.study.drag.is_none() && ed.ruler_drag.is_none(),
                 "{at}: drag hangs"
             );
+            // A menu left open by a long press closes with a tap beside it, like any menu.
+            if ed.pointer.menu.is_some() || ed.object_context.is_some() {
+                let beside = pos2(4.0, 852.0);
+                for pressed in [true, false] {
+                    let button = egui::Event::PointerButton {
+                        pos: beside,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    };
+                    step(
+                        &mut ed,
+                        vec![],
+                        vec![egui::Event::PointerMoved(beside), button],
+                    );
+                }
+                step(&mut ed, vec![], vec![]);
+                assert!(
+                    ed.pointer.menu.is_none() && ed.object_context.is_none(),
+                    "{at}: the menu does not close"
+                );
+            }
             // The pen writes again.
             ed.sel.clear();
             ed.select_tool(Tool::Pen("BALLPOINT"));

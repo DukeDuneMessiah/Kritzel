@@ -771,6 +771,8 @@ pub struct Editor {
     pub angle_suggestions: bool,
     /// Formula boxes open by themselves (setting `chartFormulas`).
     pub chart_formulas: bool,
+    /// Lettering of new coordinate systems: print instead of handwriting (setting `chartPrint`).
+    pub chart_print: bool,
     pub shape_recognition: bool,
     pub scribble_erase: bool,
     pub scribble_erase_turns: u8,
@@ -1440,6 +1442,7 @@ impl Editor {
             chart_suggestions: true,
             angle_suggestions: true,
             chart_formulas: true,
+            chart_print: false,
             shape_recognition: true,
             scribble_erase: true,
             scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
@@ -2283,7 +2286,6 @@ impl Editor {
                 .block_gallery
                 .as_ref()
                 .is_some_and(blocks_ui::BlockGallery::has_dialog)
-            || self.chart_question_open()
             || self.size_dialog.is_some()
             || self.teach.is_some()
             // "Eigene Ziffern" and the coordinate system dialog: the pen writes into the dialog, not on the page
@@ -2297,7 +2299,6 @@ impl Editor {
                 right.alignment.is_some()
                     || right.comment.is_some()
                     || right.media.has_dialog()
-                    || right.chart_question_open()
                     || right.size_dialog.is_some()
                     || right.geometry_dialog.is_some()
             })
@@ -2706,10 +2707,6 @@ impl Editor {
         }
         self.search_dialog(ui, th, icons);
         self.block_gallery_ui(ui, th, gallery_rect);
-        self.chart_question_ui(ui, th, icons);
-        if let Some(right) = &mut self.split.editor {
-            right.chart_question_ui(ui, th, icons);
-        }
         self.size_dialog_ui(ui, th);
         if let Some(taught) = self.teach_dialog_ui(ui, th) {
             act = Some(taught);
@@ -2756,6 +2753,7 @@ impl Editor {
                 .max_rect(canvas),
         );
         self.canvas(&mut child, th, pen, pen_eraser, allow_start);
+        let canvas = self.canvas_rect.unwrap_or(canvas);
         self.note_edit_ui(ui, canvas, th, icons);
         // Per notebook (also the right one): put a finished cut-out clip in place; free without a job.
         self.poll_clip_background(ui.ctx());
@@ -3428,6 +3426,7 @@ impl Editor {
     }
 
     fn do_undo(&mut self) {
+        self.cancel_formula_work();
         self.angle_confirmation = None;
         // An open comment takes undo and redo of the main toolbar (its sheet has its own history).
         if self.comment_history(false) {
@@ -3461,6 +3460,7 @@ impl Editor {
         }
     }
     fn do_redo(&mut self) {
+        self.cancel_formula_work();
         self.angle_confirmation = None;
         if self.comment_history(true) {
             return;
@@ -6002,7 +6002,8 @@ impl Editor {
         pen_eraser: bool,
         allow_start: bool,
     ) {
-        let rect = ui.max_rect();
+        let rect = self.chart_keypad_row(ui, th, ui.max_rect(), allow_start);
+        ui.set_clip_rect(ui.clip_rect().intersect(rect));
         self.canvas_rect = Some(rect);
         // Idle for background work like the sharp PDF clip: pen near or writing, finger or mouse pressed.
         let input_busy = pen.near
@@ -6175,15 +6176,9 @@ impl Editor {
             tip_time,
         };
 
-        self.show_keep_ink(ui, rect, th);
-        self.show_angle_confirmation(ui, th, &cx);
-        self.show_chart_offer(ui, th, &cx);
-        self.show_tick_edit(ui, th, &cx);
-        self.formula_panels_ui(ui, th, &cx);
-        self.show_area_offer(ui, th, &cx);
-        self.show_line_offer(ui, th, &cx);
-        self.show_pair_offer(ui, th, &cx);
+        self.chart_legend_ui(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
+        self.tick_formula_ink(ui);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
         self.paint_pen_wheel(ui);
@@ -6276,6 +6271,7 @@ impl Editor {
         self.link_ui(ui, rect, th, view);
         self.alignment_ui(ui, th);
         self.diagram_ui(ui, th);
+        self.chart_strip(ui, th, rect, allow_start);
         self.comment_ui(ui, th, pen, pen_eraser);
         self.comment_list_ui(ui, th);
         self.object_context_ui(ui, th);
@@ -6520,7 +6516,7 @@ impl Editor {
             }
             return;
         }
-        if ctx.egui_wants_keyboard_input() {
+        if self.dismiss_chart_actions(ctx) || ctx.egui_wants_keyboard_input() {
             return;
         }
         // The open snippet bar closes itself on Escape; everything else (copy, cut, paste, undo) keeps working.
