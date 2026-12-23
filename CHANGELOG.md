@@ -3,6 +3,44 @@
 What changed in each release, in plain words. The release workflow takes the section of the pushed tag as the text of
 the GitHub release, so add a section `## vX.Y.Z` here before tagging (see `AGENTS.md`, section "Releases").
 
+## v0.8.0
+
+### New
+
+- **Start page for new users:** an empty library now offers what you can begin with: a notebook, an infinite canvas, a
+  PDF or a quick note, and below that connecting a cloud or linking a folder you already have.
+- **Formulas belong to the drawing:** the formulas of a coordinate system stand beside it on the page, handwritten or in
+  print, instead of in a window. Move and resize them, tap them to change a number, or write on them with the pen.
+- **Draw a wave, get the picture you need:** sketch a wave or impulses on empty paper, and Kritzel offers the matching
+  coordinate systems in one strip.
+- **Solutions step by step:** transforms and integrals can write their steps beside the result.
+- **More for signals and control engineering:** convolution and correlation, Fourier series, sampling with aliasing,
+  root locus, gain and phase margin in Bode plots, H(z) = Y/X, phasors, and measuring brackets for durations. Linked
+  charts follow when you change the original.
+- **Areas you hatch by hand:** scribble below a curve and Kritzel fills the area and writes its integral in the same
+  color and with the same letter. The integral, its limits and its integrand can be changed afterwards.
+- **Statistics:** a line of best fit through points you draw, with means, slope, intercept and correlation, and
+  probabilities below a normal curve.
+- **3D integrals:** surfaces z(x, y), volumes and paths you can turn and change with the pen.
+
+### Improved
+
+- **Library header:** one row instead of three. The name no longer appears twice, neither with Kritzel's own window
+  frame nor with that of the system. "New" and "Quick note" are in the filter row instead of floating over the page.
+- **Cloud sign-in:** the window stays in place when you switch between Nextcloud and OneDrive and explains each step.
+  A subject from Nextcloud is now set up within "Subjects and storages", without a second window.
+- **One set of icons:** the settings have the same gear everywhere, and the library uses the same line icons as the
+  Ribbon view.
+- **English:** texts that were still German are translated, among them the names of exported settings files.
+- **Components** in circuits can be turned freely again.
+
+### Fixed
+
+- **PDF export:** Greek letters, arrows, indices and roots in text boxes no longer come out as question marks.
+- **Tabs:** the way back to the folder no longer runs into the tab beside it in English.
+- **Git:** an empty `.git` folder above the library no longer causes an error message on every start.
+- **Selection bar** of the library: the close button shows its cross again.
+
 ## v0.7.1
 
 ### New

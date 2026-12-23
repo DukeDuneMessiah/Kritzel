@@ -236,6 +236,8 @@ pub enum Action {
     Locations,
     Refresh,
     Settings,
+    /// The logo in the title bar: back to the library's top level.
+    Home,
     /// Another order was chosen in the sort menu (the app stores it in the settings).
     Sort(SortOrder),
     /// Library shown as a list (`true`) or as cards of this size (button beside the sort order).
@@ -392,6 +394,9 @@ pub struct Library {
     pub show_recent: bool,
     /// The plain "new notebook" is an endless one (setting), marked in the menu "Neu".
     pub new_endless: bool,
+    /// Kritzel draws the window frame and nothing else needs its title bar: the library's header is the title bar
+    /// (the app sets it before each frame).
+    pub own_frame: bool,
     /// Order of notebooks and folders (setting `librarySort`).
     pub sort: SortOrder,
     /// Custom tab order and pinned tabs from the Ribbon view (used by `SortKey::Tabs`).
@@ -731,6 +736,7 @@ impl Library {
             card_size: CardSize::Medium,
             show_recent: true,
             new_endless: false,
+            own_frame: false,
             sort: SortOrder::default(),
             tab_order: Vec::new(),
             pinned_tabs: Vec::new(),
@@ -1670,14 +1676,32 @@ impl Library {
         let p = ui.painter().clone();
         p.rect_filled(full, CornerRadius::ZERO, th.bg);
 
-        // Top bar (TopAppBar): title or folder name with back arrow, on the right cloud, sync, search, trash, settings
-        let bar = Rect::from_min_size(full.min, vec2(full.width(), 64.0));
-        if th.is_expressive() {
+        // One header row: where you are on the left, the library's tools on the right. With the own window frame it is
+        // the title bar as well (user report 2026-12-23: a title bar and a header below it both said "Kritzel").
+        let bar_h = if TOUCH {
+            64.0
+        } else if self.own_frame {
+            crate::notebook_tabs::HEAD_HEIGHT
+        } else {
+            48.0
+        };
+        let bar = Rect::from_min_size(full.min, vec2(full.width(), bar_h));
+        if self.own_frame || th.is_expressive() {
             p.rect_filled(bar, CornerRadius::ZERO, th.head);
             p.hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, th.line));
         }
         let cy = bar.center().y;
         let mut tx = full.left() + 16.0;
+        let mut tools_right = full.right() - 16.0;
+        if self.own_frame {
+            crate::title_bar::drag_area(ui, bar);
+            tools_right = crate::title_bar::caption_buttons(ui, bar, th) - 8.0;
+            let (width, home) = crate::title_bar::logo(ui, bar, th, false);
+            if home.is_some() {
+                act = Some(Action::Home);
+            }
+            tx = bar.left() + width + 4.0;
+        }
         let show_back =
             !subjects_overview && (!self.folder.is_empty() || self.in_trash || self.has_subjects());
         if show_back {
@@ -1689,7 +1713,7 @@ impl Library {
             if icon_button(
                 ui,
                 &p,
-                pos2(tx + 20.0, cy),
+                pos2(tx + ICON_CELL / 2.0 - 4.0, cy),
                 "m_back",
                 tip,
                 th,
@@ -1709,18 +1733,8 @@ impl Library {
                     self.open_subjects();
                 }
             }
-            tx += 56.0;
+            tx += ICON_CELL + 4.0;
         }
-        let title = if subjects_overview {
-            crate::i18n::t("Fächer").to_string()
-        } else if self.in_trash {
-            crate::i18n::t("Papierkorb").to_string()
-        } else if self.folder.is_empty() {
-            self.location.clone().unwrap_or_else(|| "Kritzel".into())
-        } else {
-            self.folder.rsplit('/').next().unwrap_or("").to_string()
-        };
-        let location_picker = !subjects_overview && self.folder.is_empty() && !self.in_trash;
         #[cfg(not(target_arch = "wasm32"))]
         let pending = self.pending_docs();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1735,7 +1749,7 @@ impl Library {
         #[cfg(not(target_arch = "wasm32"))]
         let (cloud_icon, cloud_tip, cloud_color) = match self.cloud {
             crate::onedrive_ui::CloudState::Off => (
-                "a_cloudOff",
+                "r_cloudoff",
                 "Nicht angemeldet (OneDrive oder Nextcloud)",
                 th.muted,
             ),
@@ -1762,7 +1776,7 @@ impl Library {
         };
         #[cfg(target_arch = "wasm32")]
         let (cloud_icon, cloud_tip, cloud_color) = (
-            "a_cloudOff",
+            "r_cloudoff",
             "Kein Cloud-Anbieter verbunden (Sync über den Ordner)",
             th.muted,
         );
@@ -1781,19 +1795,19 @@ impl Library {
         #[cfg(target_arch = "wasm32")]
         let (refresh_tip, cloud_busy) = ("Mit dem Sync-Ordner abgleichen", false);
         let actions: [(&'static str, &str); 6] = [
-            ("m_settings", "Einstellungen"),
-            ("a_deleteSweep", "Papierkorb"),
-            ("m_search", "In allen Heften suchen"),
-            ("m_refresh", refresh_tip),
-            ("m_folderOpen", "Ablagen wechseln und verknüpfen"),
+            ("r_gear", "Einstellungen"),
+            ("r_del", "Papierkorb"),
+            ("r_search", "In allen Heften suchen"),
+            ("r_sync", refresh_tip),
+            ("r_folder", "Ablagen wechseln und verknüpfen"),
             (cloud_icon, cloud_tip),
         ];
-        let mut x = full.right() - 16.0 - 24.0;
+        let mut x = tools_right - ICON_CELL / 2.0;
         for (icon, tip) in actions {
-            if icon == "m_folderOpen" && cfg!(target_arch = "wasm32") {
+            if icon == "r_folder" && cfg!(target_arch = "wasm32") {
                 continue;
             }
-            if subjects_overview && matches!(icon, "a_deleteSweep" | "m_search") {
+            if subjects_overview && matches!(icon, "r_del" | "r_search") {
                 continue;
             }
             let col = if icon == cloud_icon {
@@ -1840,52 +1854,49 @@ impl Library {
             }
             if resp.clicked() {
                 match icon {
-                    "m_settings" => act = Some(Action::Settings),
-                    "a_deleteSweep" => self.in_trash = !self.in_trash,
-                    "m_search" => {
+                    "r_gear" => act = Some(Action::Settings),
+                    "r_del" => self.in_trash = !self.in_trash,
+                    "r_search" => {
                         self.search_open = !self.search_open;
                         self.search_focus = self.search_open;
                         if !self.search_open {
                             self.query.clear();
                         }
                     }
-                    "m_refresh" => act = Some(Action::Refresh),
-                    "m_folderOpen" => act = Some(Action::Locations),
+                    "r_sync" => act = Some(Action::Refresh),
+                    "r_folder" => act = Some(Action::Locations),
                     _ => act = Some(Action::OneDrive),
                 }
             }
-            x -= 48.0;
+            x -= ICON_CELL;
         }
         // The open search sits right before the buttons and the title ends before it, shortened with "…" (user
         // report 2026-12-12: the field lay over long subject names).
-        let buttons_left = x + 24.0;
-        let search_rect = (self.search_open && !self.selecting()).then(|| {
+        let buttons_left = x + ICON_CELL / 2.0;
+        let search_rect = (self.search_open && !(TOUCH && self.selecting())).then(|| {
             let width = (buttons_left - 12.0 - tx - 140.0).clamp(160.0, 420.0);
+            let height = crate::widgets::row_height();
             Rect::from_min_size(
-                pos2(buttons_left - 12.0 - width, cy - 20.0),
-                vec2(width, 40.0),
+                pos2(buttons_left - 12.0 - width, cy - height / 2.0),
+                vec2(width, height),
             )
         });
-        let title_width = (search_rect.map_or(buttons_left, |r| r.left() - 16.0) - tx).max(0.0);
-        let mut title_job =
-            egui::text::LayoutJob::simple_singleline(title, font(22.0, W::Semi), th.ink);
-        title_job.wrap = egui::text::TextWrapping::truncate_at_width(title_width);
-        let title = p.layout_job(title_job);
-        if location_picker && title_width > 0.0 {
-            let width = (title.size().x + 12.0).min(title_width);
-            let hit = Rect::from_center_size(pos2(tx + width / 2.0, cy), vec2(width, 48.0));
-            if ui
-                .interact(hit, ui.scope_id().with("library_locations"), Sense::click())
-                .on_hover_text(crate::i18n::t("Ablage wechseln"))
-                .clicked()
-            {
-                act = Some(Action::Locations);
-            }
+        let sync_w = if self.sync_status.is_some() {
+            84.0
+        } else {
+            0.0
+        };
+        let title_end = search_rect.map_or(buttons_left - sync_w, |r| r.left()) - 16.0;
+        let title_end = self.trail_ui(ui, th, tx, title_end, cy);
+        if self.own_frame && search_rect.is_none() && buttons_left - title_end > 24.0 {
+            crate::title_bar::add_caption_rect(Rect::from_min_max(
+                pos2(title_end + 8.0, bar.top()),
+                pos2(buttons_left - sync_w, bar.bottom()),
+            ));
         }
-        p.galley(pos2(tx, cy - title.size().y * 0.5), title, th.ink);
         // Running sync: small bar with "done/total" to the left of the cloud (the legacy Android app shows text there).
         if let Some((done, total, paused)) = self.sync_status {
-            let right = x + 16.0;
+            let right = buttons_left - 8.0;
             let label = if paused {
                 "pausiert".to_owned()
             } else if total == 0 {
@@ -1918,18 +1929,19 @@ impl Library {
                 p.rect_filled(fill, CornerRadius::same(2), color);
             }
         }
-        if self.selecting() {
+        if TOUCH && self.selecting() {
             if let Some(a) = self.selection_bar(ui, bar, th, icons) {
                 act = Some(a);
             }
         }
         if let Some(r) = search_rect {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            let field = child.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(crate::i18n::t("In allen Heften suchen …"))
-                    .desired_width(r.width())
-                    .margin(vec2(16.0, 9.0)),
+            let field = crate::widgets::text_field(
+                &mut child,
+                th,
+                &mut self.query,
+                "In allen Heften suchen …",
+                r.width(),
             );
             if std::mem::take(&mut self.search_focus) {
                 field.request_focus();
@@ -1947,7 +1959,48 @@ impl Library {
             y += self.release_update.show(ui, update_area);
         }
 
+        // Touch screens and narrow windows keep the main buttons in reach of the thumb, floating at the bottom right.
+        // Everywhere else they stand in the tool row with the filters, so nothing lies over the notebooks (user
+        // report 2026-12-23).
+        let floating = TOUCH || full.width() < 720.0;
+        use crate::widgets::Kind::{Primary, Secondary};
+        let tool_row = |ui: &mut Ui, left: f32, y: f32| {
+            ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("library_tools")
+                    .max_rect(Rect::from_min_max(
+                        pos2(left, y + 7.0),
+                        pos2(full.right() - PAD, y + 41.0),
+                    ))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            )
+        };
         if subjects_overview {
+            if !floating {
+                p.text(
+                    pos2(full.left() + PAD, y + 24.0),
+                    Align2::LEFT_CENTER,
+                    crate::i18n::plural(self.subjects.len() as u64, "{} Fach", "{} Fächer"),
+                    font(13.0, W::Medium),
+                    th.muted,
+                );
+                let mut tools = tool_row(ui, full.left() + PAD, y);
+                let label = "Fach verknüpfen";
+                if crate::widgets::button(
+                    &mut tools,
+                    th,
+                    icons,
+                    Primary,
+                    Some("m_add"),
+                    label,
+                    true,
+                )
+                .clicked()
+                {
+                    act = Some(Action::Locations);
+                }
+                y += TOOL_ROW;
+            }
             let body = Rect::from_min_max(pos2(full.left(), y), full.max);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
             crate::wheel_scroll::vertical(
@@ -1958,49 +2011,16 @@ impl Library {
                     if let Some(a) = self.subjects_body(ui, th, icons, compact) {
                         act = Some(a);
                     }
-                    ui.add_space(112.0);
+                    ui.add_space(if floating { 112.0 } else { 24.0 });
                 },
             );
-            let fab_label = crate::i18n::t("Fach verknüpfen");
-            let label_w = p
-                .layout_no_wrap(fab_label.into(), font(15.0, W::Semi), th.onacc)
-                .size()
-                .x;
-            let fab_w = 16.0 + 24.0 + 12.0 + label_w + 20.0;
-            let bottom_margin = if cfg!(target_os = "android") {
-                31.0
-            } else {
-                24.0
-            };
-            let fr = Rect::from_min_size(
-                full.right_bottom() - vec2(16.0 + fab_w, bottom_margin + 56.0),
-                vec2(fab_w, 56.0),
-            );
-            p.rect_filled(
-                fr.translate(vec2(0.0, 3.0)).expand(1.0),
-                CornerRadius::same(24),
-                Color32::from_black_alpha(40),
-            );
-            p.rect_filled(fr, CornerRadius::same(24), th.acc);
-            icons.paint(
-                &p,
-                fr.left_center() + vec2(28.0, 0.0),
-                24.0,
-                "m_add",
-                th.onacc,
-            );
-            p.text(
-                fr.left_center() + vec2(52.0, 0.0),
-                Align2::LEFT_CENTER,
-                fab_label,
-                font(15.0, W::Semi),
-                th.onacc,
-            );
-            if ui
-                .interact(fr, ui.scope_id().with("fab-subject-link"), Sense::click())
-                .clicked()
-            {
-                act = Some(Action::Locations);
+            if floating {
+                let at = full.right_bottom() - vec2(16.0, FLOAT_BOTTOM);
+                let (link, _) =
+                    floating_button(ui, th, icons, at, "m_add", "Fach verknüpfen", true);
+                if link.clicked() {
+                    act = Some(Action::Locations);
+                }
             }
             return act;
         }
@@ -2045,7 +2065,15 @@ impl Library {
         }
 
         // Filter (FilterChip: filled blue = selected, otherwise surfaceVariant without border)
-        if !self.in_trash {
+        let mut new_button = None;
+        if !TOUCH && self.selecting() {
+            // The selection's actions take the place of the filters.
+            let row = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), TOOL_ROW));
+            if let Some(a) = self.selection_bar(ui, row, th, icons) {
+                act = Some(a);
+            }
+            y += TOOL_ROW;
+        } else if !self.in_trash {
             let nq = self
                 .entries
                 .iter()
@@ -2068,14 +2096,15 @@ impl Library {
             if has_arch {
                 chips.push((Chip::All, "Archiv".into()));
             }
+            let chip_y = y + (TOOL_ROW - CHIP_H) / 2.0;
             let mut cx = full.left() + PAD;
             for (i, (c, label)) in chips.iter().enumerate() {
                 let w = p
-                    .layout_no_wrap(crate::i18n::tx(label), font(14.0, W::Medium), th.ink)
+                    .layout_no_wrap(crate::i18n::tx(label), chip_font(), th.ink)
                     .size()
                     .x
-                    + 32.0;
-                let r = Rect::from_min_size(pos2(cx, y + 8.0), vec2(w, 32.0));
+                    + CHIP_H;
+                let r = Rect::from_min_size(pos2(cx, chip_y), vec2(w, CHIP_H));
                 let is_arch_chip = i == 3;
                 let on = if is_arch_chip {
                     self.in_archive
@@ -2089,83 +2118,56 @@ impl Library {
                 }
                 cx += w + 8.0;
             }
-            let right = full.right() - PAD;
+            let mut right = full.right() - PAD;
+            if !floating {
+                let mut tools = tool_row(ui, cx, y);
+                tools.spacing_mut().item_spacing.x = 8.0;
+                let new = crate::widgets::button(
+                    &mut tools,
+                    th,
+                    icons,
+                    Primary,
+                    Some("m_add"),
+                    "Neu",
+                    true,
+                );
+                let label = "Schnelle Notiz";
+                let text = p.layout_no_wrap(crate::i18n::tx(label), font(13.0, W::Medium), th.ink);
+                // Room for the two round buttons beside it, otherwise only its icon.
+                let quick = if new.rect.left() - cx > text.size().x + 56.0 + 2.0 * 36.0 + 32.0 {
+                    crate::widgets::button(
+                        &mut tools,
+                        th,
+                        icons,
+                        Secondary,
+                        Some("g_quick"),
+                        label,
+                        true,
+                    )
+                } else {
+                    crate::widgets::icon_button(&mut tools, th, icons, "g_quick", false, label)
+                };
+                if quick
+                    .on_hover_text(crate::i18n::t("Sofort losschreiben, später einsortieren"))
+                    .clicked()
+                {
+                    act = Some(Action::New(New::Quick));
+                }
+                right = tools.min_rect().left() - 16.0;
+                new_button = Some(new);
+            }
             // List or cards, and the card size, right beside the sort order (user wish 2026-12-12).
             let view_left = right - 36.0;
             if view_left > cx {
-                if let Some(view) = self.view_button(ui, &p, th, icons, view_left, y + 8.0, compact)
+                if let Some(view) = self.view_button(ui, &p, th, icons, view_left, chip_y, compact)
                 {
                     act = Some(view);
                 }
             }
-            if let Some(order) = self.sort_button(ui, &p, th, icons, cx, view_left - 8.0, y + 8.0) {
+            if let Some(order) = self.sort_button(ui, &p, th, icons, cx, view_left - 8.0, chip_y) {
                 act = Some(Action::Sort(order));
             }
-            y += 48.0;
-
-            // Breadcrumbs (TextButton): (optional "Fächer" ›) "Alle Hefte"/subject › folder › subfolder
-            if self.chip == Chip::All
-                && (self.has_subjects()
-                    || !self.folder.is_empty()
-                    || !self.subfolders().is_empty()
-                    || self.in_archive)
-            {
-                let mut bx = full.left() + 8.0;
-                // `None` = return to subjects overview; `Some(path)` = folder inside current subject.
-                let mut trail: Vec<(String, Option<String>)> = Vec::new();
-                if self.has_subjects() {
-                    trail.push(("Fächer".to_string(), None));
-                }
-                let root_label = if self.in_archive {
-                    "Archiv".to_string()
-                } else if self.has_subjects() {
-                    self.location
-                        .clone()
-                        .unwrap_or_else(|| "Kritzel-Ordner".to_string())
-                } else {
-                    "Alle Hefte".to_string()
-                };
-                trail.push((root_label, Some(String::new())));
-                let fp: Vec<String> = parts(&self.folder).iter().map(|s| s.to_string()).collect();
-                for i in 0..fp.len() {
-                    trail.push((fp[i].clone(), Some(fp[..=i].join("/"))));
-                }
-                for (i, (label, target)) in trail.iter().enumerate() {
-                    if i > 0 {
-                        p.text(
-                            pos2(bx + 4.0, y + 22.0),
-                            Align2::LEFT_CENTER,
-                            "›",
-                            font(15.0, W::Regular),
-                            th.ink,
-                        );
-                        bx += 14.0;
-                    }
-                    let g = p.layout_no_wrap(crate::i18n::tx(label), font(15.0, W::Semi), th.acc);
-                    let r = Rect::from_min_size(pos2(bx, y + 2.0), vec2(g.size().x + 24.0, 40.0));
-                    if ui
-                        .interact(r, ui.scope_id().with(("crumb", i)), Sense::click())
-                        .clicked()
-                    {
-                        match target {
-                            None => self.open_subjects(),
-                            Some(key) => {
-                                self.folder = key.clone();
-                                if key.is_empty() && !self.in_archive {
-                                    self.in_archive = false;
-                                }
-                            }
-                        }
-                    }
-                    p.galley(
-                        pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0),
-                        g,
-                        th.acc,
-                    );
-                    bx = r.right();
-                }
-                y += 44.0;
-            }
+            y += TOOL_ROW;
         }
 
         // Content (scrollable)
@@ -2179,51 +2181,23 @@ impl Library {
                 if let Some(a) = self.body(ui, th, icons, compact) {
                     act = Some(a);
                 }
-                ui.add_space(112.0);
+                ui.add_space(if floating { 112.0 } else { 24.0 });
             },
         );
 
-        // Floating buttons at the bottom right: "Schnelle Notiz" (quick note) (48 dp, radius 20) and "Neu"
-        // (ExtendedFAB, radius 24) ExtendedFAB like the legacy Android app: 56 dp high, 16 dp margin (plus the gesture
-        // bar at the bottom), width from the text.
-        let neu_w = p
-            .layout_no_wrap("Neu".into(), font(15.0, W::Semi), th.onacc)
-            .size()
-            .x;
-        let fab_w = 16.0 + 24.0 + 12.0 + neu_w + 20.0;
-        let bottom_margin = if cfg!(target_os = "android") {
-            31.0
-        } else {
-            24.0
+        if floating && !self.in_trash {
+            let at = full.right_bottom() - vec2(16.0, FLOAT_BOTTOM);
+            let (new, left) = floating_button(ui, th, icons, at, "m_add", "Neu", true);
+            let at = pos2(left - 12.0, at.y);
+            let (quick, _) = floating_button(ui, th, icons, at, "g_quick", "Schnelle Notiz", false);
+            if quick.clicked() {
+                act = Some(Action::New(New::Quick));
+            }
+            new_button = Some(new);
+        }
+        let Some(new) = new_button else {
+            return act;
         };
-        let fr = Rect::from_min_size(
-            full.right_bottom() - vec2(16.0 + fab_w, bottom_margin + 56.0),
-            vec2(fab_w, 56.0),
-        );
-        p.rect_filled(
-            fr.translate(vec2(0.0, 3.0)).expand(1.0),
-            CornerRadius::same(24),
-            Color32::from_black_alpha(40),
-        );
-        p.rect_filled(fr, CornerRadius::same(24), th.acc);
-        icons.paint(
-            &p,
-            fr.left_center() + vec2(28.0, 0.0),
-            24.0,
-            "m_add",
-            th.onacc,
-        );
-        p.text(
-            fr.left_center() + vec2(52.0, 0.0),
-            Align2::LEFT_CENTER,
-            crate::i18n::t("Neu"),
-            font(15.0, W::Semi),
-            th.onacc,
-        );
-        let new = ui.interact(fr, ui.scope_id().with("fab-new"), Sense::click());
-        new.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), crate::i18n::t("Neu"))
-        });
         let folder = !self.in_trash && !self.in_archive && self.folder != QUICK_FOLDER;
         let place = if folder {
             self.folder.clone()
@@ -2251,43 +2225,261 @@ impl Library {
                     }
                 });
             });
-        let qw = p
-            .layout_no_wrap("Schnelle Notiz".into(), font(15.0, W::Semi), th.ink)
-            .size()
-            .x
-            + 16.0
-            + 22.0
-            + 8.0
-            + 16.0;
-        let qr = Rect::from_min_size(
-            pos2(fr.left() - 12.0 - qw, fr.center().y - 24.0),
-            vec2(qw, 48.0),
-        );
-        p.rect_filled(
-            qr.translate(vec2(0.0, 3.0)).expand(1.0),
-            CornerRadius::same(20),
-            Color32::from_black_alpha(30),
-        );
-        p.rect_filled(qr, CornerRadius::same(20), th.surface);
-        icons.paint(
-            &p,
-            qr.left_center() + vec2(27.0, 0.0),
-            22.0,
-            "g_quick",
-            th.muted,
-        );
-        p.text(
-            qr.left_center() + vec2(46.0, 0.0),
-            Align2::LEFT_CENTER,
-            crate::i18n::t("Schnelle Notiz"),
-            font(15.0, W::Semi),
-            th.ink,
-        );
-        if ui
-            .interact(qr, ui.scope_id().with("fab-quick"), Sense::click())
-            .clicked()
+        act
+    }
+
+    /// Where the library stands, from the top level down (`None`: all subjects, `Some(folder)`: a level of this
+    /// storage location). The last one is what is shown.
+    fn trail(&self) -> Vec<(String, Option<String>)> {
+        use crate::i18n::t;
+        let mut trail = Vec::new();
+        if self.has_subjects() {
+            trail.push((t("Fächer").to_owned(), None));
+        }
+        if self.in_subjects() {
+            return trail;
+        }
+        let root = match &self.location {
+            _ if self.in_archive => t("Archiv").to_owned(),
+            Some(name) => name.clone(),
+            None if self.has_subjects() => t("Kritzel-Ordner").to_owned(),
+            None => t("Bibliothek").to_owned(),
+        };
+        trail.push((root, Some(String::new())));
+        if self.in_trash {
+            trail.push((t("Papierkorb").to_owned(), Some(self.folder.clone())));
+            return trail;
+        }
+        let levels = parts(&self.folder);
+        for i in 0..levels.len() {
+            let path = levels[..=i].join("/");
+            trail.push((folder_label(&path), Some(path)));
+        }
+        trail
+    }
+
+    /// The title of the header: the shown level, with the levels above it in front to go back to. Returns its right
+    /// end.
+    fn trail_ui(&mut self, ui: &Ui, th: &Theme, left: f32, right: f32, cy: f32) -> f32 {
+        let trail = self.trail();
+        let size = if TOUCH { 22.0 } else { 16.0 };
+        let p = ui.painter();
+        let last = trail.len() - 1;
+        let galleys: Vec<_> = trail
+            .iter()
+            .enumerate()
+            .map(|(i, (label, _))| {
+                let (weight, ink) = if i == last {
+                    (W::Semi, th.ink)
+                } else {
+                    (W::Medium, th.muted)
+                };
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    label.clone(),
+                    font(size, weight),
+                    ink,
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width((right - left).max(0.0));
+                p.layout_job(job)
+            })
+            .collect();
+        let quiet =
+            |text: &str| p.layout_no_wrap(text.to_owned(), font(size, W::Regular), th.muted);
+        let (sep, gap) = (quiet("›"), quiet("…"));
+        let sep_w = sep.size().x + 16.0;
+        let widths: Vec<f32> = galleys.iter().map(|g| g.size().x).collect();
+        let mut x = left;
+        for (k, level) in crumb_levels(&widths, sep_w, gap.size().x, right - left)
+            .into_iter()
+            .enumerate()
         {
-            act = Some(Action::New(New::Quick));
+            if k > 0 {
+                p.galley(
+                    pos2(x + 8.0, cy - sep.size().y / 2.0),
+                    sep.clone(),
+                    th.muted,
+                );
+                x += sep_w;
+            }
+            let Some(i) = level else {
+                p.galley(pos2(x, cy - gap.size().y / 2.0), gap.clone(), th.muted);
+                x += gap.size().x;
+                continue;
+            };
+            let galley = galleys[i].clone();
+            let rect = Rect::from_min_size(
+                pos2(x, cy - galley.size().y / 2.0),
+                vec2(galley.size().x, galley.size().y),
+            );
+            if i < last {
+                let hit = rect.expand2(vec2(6.0, 6.0));
+                let resp = ui.interact(hit, ui.scope_id().with(("crumb", i)), Sense::click());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &trail[i].0)
+                });
+                if resp.hovered() {
+                    p.rect_filled(hit, CornerRadius::same(8), th.hover());
+                }
+                if resp.clicked() {
+                    self.in_trash = false;
+                    match &trail[i].1 {
+                        None => self.open_subjects(),
+                        Some(folder) => self.folder.clone_from(folder),
+                    }
+                }
+            }
+            p.galley(rect.min, galley, th.ink);
+            x = rect.right();
+        }
+        x
+    }
+
+    /// Start page of an empty library or folder: what can be created, as tiles, and at the top level the two ways to
+    /// notebooks that already exist somewhere else. It fills the window a new user sees first (user report
+    /// 2026-12-23: only one line of text stood there).
+    fn start_page(
+        &self,
+        ui: &mut Ui,
+        th: &Theme,
+        icons: &mut Icons,
+        below_recent: bool,
+    ) -> Option<Action> {
+        const TILE: egui::Vec2 = vec2(204.0, 132.0);
+        const TILES: [(New, &str, &str, &str); 4] = [
+            (
+                New::Template,
+                "r_addpage",
+                "Notizbuch",
+                "Papierseiten, liniert, kariert oder leer",
+            ),
+            (
+                New::Endless,
+                "r_endless",
+                "Endlosheft",
+                "Unbegrenzt, wächst beim Schreiben mit",
+            ),
+            (
+                New::OpenPdf,
+                "r_pdf",
+                "PDF öffnen",
+                "Direkt darauf schreiben und markieren",
+            ),
+            (
+                New::Quick,
+                "g_quick",
+                "Schnelle Notiz",
+                "Sofort losschreiben, später einsortieren",
+            ),
+        ];
+        let mut act = None;
+        let top = self.folder.is_empty();
+        let room = ui.available_width() - 2.0 * PAD;
+        let fit = ((room + GAP) / (TILE.x + GAP)).floor() as usize;
+        let cols = match fit {
+            0 | 1 => 1,
+            2 | 3 => 2,
+            _ => 4,
+        };
+        let rows = TILES.len().div_ceil(cols);
+        let width = (cols as f32 * (TILE.x + GAP) - GAP).min(room);
+        let tile = vec2((width + GAP) / cols as f32 - GAP, TILE.y);
+        let left = ui.max_rect().left() + PAD + (room - width) / 2.0;
+        let height = 72.0 + rows as f32 * (TILE.y + GAP) + if top { 84.0 } else { 0.0 };
+        // A little above the middle; below "Zuletzt geöffnet" right after it.
+        let free = ui.clip_rect().bottom() - ui.cursor().top() - height;
+        ui.add_space(if below_recent {
+            24.0
+        } else {
+            (free * 0.42).max(20.0)
+        });
+        let line = |ui: &mut Ui, height: f32, text: &str, size: f32, weight: W, ink: Color32| {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+            let g = ui
+                .painter()
+                .layout(crate::i18n::tx(text), font(size, weight), ink, room);
+            ui.painter()
+                .galley(pos2(r.center().x - g.size().x / 2.0, r.top()), g, ink);
+        };
+        let (title, hint) = if top {
+            (
+                "Womit möchtest du anfangen?",
+                "Alles Weitere, auch Importe aus anderen Apps, findest du unter „Neu“.",
+            )
+        } else {
+            (
+                "Dieser Ordner ist noch leer",
+                "Was du hier anlegst, liegt gleich in diesem Ordner.",
+            )
+        };
+        ui.spacing_mut().item_spacing.y = 0.0;
+        line(ui, 30.0, title, 20.0, W::Semi, th.ink);
+        line(ui, 42.0, hint, 13.0, W::Regular, th.muted);
+        // Quick notes always go to their own inbox, so a folder does not offer them.
+        let tiles: Vec<_> = TILES
+            .into_iter()
+            .filter(|(new, ..)| top || *new != New::Quick)
+            .collect();
+        for row in tiles.chunks(cols) {
+            let (r, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), TILE.y + GAP), Sense::hover());
+            let row_w = row.len() as f32 * (tile.x + GAP) - GAP;
+            let start = if rows == 1 {
+                left + (width - row_w) / 2.0
+            } else {
+                left
+            };
+            for (i, (new, icon, title, hint)) in row.iter().enumerate() {
+                let at = pos2(start + i as f32 * (tile.x + GAP), r.top());
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("start_tile", *icon))
+                        .max_rect(Rect::from_min_size(at, tile)),
+                );
+                if crate::widgets::action_tile(&mut child, th, icons, tile, icon, title, hint)
+                    .clicked()
+                {
+                    act = Some(Action::New(*new));
+                }
+            }
+        }
+        if top && cfg!(not(target_arch = "wasm32")) {
+            use crate::widgets::Kind::Secondary;
+            ui.add_space(12.0);
+            line(
+                ui,
+                22.0,
+                "Du hast schon Hefte auf einem anderen Gerät?",
+                13.0,
+                W::Medium,
+                th.muted,
+            );
+            let mut ways = vec![(
+                "r_folder",
+                "Vorhandenen Ordner verknüpfen",
+                Action::Locations,
+            )];
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.cloud == crate::onedrive_ui::CloudState::Off {
+                ways.insert(0, ("r_cloud", "Cloud verbinden", Action::OneDrive));
+            }
+            let text_w = |text: &str| {
+                let font = font(13.0, W::Medium);
+                let text = crate::i18n::tx(text);
+                ui.painter().layout_no_wrap(text, font, th.ink).size().x + 56.0
+            };
+            let total = ways.iter().map(|(_, label, _)| text_w(label)).sum::<f32>()
+                + 8.0 * (ways.len() - 1) as f32;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+                for (icon, label, action) in ways {
+                    if crate::widgets::button(ui, th, icons, Secondary, Some(icon), label, true)
+                        .clicked()
+                    {
+                        act = Some(action);
+                    }
+                }
+            });
         }
         act
     }
@@ -2377,6 +2569,16 @@ impl Library {
                 empty(ui, th, "Wird geladen …");
                 return act;
             }
+            if self.chip == Chip::All && !self.in_archive {
+                // Quick notes lie in their own inbox: opened lately, they still show here.
+                let mut recent = false;
+                if self.show_recent && !compact && self.folder.is_empty() {
+                    let (shown, recent_act) = self.recent_row(ui, th, icons);
+                    recent = shown;
+                    act = recent_act;
+                }
+                return self.start_page(ui, th, icons, recent).or(act);
+            }
             let msg = match self.chip {
                 Chip::Fav => {
                     "Keine Favoriten. Wähle ein Heft und tippe auf den Stern, oder halte einen Ordner gedrückt und wähle „Zu Favoriten“."
@@ -2384,10 +2586,9 @@ impl Library {
                 Chip::Quick => {
                     "Hier liegen deine schnellen Notizen, bis du sie sortierst. Tippe auf „Schnelle Notiz“, schreib los und räume später auf."
                 }
-                Chip::All if self.in_archive => {
+                Chip::All => {
                     "Das Archiv ist leer. Halte einen Ordner gedrückt und wähle „Archivieren“."
                 }
-                Chip::All => "Noch keine Hefte. Tippe auf „Neu“.",
             };
             empty(ui, th, msg);
             return act;
@@ -2439,7 +2640,9 @@ impl Library {
             }
         } else if !folders.is_empty() {
             if showed_recent {
-                header(ui, th, "Ordner", 12.0);
+                // The number also tells "Folder" from "Folders", which German does not.
+                let title = crate::i18n::plural(folders.len() as u64, "{} Ordner", "{} Ordner");
+                header(ui, th, &title, 12.0);
             } else {
                 // Without "Zuletzt geöffnet" above, the folders sit directly under the filter row.
                 ui.add_space(8.0);
@@ -2479,7 +2682,8 @@ impl Library {
 
         if !list.is_empty() {
             if !folders.is_empty() || showed_recent {
-                header(ui, th, "Hefte", 12.0);
+                let title = crate::i18n::plural(list.len() as u64, "{} Heft", "{} Hefte");
+                header(ui, th, &title, 12.0);
             }
             let action = if compact {
                 self.notebook_list(ui, th, icons, &list)
@@ -2691,6 +2895,18 @@ impl Library {
         !self.selected.is_empty() || !self.selected_folders.is_empty()
     }
 
+    /// Selects the notebook with this title, as a tap on its mark does.
+    #[cfg(test)]
+    pub(crate) fn select_for_test(&mut self, title: &str) {
+        let entry = self.entries.iter().find(|e| e.meta.title == title);
+        self.selected.insert(entry.expect(title).path.clone());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_trash_for_test(&mut self) {
+        self.in_trash = true;
+    }
+
     pub fn clear_selection(&mut self) {
         self.selected.clear();
         self.selected_folders.clear();
@@ -2748,27 +2964,35 @@ impl Library {
         let mut close = false;
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(bar.shrink2(vec2(16.0, 12.0)))
+                .max_rect(bar.shrink2(vec2(PAD - 8.0, 0.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let ui = &mut child;
-        if ui
-            .button("✕")
-            .on_hover_text(crate::i18n::t("Auswahl beenden"))
-            .clicked()
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if crate::widgets::icon_button(ui, th, icons, "r_close", false, "Auswahl beenden").clicked()
         {
             close = true;
         }
         ui.label(
             egui::RichText::new(crate::i18n::trs(format!("{count} ausgewählt")))
-                .font(font(18.0, W::Semi))
+                .font(font(15.0, W::Semi))
                 .color(th.ink),
         );
-        ui.add_space(16.0);
+        ui.add_space(8.0);
+        // Too narrow for the names: the same actions as icons with their name as a tooltip.
+        let named = bar.width() >= 760.0;
+        let tool = |ui: &mut Ui, icons: &mut Icons, icon: &'static str, label: &str| {
+            if named {
+                let kind = crate::widgets::Kind::Secondary;
+                crate::widgets::button(ui, th, icons, kind, Some(icon), label, true)
+            } else {
+                crate::widgets::icon_button(ui, th, icons, icon, false, label)
+            }
+        };
         if only_docs
             && !notes
             && docs.len() >= 2
-            && ui.button(crate::i18n::t("Zusammenfügen …")).clicked()
+            && tool(ui, icons, "r_group", "Zusammenfügen …").clicked()
         {
             self.merge_title = Some(String::new());
         }
@@ -2777,7 +3001,7 @@ impl Library {
         } else {
             "Zu Favoriten"
         };
-        if ui.button(crate::i18n::tx(fav_label)).clicked() {
+        if tool(ui, icons, "m_star", fav_label).clicked() {
             act = Some(SelectionAction::Favorite(
                 paths.clone(),
                 folders.clone(),
@@ -2785,31 +3009,43 @@ impl Library {
             ));
         }
         if only_docs {
-            if ui.button(crate::i18n::t("Duplizieren")).clicked() {
+            if tool(ui, icons, "r_dup", "Duplizieren").clicked() {
                 act = Some(SelectionAction::Duplicate(paths.clone()));
             }
-            ui.menu_button(crate::i18n::t("In Ordner verschieben"), |ui| {
-                if ui.button(crate::i18n::t("Oberste Ebene")).clicked() {
-                    act = Some(SelectionAction::Move(paths.clone(), String::new()));
-                    ui.close();
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for folder in &targets {
-                            if ui.button(folder).clicked() {
-                                act = Some(SelectionAction::Move(paths.clone(), folder.clone()));
-                                ui.close();
-                            }
-                        }
-                    });
-            });
-            if ui
-                .button(egui::RichText::new(crate::i18n::t("In den Papierkorb")).color(th.err))
-                .clicked()
-            {
+            let to = tool(ui, icons, "r_folder", "In Ordner verschieben");
+            if tool(ui, icons, "r_del", "In den Papierkorb").clicked() {
                 act = Some(SelectionAction::Trash(ids.clone()));
             }
+            let frame = egui::Frame::popup(ui.style())
+                .fill(th.surface)
+                .stroke(Stroke::new(1.0, th.line2))
+                .corner_radius(12)
+                .inner_margin(6);
+            egui::Popup::menu(&to).app_menu().frame(frame).show(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.set_width(260.0);
+                let top = crate::i18n::t("Oberste Ebene").to_owned();
+                let rows = std::iter::once((top, String::new()))
+                    .chain(targets.iter().map(|f| (f.replace('/', " › "), f.clone())));
+                let area = egui::ScrollArea::vertical().max_height(320.0);
+                crate::wheel_scroll::vertical(ui, "selection_move", area, |ui| {
+                    for (label, folder) in rows {
+                        if crate::new_menu::row(
+                            ui,
+                            th,
+                            icons,
+                            "r_folder",
+                            &label,
+                            crate::new_menu::Extra::default(),
+                        )
+                        .clicked()
+                        {
+                            act = Some(SelectionAction::Move(paths.clone(), folder));
+                            ui.close();
+                        }
+                    }
+                });
+            });
         }
         if only_folders {
             let label = if all_archived {
@@ -2817,7 +3053,7 @@ impl Library {
             } else {
                 "Archivieren"
             };
-            if ui.button(crate::i18n::tx(label)).clicked() {
+            if tool(ui, icons, "lib_arch", label).clicked() {
                 act = Some(SelectionAction::Archive(folders.clone(), !all_archived));
             }
         }
@@ -3378,7 +3614,8 @@ impl Library {
         let galley = |s: &str| p.layout_no_wrap(s.to_owned(), f.clone(), th.muted);
         let sep = galley(" › ");
         let gap = galley("…");
-        let widths: Vec<f32> = parts.iter().map(|s| DOT + galley(s).size().x).collect();
+        let names: Vec<String> = parts.iter().map(|s| folder_label(s)).collect();
+        let widths: Vec<f32> = names.iter().map(|s| DOT + galley(s).size().x).collect();
         let mut x = at.x + 2.0;
         for (k, level) in crumb_levels(&widths, sep.size().x, gap.size().x, end - x)
             .into_iter()
@@ -3400,7 +3637,7 @@ impl Library {
             );
             x += DOT;
             let mut job =
-                egui::text::LayoutJob::simple_singleline(parts[i].to_owned(), f.clone(), th.muted);
+                egui::text::LayoutJob::simple_singleline(names[i].clone(), f.clone(), th.muted);
             job.wrap = egui::text::TextWrapping::truncate_at_width((end - x).max(0.0));
             let g = p.layout_job(job);
             p.galley(pos2(x, at.y - g.size().y / 2.0), g.clone(), th.muted);
@@ -3781,6 +4018,8 @@ impl Library {
                     "Noch {} Tage im Papierkorb",
                     self.trash_days_left(&e.meta.id)
                 )
+            } else if e.meta.folder == QUICK_FOLDER && self.folder.is_empty() {
+                folder_label(QUICK_FOLDER)
             } else if e.meta.folder != self.folder {
                 e.meta.folder.clone()
             } else {
@@ -4779,6 +5018,72 @@ fn crumb_levels(widths: &[f32], sep: f32, gap: f32, max_w: f32) -> Vec<Option<us
     vec![Some(n - 1)]
 }
 
+/// Touch screens: larger targets, floating main buttons.
+const TOUCH: bool = cfg!(any(target_os = "android", target_os = "ios"));
+/// Square an icon button of the header takes.
+const ICON_CELL: f32 = if TOUCH { 48.0 } else { 36.0 };
+/// Row with the filters and the main buttons, and the height of a chip in it (as `widgets::chip`).
+const TOOL_ROW: f32 = 48.0;
+const CHIP_H: f32 = if TOUCH { 32.0 } else { 30.0 };
+/// Floating buttons end this far above the lower edge (on the tablet above the gesture bar).
+const FLOAT_BOTTOM: f32 = if TOUCH { 31.0 } else { 24.0 };
+
+fn chip_font() -> egui::FontId {
+    font(if TOUCH { 14.0 } else { 13.0 }, W::Medium)
+}
+
+/// Name of a folder as shown (its last level): the inbox for quick notes has the same folder name in every language.
+pub(crate) fn folder_label(path: &str) -> String {
+    match path.rsplit('/').next().unwrap_or_default() {
+        QUICK_FOLDER => crate::i18n::t("Schnelle Notizen").to_owned(),
+        name => name.to_owned(),
+    }
+}
+
+/// Floating button whose lower right corner is `corner`; the main one is filled. Returns its left edge too.
+fn floating_button(
+    ui: &Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    corner: Pos2,
+    icon: &'static str,
+    label: &str,
+    main: bool,
+) -> (egui::Response, f32) {
+    let (fill, ink) = if main {
+        (th.acc, th.onacc)
+    } else {
+        (th.surface, th.ink)
+    };
+    let text = ui
+        .painter()
+        .layout_no_wrap(crate::i18n::tx(label), font(15.0, W::Semi), ink);
+    let size = vec2(18.0 + 22.0 + 10.0 + text.size().x + 22.0, 52.0);
+    let r = Rect::from_min_size(corner - size, size);
+    let resp = ui.interact(r, ui.scope_id().with(("floating", icon)), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text.text())
+    });
+    let radius = CornerRadius::same(26);
+    let p = ui.painter();
+    p.rect_filled(
+        r.translate(vec2(0.0, 3.0)).expand(1.0),
+        CornerRadius::same(27),
+        Color32::from_black_alpha(36),
+    );
+    p.rect_filled(r, radius, fill);
+    if !main {
+        p.rect_stroke(r, radius, Stroke::new(1.0, th.line2), StrokeKind::Inside);
+    }
+    if resp.hovered() {
+        p.rect_filled(r, radius, th.hover());
+    }
+    icons.paint(p, r.left_center() + vec2(29.0, 0.0), 22.0, icon, ink);
+    let at = pos2(r.left() + 50.0, r.center().y - text.size().y / 2.0);
+    p.galley(at, text, ink);
+    (resp, r.left())
+}
+
 /// Section title like `Text(…, style = titleSmall, color = onSurfaceVariant)`.
 fn header(ui: &mut Ui, th: &Theme, title: &str, top: f32) {
     ui.add_space(top);
@@ -4829,15 +5134,15 @@ fn icon_button(
     icons: &mut Icons,
     col: Color32,
 ) -> egui::Response {
-    let r = Rect::from_center_size(c, vec2(48.0, 48.0));
-    let resp = ui
-        .interact(r, ui.scope_id().with(icon), Sense::click())
-        .on_hover_text(crate::i18n::tx(tip));
+    let tip = crate::i18n::tx(tip);
+    let r = Rect::from_center_size(c, vec2(ICON_CELL, ICON_CELL));
+    let resp = ui.interact(r, ui.scope_id().with(icon), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &tip));
     if resp.hovered() {
-        p.circle_filled(c, 20.0, th.surface2);
+        p.circle_filled(c, ICON_CELL / 2.0 - 2.0, th.hover());
     }
-    icons.paint(p, c, 24.0, icon, col);
-    resp
+    icons.paint(p, c, if TOUCH { 24.0 } else { 20.0 }, icon, col);
+    resp.on_hover_text(tip)
 }
 
 pub fn pill(
@@ -4893,7 +5198,7 @@ impl Library {
         top: f32,
         list: bool,
     ) -> Option<Action> {
-        let r = Rect::from_min_size(pos2(left, top), vec2(36.0, 32.0));
+        let r = Rect::from_min_size(pos2(left, top), vec2(36.0, CHIP_H));
         let resp = ui
             .interact(r, ui.scope_id().with("library_view"), Sense::click())
             .on_hover_text(crate::i18n::t("Ansicht der Bibliothek"));
@@ -4978,14 +5283,14 @@ impl Library {
         } else {
             "a_arrowDownward"
         };
-        let text = p.layout_no_wrap(label.clone(), font(14.0, W::Medium), th.ink);
+        let text = p.layout_no_wrap(label.clone(), chip_font(), th.ink);
         let full_w = 12.0 + 18.0 + 6.0 + text.size().x + 14.0;
         let with_label = right - full_w >= min_left + 8.0;
         let w = if with_label { full_w } else { 36.0 };
         if right - w < min_left {
             return None;
         }
-        let r = Rect::from_min_size(pos2(right - w, top), vec2(w, 32.0));
+        let r = Rect::from_min_size(pos2(right - w, top), vec2(w, CHIP_H));
         let resp = ui
             .interact(r, ui.scope_id().with("library_sort"), Sense::click())
             .on_hover_text(format!(
@@ -5142,7 +5447,7 @@ fn chip(
         r.center(),
         Align2::CENTER_CENTER,
         crate::i18n::tx(label),
-        font(14.0, W::Medium),
+        chip_font(),
         fg,
     );
     resp
@@ -6143,7 +6448,7 @@ mod subjects_overview_tests {
         let recent_y = find_text(&shapes, "Zuletzt geöffnet")
             .expect("Zuletzt geöffnet heading must be rendered")
             .y;
-        let hefte_y = find_text(&shapes, "Hefte")
+        let hefte_y = find_text(&shapes, "1 Heft")
             .expect("Hefte heading must be rendered below Zuletzt geöffnet")
             .y;
         assert!(

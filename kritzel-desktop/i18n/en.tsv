@@ -2006,6 +2006,8 @@ Wacom-Stift: {} ist nicht lesbar ({}). Tasten und kürzester Stiftweg brauchen d
 Für dieses Bild ist kein Original gespeichert. Umschalten lässt sich der Hintergrund nur bei PDF-Ausschnitten, die seit dem 09.11.2026 eingefügt wurden.	No original is stored for this image. The background can only be switched for PDF clips inserted since 9 Nov 2026.
 optional, z. B. Physik 2	optional, e.g. Physics 2
 # Plurals: plural:<German singular>|<German plural> TAB the forms of the language, each with {} for the count
+plural:{} Ordner|{} Ordner	{} folder|{} folders
+plural:{} Fach|{} Fächer	{} subject|{} subjects
 plural:{} Heft|{} Hefte	{} notebook|{} notebooks
 plural:{} Seite|{} Seiten	{} page|{} pages
 plural:{} Heft in den Papierkorb?|{} Hefte in den Papierkorb?	Move {} notebook to the trash?|Move {} notebooks to the trash?
@@ -3761,3 +3763,47 @@ Alle Bögen	All arches
 Alle Zähne	All teeth
 Ganze Kurve	Whole curve
 Nur die Fläche, die schraffiert wurde	Only the area that was hatched
+Womit möchtest du anfangen?	What would you like to start with?
+Alles Weitere, auch Importe aus anderen Apps, findest du unter „Neu“.	Everything else, including imports from other apps, is under “New”.
+Papierseiten, liniert, kariert oder leer	Paper pages, lined, squared or blank
+Direkt darauf schreiben und markieren	Write and highlight right on it
+Dieser Ordner ist noch leer	This folder is still empty
+Was du hier anlegst, liegt gleich in diesem Ordner.	What you create here goes straight into this folder.
+Du hast schon Hefte auf einem anderen Gerät?	Already have notebooks on another device?
+Cloud verbinden	Connect cloud
+Vorhandenen Ordner verknüpfen	Link existing folder
+Eigene, Firmen- oder Hochschul-Cloud	Your own, company or university cloud
+Mit deinem Microsoft-Konto	With your Microsoft account
+Adresse deiner Nextcloud	Address of your Nextcloud
+z. B. cloud.example.org	e.g. cloud.example.org
+Anwendungs-ID (Client-ID)	Application ID (client ID)
+z. B. 1a2b3c4d-…	e.g. 1a2b3c4d-…
+Danach öffnet sich die Anmeldung bei Microsoft. Hefte aus dem Ordner „Kritzel“ in deinem OneDrive erscheinen dann hier.	The Microsoft sign-in opens next. Notebooks from the “Kritzel” folder in your OneDrive then appear here.
+Microsoft verlangt für den Zugriff eine eigene Anwendungs-ID. Du legst sie einmal kostenlos im Azure-Portal unter „App-Registrierungen“ an und trägst sie auf jedem Gerät ein.	Microsoft requires your own application ID for access. You create it once, free of charge, in the Azure portal under “App registrations” and enter it on every device.
+Du meldest dich im Browser an, auch mit Zwei-Faktor. Gleiche diesen Ordner nicht zusätzlich mit dem Nextcloud-Client ab, sonst bearbeiten zwei Programme dieselben Dateien.	You sign in in the browser, two-factor included. Do not also sync this folder with the Nextcloud client, or two programs will edit the same files.
+Du meldest dich im Browser an, auch mit Zwei-Faktor. Kritzel bekommt ein eigenes App-Passwort, das sich in der Nextcloud unter Einstellungen › Sicherheit jederzeit widerrufen lässt.	You sign in in the browser, two-factor included. Kritzel gets its own app password, which you can revoke at any time in Nextcloud under Settings › Security.
+Fach aus der Nextcloud	Subject from Nextcloud
+Melde dich an, dann wählst du hier den Ordner des Fachs.	Sign in, then choose the subject's folder here.
+„{}“ angelegt.	“{}” created.
+Ordner „{}“	Folder “{}”
+Unerwartete Antwort von Git: {}	Unexpected answer from Git: {}
+Zusammenführen fehlgeschlagen.	Merging failed.
+{}: Ungültiger Pfad aus der Cloud	{}: invalid path from the cloud
+PDF „{}“: {}	PDF “{}”: {}
+PDF „{}“ entfernen: {}	Removing PDF “{}”: {}
+PDF „{}“ verschieben: {}	Moving PDF “{}”: {}
+Die To-do-App antwortet mit Fehler {}.	The to-do app answers with error {}.
+Kein Ordner für die Einstellungen.	No folder for the settings.
+Messklammer Δt	Measuring bracket Δt
+Formel wieder zeigen	Show the formula again
+Formel ausblenden	Hide the formula
+Geschriebenes verwerfen	Discard what was written
+Formeln verschieben	Move the formulas
+Abgemeldet.	Signed out.
+Git-Abgleich unerwartet beendet	Git sync ended unexpectedly
+Bildschirmfoto fehlgeschlagen.	The screenshot failed.
+Die To-do-App spricht Protokoll {} (erwartet {}).	The to-do app speaks protocol {} (expected {}).
+Nextcloud: App-Passwort widerrufen, HTTP {}	Nextcloud: revoking the app password, HTTP {}
+Wacom-Stifttasten: {}	Wacom pen buttons: {}
+Stiftlooks.kritzel-pens	Pen looks.kritzel-pens
+Kritzel-Einstellungen.kritzel-settings	Kritzel settings.kritzel-settings

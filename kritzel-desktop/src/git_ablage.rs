@@ -14,10 +14,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
-/// Repository root above `dir` (the folder that holds `.git`), found without running Git.
+/// Repository root above `dir` (the folder that holds `.git`), found without running Git. Like Git itself it passes
+/// over a `.git` that is no repository: with an empty `.git` folder in the home directory every notebook closed with
+/// Git's error message (user report 2026-12-23).
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     dir.ancestors()
-        .find(|a| a.join(".git").exists())
+        .find(|a| {
+            let git = a.join(".git");
+            // A file points to the repository of a worktree or submodule.
+            git.is_file() || git.join("HEAD").exists()
+        })
         .map(Path::to_path_buf)
 }
 
@@ -498,6 +504,18 @@ mod tests {
             sync(&examples).unwrap_err(),
             "Tests must not synchronize the source repository."
         );
+    }
+
+    #[test]
+    fn an_empty_git_folder_above_the_library_is_no_repository() {
+        let root = std::env::temp_dir().join(format!("kritzel-empty-git-{}", std::process::id()));
+        let library = root.join("home/Kritzel");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::create_dir_all(root.join("home/.git")).unwrap();
+        assert_ne!(repo_root(&library), Some(root.join("home")));
+        std::fs::write(root.join("home/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(repo_root(&library), Some(root.join("home")));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn git_ok(dir: &Path, args: &[&str]) {

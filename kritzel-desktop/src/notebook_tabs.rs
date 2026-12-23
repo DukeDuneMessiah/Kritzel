@@ -296,10 +296,12 @@ pub(super) enum HeadAction {
     SelectLocation(Option<String>),
 }
 
+/// `text` shortened with "…" to `max` points, and its width. It measures exactly the text that is painted: names go
+/// in as they are shown (translated by the caller where Kritzel gave the name).
 pub(super) fn truncate(ui: &egui::Ui, text: &str, max: f32, size: f32) -> (String, f32) {
     let width = |t: &str| {
         ui.painter()
-            .layout_no_wrap(crate::i18n::tx(t), font(size, W::Semi), Color32::WHITE)
+            .layout_no_wrap(t.to_owned(), font(size, W::Semi), Color32::WHITE)
             .size()
             .x
     };
@@ -1322,7 +1324,7 @@ impl App {
         let back_w = if self.tab_group.is_empty() {
             0.0
         } else {
-            let name = self.tab_group.rsplit('/').next().unwrap_or("").to_string();
+            let name = crate::library::folder_label(&self.tab_group);
             truncate(ui, &name, 110.0, 12.5).1 + 8.0 + 16.0 + 6.0 + 12.0 + 3.0
         };
         let group_ws: Vec<f32> = groups
@@ -1341,7 +1343,7 @@ impl App {
         let pill_rect =
             |x: f32, w: f32| Rect::from_min_size(pos2(x, cy - PILL_H / 2.0), vec2(w - 3.0, PILL_H));
         if !self.tab_group.is_empty() {
-            let name = self.tab_group.rsplit('/').next().unwrap_or("").to_string();
+            let name = crate::library::folder_label(&self.tab_group);
             let (text, _) = truncate(ui, &name, 110.0, 12.5);
             let r = pill_rect(x, back_w);
             let resp = ui

@@ -750,7 +750,7 @@ impl App {
             if let Some(root) = &self.cfg.root {
                 places.push(Place {
                     id: None,
-                    name: "Bisheriger Kritzel-Ordner".into(),
+                    name: "Kritzel-Ordner".into(),
                     dir: Some(root.join("_data")),
                     active: active.is_none(),
                     folders: vec![],
@@ -2418,7 +2418,7 @@ mod tests {
             choice.places = vec![
                 Place {
                     id: None,
-                    name: "Bisheriger Kritzel-Ordner".into(),
+                    name: "Kritzel-Ordner".into(),
                     dir: Some(PathBuf::from("C:/Kritzel/_data")),
                     active: false,
                     folders: vec![],

@@ -502,6 +502,18 @@ pub(crate) fn option_card(
     on: bool,
     width: f32,
 ) -> Response {
+    option_card_of(ui, th, title, detail, on, width, 0.0)
+}
+
+fn option_card_of(
+    ui: &mut Ui,
+    th: &Theme,
+    title: &str,
+    detail: &str,
+    on: bool,
+    width: f32,
+    min_height: f32,
+) -> Response {
     let width = width.min(ui.available_width());
     let text_w = (width - 54.0).max(40.0);
     let title_g = ui
@@ -513,7 +525,9 @@ pub(crate) fn option_card(
         th.muted,
         text_w,
     );
-    let height = (title_g.size().y + detail_g.size().y + 26.0).max(row_height() + 12.0);
+    let height = (title_g.size().y + detail_g.size().y + 26.0)
+        .max(row_height() + 12.0)
+        .max(min_height);
     let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, crate::i18n::tx(title))
@@ -548,6 +562,99 @@ pub(crate) fn option_card(
     let title_h = title_g.size().y;
     p.galley(pos2(x, r.top() + 13.0), title_g, th.ink);
     p.galley(pos2(x, r.top() + 15.0 + title_h), detail_g, th.muted);
+    resp
+}
+
+/// A few [`option_card`]s side by side, all as high as the highest (one below the other where the row is too narrow).
+/// Returns the clicked one.
+pub(crate) fn option_cards(
+    ui: &mut Ui,
+    th: &Theme,
+    options: &[(&str, &str)],
+    chosen: Option<usize>,
+) -> Option<usize> {
+    const GAP: f32 = 8.0;
+    let mut hit = None;
+    let n = options.len().max(1) as f32;
+    let width = ((ui.available_width() - GAP * (n - 1.0)) / n).floor();
+    if width < 180.0 {
+        for (i, (title, detail)) in options.iter().enumerate() {
+            let width = ui.available_width();
+            if option_card(ui, th, title, detail, chosen == Some(i), width).clicked() {
+                hit = Some(i);
+            }
+        }
+        return hit;
+    }
+    let height = options.iter().fold(0.0_f32, |height, (title, detail)| {
+        let text = |text: &str, size: f32, weight: W| {
+            ui.painter()
+                .layout(
+                    crate::i18n::tx(text),
+                    font(size, weight),
+                    th.ink,
+                    width - 54.0,
+                )
+                .size()
+                .y
+        };
+        height.max(text(title, 14.0, W::Semi) + text(detail, 12.5, W::Regular) + 26.0)
+    });
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (i, (title, detail)) in options.iter().enumerate() {
+            if option_card_of(ui, th, title, detail, chosen == Some(i), width, height).clicked() {
+                hit = Some(i);
+            }
+        }
+    });
+    hit
+}
+
+/// Tile that starts something: icon on a soft accent circle, name and one line that says what it is for (start page
+/// of an empty library). Tiles of one group share `size` so they line up.
+pub(crate) fn action_tile(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    size: egui::Vec2,
+    icon: &'static str,
+    title: &str,
+    hint: &str,
+) -> Response {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let title = crate::i18n::tx(title);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &title));
+    let lit = resp.hovered() || resp.has_focus();
+    let radius = CornerRadius::same(14);
+    let p = ui.painter();
+    p.rect_filled(r, radius, th.surface);
+    if lit {
+        p.rect_filled(r, radius, th.hover());
+    }
+    p.rect_stroke(
+        r,
+        radius,
+        Stroke::new(1.0, if lit { th.acc } else { th.line2 }),
+        StrokeKind::Inside,
+    );
+    let left = r.left() + 16.0;
+    let badge = pos2(left + 18.0, r.top() + 34.0);
+    p.circle_filled(badge, 18.0, th.accc);
+    icons.paint(p, badge, 20.0, icon, th.acc);
+    let width = r.width() - 32.0;
+    let title = p.layout(title, font(14.0, W::Semi), th.ink, width);
+    let hint = p.layout(
+        crate::i18n::tx(hint),
+        font(12.5, W::Regular),
+        th.muted,
+        width,
+    );
+    let top = r.top() + 64.0;
+    let below = top + title.size().y + 3.0;
+    let clip = p.with_clip_rect(p.clip_rect().intersect(r));
+    clip.galley(pos2(left, top), title, th.ink);
+    clip.galley(pos2(left, below), hint, th.muted);
     resp
 }
 

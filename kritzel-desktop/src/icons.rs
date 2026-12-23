@@ -20,8 +20,11 @@ impl Icons {
             .entry((name, px))
             .or_insert_with(|| {
                 let svg = crate::icons_gen::svg(name).or_else(|| crate::icons_local::svg(name))?;
+                // The web app fills the bolt of "Schnelle Notiz" with its accent variable, which resvg paints black
+                // (invisible in the dark theme); here every icon is white and takes the tint.
+                let svg = svg.replace("var(--acc)", "#ffffff");
                 let tree =
-                    resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
+                    resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
                 let mut pix = resvg::tiny_skia::Pixmap::new(px, px)?;
                 let s = px as f32 / tree.size().width();
                 resvg::render(

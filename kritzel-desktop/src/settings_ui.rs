@@ -2923,7 +2923,8 @@ fn render_section(
                 if export {
                     match s.export_looks() {
                         Ok(json) => {
-                            look_export = Some(("Stiftlooks.kritzel-pens".to_string(), json))
+                            look_export =
+                                Some((crate::i18n::t("Stiftlooks.kritzel-pens").to_string(), json))
                         }
                         Err(error) => look_error = Some(error),
                     }
@@ -3122,8 +3123,10 @@ fn render_section(
             if export {
                 match s.export_json() {
                     Ok(json) => {
-                        result.export_settings =
-                            Some(("Kritzel-Einstellungen.kritzel-settings".to_string(), json));
+                        result.export_settings = Some((
+                            crate::i18n::t("Kritzel-Einstellungen.kritzel-settings").to_string(),
+                            json,
+                        ));
                     }
                     Err(error) => result.error = Some(error),
                 }

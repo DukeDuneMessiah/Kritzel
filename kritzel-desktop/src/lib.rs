@@ -1114,6 +1114,20 @@ impl App {
         }
     }
 
+    /// With the own window frame the library's header is the title bar. Only open tabs of the classic view need a bar
+    /// of their own above it.
+    fn library_is_title_bar(&self, ctx: &egui::Context) -> bool {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let versions = self.versions.is_some();
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let versions = false;
+        !versions
+            && !self.document_open()
+            && !self.ribbon_transitioning()
+            && title_bar::shown(ctx, &self.cfg.settings)
+            && (self.cfg.settings.one_note_layout || self.classic_tab_paths().is_empty())
+    }
+
     fn location_dialog_open(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -2345,6 +2359,9 @@ impl eframe::App for App {
         {
             tabbed_body = self.notebook_tabs_ui(ui, &th);
             &mut tabbed_body
+        } else if self.library_is_title_bar(&ctx) {
+            // The library draws its header into the title bar.
+            ui
         } else if title_bar::shown(&ctx, &self.cfg.settings) || self.classic_tab_row(&ctx) {
             // Own window frame: library and classic view get the title bar with logo and window buttons too; the
             // classic view shows its tabs there. With the system frame the classic tabs get their own row.
@@ -3266,7 +3283,11 @@ impl eframe::App for App {
                 self.toast(m);
             }
             if let Some(json) = pen_looks_export {
-                self.export_looks(ui.ctx(), "Stiftlooks.kritzel-pens".into(), json);
+                self.export_looks(
+                    ui.ctx(),
+                    crate::i18n::t("Stiftlooks.kritzel-pens").into(),
+                    json,
+                );
             }
             if let Some(path) = open_note {
                 self.open(&path);
@@ -3312,6 +3333,7 @@ impl eframe::App for App {
             }
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
+            self.lib.own_frame = self.library_is_title_bar(&ctx);
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
             self.lib.sort = self.cfg.settings.effective_library_sort();
             self.lib
@@ -3393,6 +3415,7 @@ impl eframe::App for App {
                     self.pick_root(&ctx);
                 }
                 Some(Action::Settings) => self.settings_open = true,
+                Some(Action::Home) => self.go_home(),
                 Some(Action::View(list, size)) => {
                     self.cfg.settings.library_layout = if list { "list" } else { "cards" }.into();
                     self.cfg.settings.library_card_size = size.key().into();

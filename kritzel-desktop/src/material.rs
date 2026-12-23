@@ -58,14 +58,16 @@ pub(super) fn dialog<R>(
         .fill(surface(th))
         .corner_radius(CornerRadius::same(28))
         .inner_margin(egui::Margin::same(24));
-    egui::Modal::new(id)
+    let modal = egui::Modal::new(id)
         .area(anchored(ctx, id))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(width);
+            ui.set_width(width.min(ctx.content_rect().width() - 2.0 * 24.0 - 16.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             add(ui)
-        })
+        });
+    Place::remember(ctx, id, modal.response.rect);
+    modal
 }
 
 pub(super) fn title(ui: &mut Ui, th: &Theme, text: &str) {
@@ -356,14 +358,64 @@ fn style_dialog(ui: &mut Ui, th: &Theme) {
     }
 }
 
-/// Center of the screen while nothing is typed; with the on-screen keyboard at the very top so it does not
-/// cover the dialog (egui does not know the keyboard's height).
+/// Where an open dialog sits: the center of the screen when it opens, and from then on its top edge stays put. A choice
+/// inside that makes the dialog taller or lower only moves its lower edge; re-centered, everything jumped under the
+/// pointer (user report 2026-12-23, "Cloud-Abgleich"). On the tablet the dialog moves to the very top while the
+/// on-screen keyboard is open, so it does not cover the dialog (egui does not know the keyboard's height).
 fn anchored(ctx: &egui::Context, id: egui::Id) -> egui::Area {
     let area = egui::Modal::default_area(id);
-    if ctx.egui_wants_keyboard_input() {
-        area.anchor(Align2::CENTER_TOP, vec2(0.0, 16.0))
-    } else {
-        area
+    if cfg!(any(target_os = "android", target_os = "ios")) && ctx.egui_wants_keyboard_input() {
+        return area.anchor(Align2::CENTER_TOP, vec2(0.0, 16.0));
+    }
+    let screen = ctx.content_rect();
+    match Place::current(ctx, id).and_then(|place| Some((place.top?, place.height))) {
+        // Grown past the lower edge of the window: up as far as needed.
+        Some((top, height)) => {
+            let top = top.min(screen.height() - height - 8.0).max(8.0);
+            area.anchor(Align2::CENTER_TOP, vec2(0.0, top))
+        }
+        None => area,
+    }
+}
+
+/// Place of an open dialog, remembered from pass to pass.
+#[derive(Clone, Copy)]
+struct Place {
+    pass: u64,
+    screen: egui::Vec2,
+    height: f32,
+    /// Set once the dialog has its size (the first pass only measures it).
+    top: Option<f32>,
+}
+
+impl Place {
+    fn key(id: egui::Id) -> egui::Id {
+        id.with("dialog_place")
+    }
+
+    /// The place from the last pass; `None` if the dialog was closed since or the window has another size.
+    fn current(ctx: &egui::Context, id: egui::Id) -> Option<Self> {
+        ctx.data(|d| d.get_temp::<Self>(Self::key(id)))
+            .filter(|place| {
+                place.pass + 1 >= ctx.cumulative_pass_nr()
+                    && place.screen == ctx.content_rect().size()
+            })
+    }
+
+    /// Remembers where the dialog was drawn in this pass.
+    fn remember(ctx: &egui::Context, id: egui::Id, rect: Rect) {
+        let before = Self::current(ctx, id);
+        let screen = ctx.content_rect();
+        let place = Self {
+            pass: ctx.cumulative_pass_nr(),
+            screen: screen.size(),
+            height: rect.height(),
+            top: before.and_then(|b| {
+                let settled = (b.height - rect.height()).abs() < 0.5;
+                b.top.or(settled.then_some(rect.top() - screen.top()))
+            }),
+        };
+        ctx.data_mut(|d| d.insert_temp(Self::key(id), place));
     }
 }
 
@@ -407,15 +459,18 @@ pub(super) fn card<R>(
         .stroke(dialog_stroke(Stroke::new(1.0, th.line2)))
         .corner_radius(dialog_radius(16.0))
         .inner_margin(egui::Margin::same(20));
-    egui::Modal::new(id)
+    let modal = egui::Modal::new(id)
         .area(anchored(ctx, id))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(width);
+            // A narrow window (or phone) keeps a margin beside the dialog.
+            ui.set_width(width.min(ctx.content_rect().width() - 2.0 * 20.0 - 16.0));
             style_if_android(ui, th);
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             add(ui)
-        })
+        });
+    Place::remember(ctx, id, modal.response.rect);
+    modal
 }
 
 /// Title of a [`card`] with an optional muted line below.

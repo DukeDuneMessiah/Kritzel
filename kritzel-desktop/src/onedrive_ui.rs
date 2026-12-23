@@ -104,9 +104,48 @@ pub struct OneDrive {
     nc_root: String,
     /// Nextcloud sign-in only for Nextcloud storage locations (the Kritzel folder does not sync with it).
     nc_ablage: Option<nch::Account>,
-    /// The window was opened from "Fächer und Ablagen" (subjects and storage locations) to sign in for a Nextcloud
-    /// storage location.
+    /// "Fächer und Ablagen" (subjects and storage locations) shows its sign-in page for a Nextcloud storage location.
     for_ablage: bool,
+}
+
+/// Text of a dialog.
+fn body(ui: &mut egui::Ui, th: &Theme, text: &str) {
+    ui.label(
+        RichText::new(crate::i18n::tx(text))
+            .font(font(14.0, W::Regular))
+            .color(th.ink),
+    );
+    ui.add_space(4.0);
+}
+
+/// Muted explanation in a dialog.
+fn hint(ui: &mut egui::Ui, th: &Theme, text: &str) {
+    ui.label(
+        RichText::new(crate::i18n::tx(text))
+            .font(font(12.5, W::Regular))
+            .color(th.muted),
+    );
+    ui.add_space(4.0);
+}
+
+/// Underlined text to click.
+fn link(ui: &mut egui::Ui, th: &Theme, text: &str) -> bool {
+    ui.add(
+        egui::Label::new(
+            RichText::new(crate::i18n::tx(text))
+                .font(font(15.0, W::Medium))
+                .color(th.acc)
+                .underline(),
+        )
+        .sense(egui::Sense::click()),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .clicked()
+}
+
+/// Enter was pressed in this text field.
+fn entered(ui: &egui::Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
 impl OneDrive {
@@ -152,13 +191,12 @@ impl OneDrive {
         }
     }
 
-    /// Open the window to sign in for a Nextcloud storage location (without syncing the Kritzel folder).
-    pub fn request_nextcloud_for_ablage(&mut self) {
-        self.ensure_loaded();
-        self.open = true;
-        self.for_ablage = true;
+    /// As on a new device: never reads a stored account.
+    #[cfg(test)]
+    pub(crate) fn no_account_for_test(&mut self) {
+        self.loaded = true;
         self.choice = Provider::Nextcloud;
-        self.message.clear();
+        self.nc_root = nc::DEFAULT_ROOT.to_owned();
     }
 
     /// Opens the sign-in window with Nextcloud chosen (README recording, without a stored account).
@@ -184,6 +222,8 @@ impl OneDrive {
             self.loaded = true;
             self.account = host::load_account();
             self.nc_ablage = crate::nextcloud_host::load_account().filter(|a| !a.data_sync);
+            // Without an account: Nextcloud first, it needs nothing but its address.
+            self.choice = Provider::Nextcloud;
             if let Some(account) = &self.account {
                 host::set_active_provider(account.provider());
                 self.choice = account.provider();
@@ -440,9 +480,8 @@ impl OneDrive {
                 account.data_sync = false;
                 let label = account.label();
                 self.message = match crate::nextcloud_host::save_account(&account) {
-                    Ok(()) => format!(
-                        "Angemeldet als {label}. Unter „Fächer und Ablagen“ jetzt den Nextcloud-Ordner wählen."
-                    ),
+                    // The subjects dialog goes on to choosing the folder.
+                    Ok(()) => String::new(),
                     Err(error) => {
                         format!("Angemeldet als {label}, aber nicht gespeichert: {error}")
                     }
@@ -566,6 +605,256 @@ impl OneDrive {
         self.choice = Provider::Nextcloud;
     }
 
+    /// The sign-in is waiting for the browser: code or address, and a way to cancel.
+    fn login_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        th: &Theme,
+        icons: &mut crate::icons::Icons,
+    ) {
+        use crate::widgets::Kind::Secondary;
+        let Some(login) = &self.login else {
+            return;
+        };
+        match login.provider {
+            Provider::OneDrive => {
+                let code = login.code.clone().unwrap_or_else(|| host::DeviceCode {
+                    user_code: String::new(),
+                    verification_uri: String::new(),
+                    device_code: String::new(),
+                    interval: 5,
+                    expires_in: 0,
+                });
+                body(
+                    ui,
+                    th,
+                    "Tippe auf die Adresse: sie öffnet sich im Browser, der Code ist dann schon kopiert.",
+                );
+                // Tap the address: open the page and put the code into the clipboard right away (on the
+                // tablet at the end of the frame via `CopyOut`), so it only needs to be pasted there.
+                if link(ui, th, &code.verification_uri) {
+                    ctx.copy_text(code.user_code.clone());
+                    match crate::host::open_url(ctx, &code.verification_uri) {
+                        Ok(()) => self.message = "Code kopiert, Seite wird geöffnet.".into(),
+                        Err(error) => self.message = error,
+                    }
+                }
+                ui.add_space(8.0);
+                // The code itself: tapping only copies it.
+                let label = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(&code.user_code)
+                                .font(font(30.0, W::Medium))
+                                .color(th.ink),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if label.clicked() {
+                    ctx.copy_text(code.user_code.clone());
+                    self.message = "Code kopiert.".into();
+                }
+                ui.add_space(8.0);
+                hint(ui, th, "Warte auf die Anmeldung …");
+            }
+            Provider::Nextcloud => match &login.url {
+                Some(url) => {
+                    body(
+                        ui,
+                        th,
+                        "Im Browser bei der Nextcloud anmelden und „Zugriff gewähren“ tippen. Öffnet sich nichts, hier tippen:",
+                    );
+                    let url = url.clone();
+                    if link(ui, th, "Anmeldeseite öffnen") {
+                        match crate::host::open_url(ctx, &url) {
+                            Ok(()) => self.message = "Seite wird geöffnet.".into(),
+                            Err(error) => self.message = error,
+                        }
+                    }
+                    ui.add_space(8.0);
+                    hint(ui, th, "Warte auf die Freigabe …");
+                }
+                None => hint(ui, th, "Verbinde mit der Nextcloud …"),
+            },
+        }
+        ui.add_space(6.0);
+        if crate::widgets::dialog_buttons(ui, th, icons, &[("Abbrechen", Secondary)]) == Some(0) {
+            login.cancel.store(true, Ordering::Relaxed);
+            self.login = None;
+        }
+    }
+
+    /// Height of [`Self::form_ui`] for this provider, laid out without drawing it.
+    fn measure_form(
+        &mut self,
+        ui: &mut egui::Ui,
+        th: &Theme,
+        provider: Provider,
+        in_nextcloud: bool,
+    ) -> f32 {
+        let mut hidden = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("cloud_form_height", provider.name()))
+                .max_rect(ui.available_rect_before_wrap())
+                .invisible(),
+        );
+        self.form_ui(&mut hidden, th, provider, in_nextcloud);
+        hidden.min_rect().height()
+    }
+
+    /// What signing in to a provider needs. True when Enter was pressed in a field.
+    fn form_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        th: &Theme,
+        provider: Provider,
+        in_nextcloud: bool,
+    ) -> bool {
+        let width = ui.available_width();
+        match provider {
+            Provider::OneDrive => {
+                crate::widgets::group_label(ui, th, "Anwendungs-ID (Client-ID)");
+                let field = crate::widgets::text_field(
+                    ui,
+                    th,
+                    &mut self.client_edit,
+                    "z. B. 1a2b3c4d-…",
+                    width,
+                );
+                hint(
+                    ui,
+                    th,
+                    "Microsoft verlangt für den Zugriff eine eigene Anwendungs-ID. Du legst sie einmal kostenlos im Azure-Portal unter „App-Registrierungen“ an und trägst sie auf jedem Gerät ein.",
+                );
+                hint(
+                    ui,
+                    th,
+                    "Danach öffnet sich die Anmeldung bei Microsoft. Hefte aus dem Ordner „Kritzel“ in deinem OneDrive erscheinen dann hier.",
+                );
+                entered(ui, &field)
+            }
+            Provider::Nextcloud => {
+                let mut enter = self.server_field(ui, th);
+                ui.add_space(2.0);
+                crate::widgets::group_label(
+                    ui,
+                    th,
+                    "Ordner in der Nextcloud, den Kritzel abgleicht",
+                );
+                let folder =
+                    crate::widgets::text_field(ui, th, &mut self.nc_root, "Kritzel", width);
+                enter |= entered(ui, &folder);
+                hint(
+                    ui,
+                    th,
+                    "Du meldest dich im Browser an, auch mit Zwei-Faktor. Gleiche diesen Ordner nicht zusätzlich mit dem Nextcloud-Client ab, sonst bearbeiten zwei Programme dieselben Dateien.",
+                );
+                // Storage location itself inside a Nextcloud client folder: otherwise the notebooks travel twice.
+                if in_nextcloud {
+                    hint(
+                        ui,
+                        th,
+                        "Deine Ablage liegt in einem Nextcloud-Ordner. Bleibt der Nextcloud-Client dafür aktiv, kommen die Hefte doppelt in die Nextcloud (einmal über den Client, einmal über Kritzel). Für den direkten Abgleich diesen Ordner im Client ausnehmen.",
+                    );
+                }
+                enter
+            }
+        }
+    }
+
+    /// Address of the Nextcloud, with a warning for an unencrypted one. True when Enter was pressed in it.
+    fn server_field(&mut self, ui: &mut egui::Ui, th: &Theme) -> bool {
+        crate::widgets::group_label(ui, th, "Adresse deiner Nextcloud");
+        let width = ui.available_width();
+        let field = crate::widgets::text_field(
+            ui,
+            th,
+            &mut self.nc_server,
+            "z. B. cloud.example.org",
+            width,
+        );
+        if nc::normalize_server(&self.nc_server).is_ok_and(|s| nc::is_insecure(&s)) {
+            ui.label(
+                RichText::new(crate::i18n::t(
+                    "Achtung: Ohne https:// geht das App-Passwort unverschlüsselt über das Netz.",
+                ))
+                .font(font(12.5, W::Medium))
+                .color(th.err),
+            );
+        }
+        entered(ui, &field)
+    }
+
+    /// Result or error of the last step, below the buttons.
+    fn message_ui(&self, ui: &mut egui::Ui, th: &Theme) {
+        if !self.message.is_empty() {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(crate::i18n::tx(&self.message))
+                    .font(font(12.5, W::Medium))
+                    .color(th.muted),
+            );
+        }
+    }
+
+    /// Nextcloud sign-in as a page of "Fächer und Ablagen" (user report 2026-12-23: a second, different window opened
+    /// for it). True when the user wants back to the subjects; once signed in, [`Self::nextcloud_account`] has the
+    /// account.
+    pub fn ablage_sign_in_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        th: &Theme,
+        icons: &mut crate::icons::Icons,
+    ) -> bool {
+        use crate::widgets::Kind::{Primary, Secondary};
+        let mut back = false;
+        if self.login.is_some() {
+            self.login_ui(ui, ctx, th, icons);
+        } else {
+            let enter = self.server_field(ui, th);
+            hint(
+                ui,
+                th,
+                "Du meldest dich im Browser an, auch mit Zwei-Faktor. Kritzel bekommt ein eigenes App-Passwort, das sich in der Nextcloud unter Einstellungen › Sicherheit jederzeit widerrufen lässt.",
+            );
+            ui.add_space(6.0);
+            let hit = crate::widgets::dialog_buttons(
+                ui,
+                th,
+                icons,
+                &[("Zurück", Secondary), ("Im Browser anmelden", Primary)],
+            );
+            if hit == Some(0) {
+                back = true;
+            } else if hit == Some(1) || enter {
+                self.start_nextcloud_login(ctx);
+            }
+        }
+        self.message_ui(ui, th);
+        back
+    }
+
+    /// The next Nextcloud sign-in is only for storage locations: the Kritzel folder keeps syncing as before.
+    pub fn begin_ablage_sign_in(&mut self) {
+        self.ensure_loaded();
+        self.for_ablage = true;
+        self.message.clear();
+    }
+
+    /// The subjects dialog left its sign-in page: a sign-in still waiting for the browser ends with it.
+    pub fn end_ablage_sign_in(&mut self) {
+        if !std::mem::take(&mut self.for_ablage) {
+            return;
+        }
+        if let Some(login) = self.login.take() {
+            login.cancel.store(true, Ordering::Relaxed);
+        }
+        self.message.clear();
+    }
+
     /// Draw the window and take over results of background work.
     pub fn ui(
         &mut self,
@@ -671,7 +960,7 @@ impl OneDrive {
                     "Anmeldung läuft …"
                 } else if self.job.is_some() {
                     "Abgleich läuft …"
-                } else if self.account.is_none() && !self.for_ablage {
+                } else if self.account.is_none() {
                     "Deine Hefte auf allen Geräten: Kritzel gleicht seinen Ordner mit deiner Cloud ab."
                 } else {
                     ""
@@ -682,35 +971,6 @@ impl OneDrive {
                     "Cloud-Abgleich",
                     (!subtitle.is_empty()).then_some(subtitle),
                 );
-                let body = |ui: &mut egui::Ui, text: &str| {
-                    ui.label(
-                        RichText::new(crate::i18n::tx(text))
-                            .font(font(14.0, W::Regular))
-                            .color(th.ink),
-                    );
-                    ui.add_space(4.0);
-                };
-                let hint = |ui: &mut egui::Ui, text: &str| {
-                    ui.label(
-                        RichText::new(crate::i18n::tx(text))
-                            .font(font(12.5, W::Regular))
-                            .color(th.muted),
-                    );
-                    ui.add_space(4.0);
-                };
-                let link = |ui: &mut egui::Ui, text: &str| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(crate::i18n::tx(text))
-                                .font(font(15.0, W::Medium))
-                                .color(th.acc)
-                                .underline(),
-                        )
-                        .sense(egui::Sense::click()),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                };
                 // Status of a connection: a colored dot, the name in bold, details below.
                 let status = |ui: &mut egui::Ui, ok: bool, title: &str, lines: &[String]| {
                     egui::Frame::new()
@@ -747,76 +1007,8 @@ impl OneDrive {
                         });
                     ui.add_space(8.0);
                 };
-                if let Some(login) = &self.login {
-                    match login.provider {
-                        Provider::OneDrive => {
-                            let code = login.code.clone().unwrap_or_else(|| host::DeviceCode {
-                                user_code: String::new(),
-                                verification_uri: String::new(),
-                                device_code: String::new(),
-                                interval: 5,
-                                expires_in: 0,
-                            });
-                            body(
-                                ui,
-                                "Tippe auf die Adresse: sie öffnet sich im Browser, der Code ist dann schon kopiert.",
-                            );
-                            // Tap the address: open the page and put the code into the clipboard right away (on the
-                            // tablet at the end of the frame via `CopyOut`), so it only needs to be pasted there.
-                            if link(ui, &code.verification_uri) {
-                                ctx.copy_text(code.user_code.clone());
-                                match crate::host::open_url(ctx, &code.verification_uri) {
-                                    Ok(()) => {
-                                        self.message = "Code kopiert, Seite wird geöffnet.".into()
-                                    }
-                                    Err(error) => self.message = error,
-                                }
-                            }
-                            ui.add_space(8.0);
-                            // The code itself: tapping only copies it.
-                            let label = ui
-                                .add(
-                                    egui::Label::new(
-                                        RichText::new(&code.user_code)
-                                            .font(font(30.0, W::Medium))
-                                            .color(th.ink),
-                                    )
-                                    .sense(egui::Sense::click()),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if label.clicked() {
-                                ctx.copy_text(code.user_code.clone());
-                                self.message = "Code kopiert.".into();
-                            }
-                            ui.add_space(8.0);
-                            hint(ui, "Warte auf die Anmeldung …");
-                        }
-                        Provider::Nextcloud => match &login.url {
-                            Some(url) => {
-                                body(
-                                    ui,
-                                    "Im Browser bei der Nextcloud anmelden und „Zugriff gewähren“ tippen. Öffnet sich nichts, hier tippen:",
-                                );
-                                let url = url.clone();
-                                if link(ui, "Anmeldeseite öffnen") {
-                                    match crate::host::open_url(ctx, &url) {
-                                        Ok(()) => self.message = "Seite wird geöffnet.".into(),
-                                        Err(error) => self.message = error,
-                                    }
-                                }
-                                ui.add_space(8.0);
-                                hint(ui, "Warte auf die Freigabe …");
-                            }
-                            None => hint(ui, "Verbinde mit der Nextcloud …"),
-                        },
-                    }
-                    ui.add_space(6.0);
-                    if crate::widgets::dialog_buttons(ui, th, icons, &[("Abbrechen", Secondary)])
-                        == Some(0)
-                    {
-                        login.cancel.store(true, Ordering::Relaxed);
-                        self.login = None;
-                    }
+                if self.login.is_some() {
+                    self.login_ui(ui, ctx, th, icons);
                 } else if let Some(job) = &self.job {
                     let (done, total, name, paused) = job
                         .progress
@@ -825,6 +1017,7 @@ impl OneDrive {
                         .unwrap_or_default();
                     body(
                         ui,
+                        th,
                         &if paused {
                             "Pausiert, solange ein Heft offen ist …".to_owned()
                         } else if total == 0 {
@@ -836,7 +1029,7 @@ impl OneDrive {
                     if total > 0 {
                         ui.add(egui::ProgressBar::new(done as f32 / total as f32).fill(th.acc));
                         ui.add_space(6.0);
-                        hint(ui, &name);
+                        hint(ui, th, &name);
                     }
                     ui.add_space(6.0);
                     match crate::widgets::dialog_buttons(
@@ -849,217 +1042,106 @@ impl OneDrive {
                         Some(1) => close = true,
                         _ => {}
                     }
-                } else if self.account.is_none()
-                    || (self.for_ablage
-                        && self.nc_ablage.is_none()
-                        && !matches!(self.account, Some(host::Account::Nextcloud(_))))
-                {
-                    // OneDrive syncs the Kritzel folder; only a Nextcloud sign-in for storage locations is wanted.
-                    let ablage_only = self.account.is_some();
-                    // Step 1: which cloud. Each card says in one line what it needs.
-                    if !ablage_only && !self.for_ablage && self.nc_ablage.is_none() {
-                        crate::widgets::group_label(ui, th, "1  Cloud wählen");
-                        let width = ui.available_width();
-                        for (provider, title, detail) in [
-                            (
-                                Provider::Nextcloud,
-                                "Nextcloud",
-                                "Eigene, Firmen- oder Hochschul-Cloud. Anmeldung im Browser, auch mit Zwei-Faktor.",
-                            ),
-                            (
-                                Provider::OneDrive,
-                                "OneDrive",
-                                "Microsoft-Konto. Braucht eine Anwendungs-ID (Client-ID) aus dem Azure-Portal, dieselbe wie in Android Alt.",
-                            ),
-                        ] {
-                            if crate::widgets::option_card(
-                                ui,
-                                th,
-                                title,
-                                detail,
-                                self.choice == provider,
-                                width,
-                            )
-                            .clicked()
-                            {
-                                self.choice = provider;
-                                self.message.clear();
+                } else if self.account.is_none() && self.nc_ablage.is_some() {
+                    let label = self
+                        .nc_ablage
+                        .as_ref()
+                        .map(|a| a.label())
+                        .unwrap_or_default();
+                    status(
+                        ui,
+                        true,
+                        "Angemeldet bei Nextcloud",
+                        &[
+                            label,
+                            crate::i18n::t("Gilt für Nextcloud-Ablagen (Fächer direkt in der Nextcloud). Der Kritzel-Ordner gleicht damit noch nicht ab.").to_string(),
+                        ],
+                    );
+                    match crate::widgets::dialog_buttons(
+                        ui,
+                        th,
+                        icons,
+                        &[
+                            ("Ganz abmelden", Secondary),
+                            ("Schliessen", Secondary),
+                            ("Kritzel-Ordner auch abgleichen", Primary),
+                        ],
+                    ) {
+                        Some(0) => {
+                            if let Some(account) = self.nc_ablage.take() {
+                                self.nc_server = account.server.clone();
+                                std::thread::spawn(move || nch::revoke(&account));
+                            }
+                            nch::forget_account();
+                            self.message = "Bei Nextcloud abgemeldet.".into();
+                        }
+                        Some(1) => close = true,
+                        Some(2) => {
+                            if let Some(mut account) = self.nc_ablage.take() {
+                                account.data_sync = true;
+                                self.finish_login(Ok(host::Account::Nextcloud(account)));
                             }
                         }
-                        ui.add_space(8.0);
+                        _ => {}
                     }
-                    let shown = if ablage_only || self.for_ablage {
-                        Provider::Nextcloud
-                    } else {
-                        self.choice
+                } else if self.account.is_none() {
+                    if !self.client_loaded {
+                        self.client_edit.clone_from(client_id);
+                        self.client_loaded = true;
+                    }
+                    // Both clouds side by side, what the chosen one needs below. The space below is always as high as
+                    // the taller of the two, so choosing moves neither the cards nor the buttons.
+                    let choices = [Provider::Nextcloud, Provider::OneDrive];
+                    let chosen = choices.iter().position(|p| *p == self.choice);
+                    if let Some(i) = crate::widgets::option_cards(
+                        ui,
+                        th,
+                        &[
+                            ("Nextcloud", "Eigene, Firmen- oder Hochschul-Cloud"),
+                            ("OneDrive", "Mit deinem Microsoft-Konto"),
+                        ],
+                        chosen,
+                    ) {
+                        self.choice = choices[i];
+                        self.message.clear();
+                    }
+                    ui.add_space(10.0);
+                    let in_nextcloud = data_dir
+                        .as_ref()
+                        .is_some_and(|d| d.to_string_lossy().to_lowercase().contains("nextcloud"));
+                    let height = choices
+                        .iter()
+                        .map(|provider| self.measure_form(ui, th, *provider, in_nextcloud))
+                        .fold(0.0, f32::max);
+                    let top = ui.cursor().top();
+                    let enter = self.form_ui(ui, th, self.choice, in_nextcloud);
+                    ui.add_space((top + height - ui.cursor().top()).max(0.0) + 6.0);
+                    let sign_in = match self.choice {
+                        Provider::Nextcloud => "Im Browser anmelden",
+                        Provider::OneDrive => "Anmelden",
                     };
-                    let step = !ablage_only && !self.for_ablage && self.nc_ablage.is_none();
-                    match shown {
-                        Provider::Nextcloud if self.nc_ablage.is_some() => {
-                            let label = self
-                                .nc_ablage
-                                .as_ref()
-                                .map(|a| a.label())
-                                .unwrap_or_default();
-                            status(
-                                ui,
-                                true,
-                                "Angemeldet bei Nextcloud",
-                                &[
-                                    label,
-                                    crate::i18n::t("Gilt für Nextcloud-Ablagen (Fächer direkt in der Nextcloud). Der Kritzel-Ordner gleicht damit noch nicht ab.").to_string(),
-                                ],
-                            );
-                            match crate::widgets::dialog_buttons(
-                                ui,
-                                th,
-                                icons,
-                                &[
-                                    ("Ganz abmelden", Secondary),
-                                    ("Schliessen", Secondary),
-                                    ("Kritzel-Ordner auch abgleichen", Primary),
-                                ],
-                            ) {
-                                Some(0) => {
-                                    if let Some(account) = self.nc_ablage.take() {
-                                        self.nc_server = account.server.clone();
-                                        std::thread::spawn(move || nch::revoke(&account));
-                                    }
-                                    nch::forget_account();
-                                    self.message = "Bei Nextcloud abgemeldet.".into();
+                    let hit = crate::widgets::dialog_buttons(
+                        ui,
+                        th,
+                        icons,
+                        &[("Schliessen", Secondary), (sign_in, Primary)],
+                    );
+                    if hit == Some(0) {
+                        close = true;
+                    } else if hit == Some(1) || enter {
+                        match self.choice {
+                            Provider::Nextcloud => self.start_nextcloud_login(ctx),
+                            Provider::OneDrive if self.client_edit.trim().is_empty() => {
+                                self.message = "Bitte zuerst die Anwendungs-ID eintragen.".into();
+                            }
+                            Provider::OneDrive => {
+                                self.client_edit = self.client_edit.trim().to_owned();
+                                if self.client_edit != client_id.as_str() {
+                                    client_id.clone_from(&self.client_edit);
+                                    updates.save_client_id = true;
                                 }
-                                Some(1) => close = true,
-                                Some(2) => {
-                                    if let Some(mut account) = self.nc_ablage.take() {
-                                        account.data_sync = true;
-                                        self.finish_login(Ok(host::Account::Nextcloud(account)));
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        Provider::OneDrive => {
-                            crate::widgets::group_label(
-                                ui,
-                                th,
-                                if step { "2  Anmelden" } else { "Anmelden" },
-                            );
-                            if !self.client_loaded {
-                                self.client_edit.clone_from(client_id);
-                                self.client_loaded = true;
-                            }
-                            crate::widgets::text_field(
-                                ui,
-                                th,
-                                &mut self.client_edit,
-                                "Anwendungs-ID (Client-ID) aus Azure",
-                                ui.available_width(),
-                            );
-                            hint(
-                                ui,
-                                "Danach mit dem Microsoft-Konto anmelden, mit dem auch Android Alt abgleicht. Hefte aus „Kritzel/_data“ erscheinen dann hier.",
-                            );
-                            ui.add_space(6.0);
-                            match crate::widgets::dialog_buttons(
-                                ui,
-                                th,
-                                icons,
-                                &[("Schliessen", Secondary), ("Anmelden", Primary)],
-                            ) {
-                                Some(0) => close = true,
-                                Some(1) if self.client_edit.trim().is_empty() => {
-                                    self.message =
-                                        "Bitte zuerst die Anwendungs-ID eintragen.".into();
-                                }
-                                Some(1) => {
-                                    self.client_edit = self.client_edit.trim().to_owned();
-                                    if self.client_edit != client_id.as_str() {
-                                        client_id.clone_from(&self.client_edit);
-                                        updates.save_client_id = true;
-                                    }
-                                    let id = client_id.clone();
-                                    self.start_onedrive_login(ctx, &id);
-                                }
-                                _ => {}
-                            }
-                        }
-                        Provider::Nextcloud => {
-                            let for_ablage = self.for_ablage;
-                            crate::widgets::group_label(
-                                ui,
-                                th,
-                                if step {
-                                    "2  Adresse eingeben und anmelden"
-                                } else {
-                                    "Für Nextcloud-Ablagen anmelden"
-                                },
-                            );
-                            let width = ui.available_width();
-                            crate::widgets::text_field(
-                                ui,
-                                th,
-                                &mut self.nc_server,
-                                "Adresse, z. B. cloud.example.org",
-                                width,
-                            );
-                            if !for_ablage {
-                                ui.add_space(2.0);
-                                crate::widgets::group_label(
-                                    ui,
-                                    th,
-                                    "Ordner in der Nextcloud, den Kritzel abgleicht",
-                                );
-                                crate::widgets::text_field(
-                                    ui,
-                                    th,
-                                    &mut self.nc_root,
-                                    "Kritzel",
-                                    width,
-                                );
-                            }
-                            hint(
-                                ui,
-                                "Die Anmeldung läuft im Browser. Kritzel bekommt ein eigenes App-Passwort, das sich in der Nextcloud unter Einstellungen › Sicherheit jederzeit widerrufen lässt.",
-                            );
-                            if !for_ablage {
-                                hint(
-                                    ui,
-                                    "Diesen Ordner nicht zusätzlich mit dem Nextcloud-Client synchronisieren, sonst gleichen zwei Programme dieselben Dateien ab.",
-                                );
-                            }
-                            // Storage location itself inside a Nextcloud client folder: otherwise the notebooks travel
-                            // twice.
-                            if !for_ablage
-                                && data_dir.as_ref().is_some_and(|d| {
-                                    d.to_string_lossy().to_lowercase().contains("nextcloud")
-                                })
-                            {
-                                hint(
-                                    ui,
-                                    "Deine Ablage liegt in einem Nextcloud-Ordner. Bleibt der Nextcloud-Client dafür aktiv, kommen die Hefte doppelt in die Nextcloud (einmal über den Client, einmal über Kritzel). Für den direkten Abgleich diesen Ordner im Client ausnehmen.",
-                                );
-                            }
-                            if nc::normalize_server(&self.nc_server)
-                                .is_ok_and(|s| nc::is_insecure(&s))
-                            {
-                                ui.label(
-                                    RichText::new(crate::i18n::t(
-                                        "Achtung: Ohne https:// geht das App-Passwort unverschlüsselt über das Netz.",
-                                    ))
-                                    .font(font(12.5, W::Medium))
-                                    .color(th.err),
-                                );
-                            }
-                            ui.add_space(6.0);
-                            match crate::widgets::dialog_buttons(
-                                ui,
-                                th,
-                                icons,
-                                &[("Schliessen", Secondary), ("Im Browser anmelden", Primary)],
-                            ) {
-                                Some(0) => close = true,
-                                Some(1) => self.start_nextcloud_login(ctx),
-                                _ => {}
+                                let id = client_id.clone();
+                                self.start_onedrive_login(ctx, &id);
                             }
                         }
                     }
@@ -1084,12 +1166,13 @@ impl OneDrive {
                     );
                     hint(
                         ui,
+                        th,
                         &format!(
                             "Kritzel lädt neue Hefte, lädt Änderungen hoch und gleicht beim Schließen eines Heftes ab. Haben beide Seiten dasselbe Heft geändert, bleibt die Fassung von {name} als Konfliktkopie erhalten."
                         ),
                     );
                     if data_dir.is_none() {
-                        hint(ui, "Zuerst eine Ablage wählen.");
+                        hint(ui, th, "Zuerst eine Ablage wählen.");
                     }
                     ui.add_space(6.0);
                     match crate::widgets::dialog_buttons(
@@ -1131,14 +1214,7 @@ impl OneDrive {
                         _ => {}
                     }
                 }
-                if !self.message.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(crate::i18n::tx(&self.message))
-                            .font(font(12.5, W::Medium))
-                            .color(th.muted),
-                    );
-                }
+                self.message_ui(ui, th);
             },
         );
         if modal.should_close() {
@@ -1148,7 +1224,6 @@ impl OneDrive {
             self.open = false;
             // Refill from the settings the next time it opens.
             self.client_loaded = false;
-            self.for_ablage = false;
         }
         updates
     }

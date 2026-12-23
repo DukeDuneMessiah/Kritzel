@@ -37,7 +37,7 @@ macro_rules! sv20 {
 
 /// Names of the icons in the OneNote ribbon.
 #[cfg(test)]
-pub const RIBBON: [&str; 74] = [
+pub const RIBBON: [&str; 76] = [
     "r_undo",
     "r_redo",
     "r_hand",
@@ -112,6 +112,8 @@ pub const RIBBON: [&str; 74] = [
     "r_print",
     "r_moon",
     "r_history",
+    "r_cloud",
+    "r_cloudoff",
 ];
 
 pub fn svg(name: &str) -> Option<&'static str> {
@@ -466,6 +468,12 @@ pub fn svg(name: &str) -> Option<&'static str> {
         "r_frame" => sv20!(r#"<path d="M3 3h14v14H3z"/>"#),
         "r_snip" => sv20!(
             r#"<path d="M3 3h12v9" stroke-dasharray="2.2 2.2"/><path d="M3 3v12h7" stroke-dasharray="2.2 2.2"/><circle cx="14" cy="15.5" r="1.6"/><circle cx="17.2" cy="12.6" r="1.6"/><path d="M15.2 14.4l-3.4-3.4M16.1 13.5l-3.6-1.1"/>"#
+        ),
+        "r_cloud" => sv20!(
+            r#"<path d="M5.800 15.500h8.700a3.200 3.200 0 0 0 .6-6.350A5 5 0 0 0 5.500 8.100a3.750 3.750 0 0 0 .3 7.400z"/>"#
+        ),
+        "r_cloudoff" => sv20!(
+            r#"<path d="M5.800 15.500h8.700a3.200 3.200 0 0 0 .6-6.350A5 5 0 0 0 5.500 8.100a3.750 3.750 0 0 0 .3 7.400zM3.500 3l13 14.500"/>"#
         ),
         "r_sync" => sv20!(
             r#"<path d="M16 7.500A6.500 6.500 0 0 0 4.300 6M4 12.500A6.500 6.500 0 0 0 15.700 14M4 2.500V6h3.500M16 17.500V14h-3.500"/>"#

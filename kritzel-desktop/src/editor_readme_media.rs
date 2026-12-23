@@ -1820,8 +1820,8 @@ mod tests {
         study_notebooks(&root, true);
         let mut rec = Rec::new("library-new", app_for(&root, true));
         rec.settle(20);
-        // "Neu" button at the bottom right of the library.
-        rec.click(pos2(W - 72.0, H - 54.0), false);
+        // "Neu" button at the right of the filter row.
+        rec.click(pos2(W - 72.0, 64.0), false);
         rec.settle(4);
         rec.hold(1.0);
         rec.finish();
