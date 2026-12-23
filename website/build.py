@@ -4,15 +4,17 @@
 Each page body lives in src/<lang>/<name>.html with a short header:
 
     title: Page title
+    seo_title: Full <title> for search engines (optional; default: "Page title · Kritzl")
     description: One sentence for search engines and link previews
     nav: overview | download | docs | about | issue | (empty)
     ---
     <section>…</section>
 
 This script wraps every body in the shared layout (header, navigation, footer) and writes
-public/<name>.html (English) and public/de/<name>.html (German), plus public/_redirects (short
-links such as kritzl.org/download/windows). Everything else in public/ (assets/, media/,
-_headers, robots.txt, sitemap.xml) is maintained by hand.
+public/<name>.html (English) and public/de/<name>.html (German), plus a Markdown copy of every
+page (<name>.md, for language models), llms.txt, llms-full.txt, sitemap.xml and public/_redirects
+(short links such as kritzl.org/download/windows). Everything else in public/ (assets/, media/,
+_headers, robots.txt) is maintained by hand.
 
 Run it after changing anything under src/ and commit the generated pages too, so the site
 deploys without a build step: python website/build.py
@@ -21,9 +23,12 @@ deploys without a build step: python website/build.py
 from __future__ import annotations
 
 import html
+import json
 import re
 import sys
 from pathlib import Path
+
+import to_markdown
 
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
@@ -32,6 +37,13 @@ OUT = ROOT / "public"
 SITE = "https://kritzl.org"
 REPO = "DukeDuneMessiah/Kritzel"
 
+# Pages that are only for people: the error page and the forwarder to GitHub's issue form.
+NOT_INDEXED = {"404", "issue"}
+# Order in the sitemap and in llms.txt.
+ORDER = ["index", "switch", "onenote-alternative", "goodnotes-alternative", "engineering", "download", "docs", "about"]
+# Pages that describe the app itself carry the SoftwareApplication data.
+APP_PAGES = {"index", "onenote-alternative", "goodnotes-alternative", "engineering", "download", "switch"}
+
 LANGS = {
     "en": {
         "dir": "",
@@ -39,6 +51,7 @@ LANGS = {
         "html_lang": "en",
         "nav": [
             ("overview", "index.html", "Overview"),
+            ("switch", "switch.html", "Switch"),
             ("download", "download.html", "Download"),
             ("docs", "docs.html", "Guide"),
             ("about", "about.html", "About"),
@@ -57,6 +70,10 @@ LANGS = {
         "foot_releases": "All releases",
         "foot_changes": "What's new",
         "foot_license": "Free and open source under the GNU GPL v3.",
+        "foot_compare": "Switching & study",
+        "compare": [("onenote-alternative.html", "OneNote alternative"), ("goodnotes-alternative.html", "Goodnotes alternative"), ("engineering.html", "Engineering &amp; math")],
+        "former": "Kritzl was formerly known as Kritzel.",
+        "markdown": "Markdown version",
         "foot_made": "Made by students, for everyone who writes by hand.",
     },
     "de": {
@@ -65,6 +82,7 @@ LANGS = {
         "html_lang": "de",
         "nav": [
             ("overview", "index.html", "Übersicht"),
+            ("switch", "switch.html", "Umsteigen"),
             ("download", "download.html", "Download"),
             ("docs", "docs.html", "Anleitung"),
             ("about", "about.html", "Über Kritzl"),
@@ -83,6 +101,10 @@ LANGS = {
         "foot_releases": "Alle Versionen",
         "foot_changes": "Was ist neu",
         "foot_license": "Frei und quelloffen unter der GNU GPL v3.",
+        "foot_compare": "Umsteigen & Studium",
+        "compare": [("onenote-alternative.html", "OneNote-Alternative"), ("goodnotes-alternative.html", "Goodnotes-Alternative"), ("engineering.html", "Technik &amp; Mathe")],
+        "former": "Kritzl hiess früher Kritzel.",
+        "markdown": "Als Markdown",
         "foot_made": "Von Studierenden gemacht, für alle, die von Hand schreiben.",
     },
 }
@@ -131,6 +153,47 @@ def expand(text: str, lang: dict) -> str:
     )
 
 
+def plain(fragment: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", fragment)).split())
+
+
+def structured_data(name: str, code: str, meta: dict[str, str], body: str, canonical: str) -> str:
+    """JSON-LD for search engines. It only states what the page itself shows."""
+    graph = []
+    if name in APP_PAGES:
+        graph.append({
+            "@type": "SoftwareApplication",
+            "@id": f"{SITE}/#app",
+            "name": "Kritzl",
+            "alternateName": "Kritzel",
+            "url": f"{SITE}/",
+            "description": meta["description"],
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Windows 10, Windows 11, Linux, Android",
+            "isAccessibleForFree": True,
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
+            "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+            "downloadUrl": SITE + ("/download" if code == "en" else "/de/download"),
+            "sameAs": [f"https://github.com/{REPO}"],
+            "screenshot": f"{SITE}/assets/social-preview.png",
+        })
+    questions = re.findall(r"<summary>(.*?)</summary>\s*<div>(.*?)</div>", body, re.S) if 'class="faq"' in body else []
+    if questions:
+        graph.append({
+            "@type": "FAQPage",
+            "@id": f"{canonical}#faq",
+            "inLanguage": code,
+            "mainEntity": [
+                {"@type": "Question", "name": plain(q), "acceptedAnswer": {"@type": "Answer", "text": plain(a)}}
+                for q, a in questions
+            ],
+        })
+    if not graph:
+        return ""
+    data = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False)
+    return '<script type="application/ld+json">' + data.replace("<", "\\u003c") + "</script>\n"
+
+
 def page(name: str, code: str, meta: dict[str, str], body: str) -> str:
     lang = LANGS[code]
     other = "de" if code == "en" else "en"
@@ -157,7 +220,7 @@ def page(name: str, code: str, meta: dict[str, str], body: str) -> str:
     issue_current = ' aria-current="page"' if meta.get("nav") == "issue" else ""
 
     title = meta["title"]
-    full_title = "Kritzl" if name == "index" and code == "en" and title == "Kritzl" else f"{title} · Kritzl"
+    full_title = meta.get("seo_title") or f"{title} · Kritzl"
     desc = html.escape(meta["description"], quote=True)
     extra_head = ""
     if name == "index" and code == "en":
@@ -165,6 +228,10 @@ def page(name: str, code: str, meta: dict[str, str], body: str) -> str:
         extra_head = '<meta name="kritzl-lang-redirect" content="de/index.html">\n'
     if absolute:
         extra_head += '<meta name="robots" content="noindex">\n'
+    if name not in NOT_INDEXED:
+        md_url = SITE + (path_en if code == "en" else path_de) + ("index.md" if name == "index" else ".md")
+        extra_head += f'<link rel="alternate" type="text/markdown" href="{md_url}" title="{lang["markdown"]}">\n'
+        extra_head += structured_data(name, code, meta, expand(body, lang), canonical)
     if meta.get("redirect"):
         extra_head += f'<meta name="kritzl-redirect" content="{expand(meta["redirect"], lang)}">\n'
 
@@ -184,8 +251,10 @@ def page(name: str, code: str, meta: dict[str, str], body: str) -> str:
 <meta property="og:title" content="{html.escape(full_title, quote=True)}">
 <meta property="og:description" content="{desc}">
 <meta property="og:url" content="{canonical}">
-<meta property="og:image" content="{SITE}/assets/icon.png">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="{SITE}/assets/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#F3F4F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="{root}assets/icon.svg" type="image/svg+xml">
@@ -219,11 +288,15 @@ def page(name: str, code: str, meta: dict[str, str], body: str) -> str:
     <div class="foot-brand">
       <a class="brand" href="{base}index.html">{LOGO}<span>Kritzl</span></a>
       <p>{lang['tagline']}</p>
-      <p class="fine">{lang['foot_license']}<br>{lang['foot_made']}</p>
+      <p class="fine">{lang['foot_license']}<br>{lang['foot_made']}<br>{lang['former']}</p>
     </div>
     <div>
       <h2>{lang['foot_product']}</h2>
       {''.join(f'<a href="{base}{h}">{l}</a>' for _, h, l in lang['nav'])}
+    </div>
+    <div>
+      <h2>{lang['foot_compare']}</h2>
+      {''.join(f'<a href="{base}{h}">{l}</a>' for h, l in lang['compare'])}
     </div>
     <div>
       <h2>{lang['foot_help']}</h2>
@@ -271,15 +344,84 @@ def write_redirects() -> None:
     (OUT / "_redirects").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
+def markdown_url(name: str, code: str) -> str:
+    """Address of a page without ".html" or ".md"; the start page is ".../index"."""
+    return f"{SITE}/{LANGS[code]['dir']}{name}"
+
+
+def write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def write_for_readers(pages: dict[tuple[str, str], tuple[dict[str, str], str]]) -> None:
+    """Markdown copies, llms.txt, llms-full.txt and the sitemap."""
+    known = {markdown_url(name, code) for name, code in pages}
+    names = sorted({name for name, _ in pages}, key=lambda n: (ORDER.index(n) if n in ORDER else len(ORDER), n))
+    texts = {}
+    for (name, code), (meta, body) in pages.items():
+        url = markdown_url(name, code)
+        canonical = url[: -len("index")] if name == "index" else url
+        head = f"> {meta['description']}\n>\n> Web page: {canonical}\n\n"
+        texts[name, code] = head + to_markdown.convert(expand(body, LANGS[code]), url, known)
+        write_text(OUT / LANGS[code]["dir"] / f"{name}.md", texts[name, code])
+
+    intro = (
+        "# Kritzl\n\n"
+        "> Kritzl (formerly known as Kritzel) is a free, open-source handwritten note-taking app for Windows, Linux\n"
+        "> (Wayland and X11) and Android tablets, written in Rust and made by students. It is an alternative to\n"
+        "> OneNote and Goodnotes with importers for both, PDF annotation, an endless canvas, and tools for\n"
+        "> engineering and mathematics: hand-drawn plots with formulas, integrals, transforms and Bode diagrams.\n\n"
+        "No account or subscription. Notebooks are files in a folder the user chooses. The app, its file names and\n"
+        "the source repository still use the former spelling \"Kritzel\" while the rename is in progress.\n"
+    )
+    index = [intro]
+    for code, heading in (("en", "Pages"), ("de", "Seiten auf Deutsch")):
+        index.append(f"\n## {heading}\n\n")
+        for name in names:
+            meta = pages[name, code][0]
+            index.append(f"- [{meta['title']}]({markdown_url(name, code)}.md): {meta['description']}\n")
+    index.append(
+        "\n## Project\n\n"
+        f"- [Source code and README](https://github.com/{REPO})\n"
+        f"- [Releases and downloads](https://github.com/{REPO}/releases)\n"
+        f"- [Everything in one file]({SITE}/llms-full.txt): all English pages\n"
+    )
+    write_text(OUT / "llms.txt", "".join(index))
+    write_text(OUT / "llms-full.txt", intro + "".join(f"\n---\n\n{texts[name, 'en']}" for name in names))
+
+    entries = []
+    for name in names:
+        path = "" if name == "index" else name
+        en, de = f"{SITE}/{path}", f"{SITE}/de/{path}"
+        for loc in (en, de):
+            entries.append(
+                f"  <url>\n    <loc>{loc}</loc>\n"
+                f'    <xhtml:link rel="alternate" hreflang="en" href="{en}"/>\n'
+                f'    <xhtml:link rel="alternate" hreflang="de" href="{de}"/>\n'
+                "  </url>\n"
+            )
+    write_text(
+        OUT / "sitemap.xml",
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n'
+        + "".join(entries)
+        + "</urlset>\n",
+    )
+
+
 def main() -> None:
     write_redirects()
     names: dict[str, set[str]] = {}
+    pages = {}
     for code, lang in LANGS.items():
         for src in sorted((SRC / code).glob("*.html")):
             meta, body = parse(src)
             name = src.stem
             if meta.get("absolute") != "yes":
                 names.setdefault(name, set()).add(code)
+            if name not in NOT_INDEXED:
+                pages[name, code] = (meta, body)
             target = OUT / lang["dir"] / f"{name}.html"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(page(name, code, meta, body), encoding="utf-8", newline="\n")
@@ -287,6 +429,7 @@ def main() -> None:
     missing = [f"{n} ({', '.join(sorted(set(LANGS) - c))})" for n, c in names.items() if c != set(LANGS)]
     if missing:
         sys.exit("pages missing in a language: " + "; ".join(missing))
+    write_for_readers(pages)
     leftover = [p for p in OUT.rglob("*.html") if re.search(r"\{\{\w+\}\}", p.read_text(encoding="utf-8"))]
     if leftover:
         sys.exit(f"unexpanded placeholders in: {leftover}")

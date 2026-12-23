@@ -6,13 +6,16 @@ except the GitHub API on the download page (for the version number and file size
 
 ```
 website/
-├── build.py          wraps the page bodies in the shared header and footer, writes public/*.html and public/_redirects
+├── build.py          wraps the page bodies in the shared header and footer, writes the pages, sitemap and llms.txt
+├── to_markdown.py    makes the Markdown copy of each page
 ├── src/en/*.html     English page bodies (short header: title, description, nav; then ---)
 ├── src/de/*.html     German page bodies, same file names
 └── public/           the finished site, deployed as it is
     ├── assets/       site.css, site.js, boot.js, app icon, Inter and Caveat fonts (from kritzel-desktop/assets)
     ├── media/        screen recordings (copied from docs/media)
     ├── _headers      Cloudflare Pages security and cache headers
+    ├── *.md, llms*   generated: Markdown copies, llms.txt and llms-full.txt for language models
+    ├── sitemap.xml   generated
     └── _redirects    generated: short links such as /download/windows
 ```
 
@@ -22,6 +25,9 @@ website/
 2. Run `python website/build.py` (Python 3, no packages needed).
 3. Preview: `python -m http.server 4180 --directory website/public`, then open http://127.0.0.1:4180.
 4. Commit the sources **and** the generated files in `public/`.
+
+Page headers may set `seo_title:` for the full `<title>`. Questions written as `<div class="faq">` with `<details>` become
+FAQ structured data. `assets/social-preview.png` (1200×630, the link preview picture) is maintained by hand.
 
 Placeholders in page bodies: `{{root}}` (path to the site root, for `media/` and `assets/`), `{{repo}}`,
 `{{releases}}`, `{{latest}}` (newest release download folder), `{{issues}}` (new issue form). The GitHub

@@ -421,7 +421,7 @@ code { font: 500 .88em/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; b
 
 /* ---------- Footer ---------- */
 .foot { border-top: 1px solid var(--line); background: var(--surface); margin-top: 40px; }
-.foot-inner { max-width: var(--wrap); margin: 0 auto; padding: 56px 24px; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 32px; }
+.foot-inner { max-width: var(--wrap); margin: 0 auto; padding: 56px 24px; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 32px; }
 .foot h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 14px; }
 .foot a:not(.brand) { display: block; color: var(--ink); text-decoration: none; font-size: .94rem; padding: 4px 0; }
 .foot a:not(.brand):hover { color: var(--acc); }

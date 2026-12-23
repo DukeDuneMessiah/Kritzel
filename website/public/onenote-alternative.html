@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OneNote alternative for Linux and Windows with OneNote import · Kritzl</title>
+<meta name="description" content="Kritzl is a free, open-source OneNote alternative for Linux, Windows and Android tablets. Import .one sections and whole notebooks, keep handwriting editable and your notes in your own files.">
+<link rel="canonical" href="https://kritzl.org/onenote-alternative">
+<link rel="alternate" hreflang="en" href="https://kritzl.org/onenote-alternative">
+<link rel="alternate" hreflang="de" href="https://kritzl.org/de/onenote-alternative">
+<link rel="alternate" hreflang="x-default" href="https://kritzl.org/onenote-alternative">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kritzl">
+<meta property="og:title" content="OneNote alternative for Linux and Windows with OneNote import · Kritzl">
+<meta property="og:description" content="Kritzl is a free, open-source OneNote alternative for Linux, Windows and Android tablets. Import .one sections and whole notebooks, keep handwriting editable and your notes in your own files.">
+<meta property="og:url" content="https://kritzl.org/onenote-alternative">
+<meta property="og:image" content="https://kritzl.org/assets/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#F3F4F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<link rel="preload" href="assets/fonts/inter-500.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<link rel="alternate" type="text/markdown" href="https://kritzl.org/onenote-alternative.md" title="Markdown version">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareApplication", "@id": "https://kritzl.org/#app", "name": "Kritzl", "alternateName": "Kritzel", "url": "https://kritzl.org/", "description": "Kritzl is a free, open-source OneNote alternative for Linux, Windows and Android tablets. Import .one sections and whole notebooks, keep handwriting editable and your notes in your own files.", "applicationCategory": "EducationalApplication", "operatingSystem": "Windows 10, Windows 11, Linux, Android", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "license": "https://www.gnu.org/licenses/gpl-3.0.html", "downloadUrl": "https://kritzl.org/download", "sameAs": ["https://github.com/DukeDuneMessiah/Kritzel"], "screenshot": "https://kritzl.org/assets/social-preview.png"}, {"@type": "FAQPage", "@id": "https://kritzl.org/onenote-alternative#faq", "inLanguage": "en", "mainEntity": [{"@type": "Question", "name": "Is there a OneNote alternative for Linux with handwriting?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Kritzl runs natively on Linux, on Wayland and X11, with pen pressure, the eraser end and pen buttons. It is available as AppImage, Flatpak, archive and AUR package."}}, {"@type": "Question", "name": "Can I import my OneNote notebooks?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Kritzl reads OneNote sections (.one, from OneNote 2016 or Microsoft 365 and files from OneDrive) and whole notebook folders. In the browser version only single sections can be imported."}}, {"@type": "Question", "name": "Is the handwriting still editable after the import?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Ink and highlighter become ordinary Kritzl strokes that you can select, move, recolor and erase."}}, {"@type": "Question", "name": "Can I keep using OneDrive?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. OneDrive is built in, and so is Nextcloud. Any sync client on a plain folder works too."}}]}]}</script>
+<script src="assets/boot.js"></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body class="page-onenote-alternative" data-api="https://api.github.com/repos/DukeDuneMessiah/Kritzel/releases/latest">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="index.html" aria-label="Kritzl"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+    <nav class="nav" id="nav" aria-label="Menu">
+      <a href="index.html">Overview</a><a href="switch.html">Switch</a><a href="download.html">Download</a><a href="docs.html">Guide</a><a href="about.html">About</a>
+      <a class="nav-issue" href="issue.html">Report a problem</a>
+    </nav>
+    <div class="top-tools">
+      <a class="lang" href="de/onenote-alternative.html" hreflang="de" lang="de" data-lang="de" title="Deutsch">DE</a>
+      <button class="icon-btn theme-btn" type="button" title="Switch between light and dark" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-sun" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5v2m0 16v2M4.2 4.2l1.4 1.4m12.8 12.8 1.4 1.4M2 12h2m16 0h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/><path class="i-moon" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg></button>
+      <button class="icon-btn menu-btn" type="button" aria-label="Menu" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="main">
+<section class="about-hero paper">
+  <div class="wrap">
+    <span class="eyebrow">Leaving OneNote</span>
+    <h1>A free OneNote alternative<br>that takes your notes with you.</h1>
+    <p class="lead">Kritzl is an open-source handwriting app for Linux, Windows and Android tablets, formerly known as Kritzel. It imports your OneNote sections and notebooks, keeps the handwriting editable and stores everything as files in a folder you choose.</p>
+    <div class="btn-row">
+      <a class="btn btn-primary" href="download.html"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Download for free</a>
+      <a class="btn btn-secondary" href="docs.html">Read the guide</a>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Side by side</span>
+      <h2>What changes when you switch</h2>
+    </div>
+    <div class="table-scroll">
+      <table class="compare">
+          <tr><th></th><th>OneNote</th><th class="us">Kritzl</th></tr>
+          <tr><td>Linux</td><td>No official desktop app</td><td class="us">Native app, Wayland and X11</td></tr>
+          <tr><td>Price and account</td><td>Tied to a Microsoft account</td><td class="us">Free, no account</td></tr>
+          <tr><td>Source code</td><td>Closed</td><td class="us">Open source, GPL-3.0</td></tr>
+          <tr><td>Page that grows right and down</td><td>Yes</td><td class="us">Yes, the “OneNote page” notebook type</td></tr>
+          <tr><td>Notebook tabs, ribbon, page list</td><td>Yes</td><td class="us">Yes, in the Ribbon view</td></tr>
+          <tr><td>Where notes live</td><td>Microsoft's format and cloud</td><td class="us">Files in your folder; Nextcloud, OneDrive or Git if you want</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="show">
+      <div class="show-text">
+        <h2>Import sections or whole notebooks</h2>
+        <p>Choose <code>.one</code> files or a notebook folder, pick the subject and folder, and check the summary of what came along. Your OneNote files are never changed.</p>
+        <ul>
+          <li>Handwriting and highlighter stay editable ink</li>
+          <li>PDF printouts become sharp PDF pages again</li>
+          <li>Images, text, links and Excel tables come along</li>
+          <li>Section groups become folders</li>
+        </ul>
+      </div>
+      <div class="shot"><img src="media/notebook-import.png" width="960" height="540" loading="lazy" alt="The OneNote import window: drop sections or a notebook folder, choose the subject and folder"></div>
+    </div>
+    <div class="show flip">
+      <div class="show-text">
+        <h2>It still feels familiar</h2>
+        <p>Tabs for your notebooks, a ribbon with Draw, Insert, Page and Study, and endless pages that behave like the ones you know. If you prefer more room, switch to the classic view with floating bars.</p>
+      </div>
+      <div class="shot"><img src="media/views.gif" width="960" height="540" loading="lazy" alt="The same notebook in the Ribbon view with tabs and a ribbon, then in the classic view with floating bars"></div>
+    </div>
+  </div>
+</section>
+
+<section class="tight">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Be prepared</span>
+      <h2>What the import does not carry over</h2>
+      <p>Keep your OneNote notebooks until you have checked the result.</p>
+    </div>
+    <div class="grid grid-3">
+      <div class="card"><h3>Equations and media</h3><p>OneNote equations arrive as their text. Audio and video arrive as attachments only.</p></div>
+      <div class="card"><h3>Some image types</h3><p>EMF, WMF, GIF, BMP and TIFF images are not taken over. The summary reports them.</p></div>
+      <div class="card"><h3>Links and locked sections</h3><p>Links to other OneNote pages stay plain text. Password-protected sections cannot be read.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="tight" id="faq">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">FAQ</span>
+      <h2>Questions and answers</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Is there a OneNote alternative for Linux with handwriting?</summary><div><p>Yes. Kritzl runs natively on Linux, on Wayland and X11, with pen pressure, the eraser end and pen buttons. It is available as AppImage, Flatpak, archive and AUR package.</p></div></details>
+      <details><summary>Can I import my OneNote notebooks?</summary><div><p>Yes. Kritzl reads OneNote sections (.one, from OneNote 2016 or Microsoft 365 and files from OneDrive) and whole notebook folders. In the browser version only single sections can be imported.</p></div></details>
+      <details><summary>Is the handwriting still editable after the import?</summary><div><p>Yes. Ink and highlighter become ordinary Kritzl strokes that you can select, move, recolor and erase.</p></div></details>
+      <details><summary>Can I keep using OneDrive?</summary><div><p>Yes. OneDrive is built in, and so is Nextcloud. Any sync client on a plain folder works too.</p></div></details>
+    </div>
+  </div>
+</section>
+
+<section class="tight">
+  <div class="wrap">
+    <div class="cta paper">
+      <p class="note" aria-hidden="true">ready when you are ✎</p>
+      <h2>Try it with one of your own notebooks.</h2>
+      <p>Free for Windows, Linux and Android tablets. No account, and your original files stay untouched.</p>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="download.html"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Download for free</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="foot-inner">
+    <div class="foot-brand">
+      <a class="brand" href="index.html"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+      <p>Handwritten notes that stay yours.</p>
+      <p class="fine">Free and open source under the GNU GPL v3.<br>Made by students, for everyone who writes by hand.<br>Kritzl was formerly known as Kritzel.</p>
+    </div>
+    <div>
+      <h2>Kritzl</h2>
+      <a href="index.html">Overview</a><a href="switch.html">Switch</a><a href="download.html">Download</a><a href="docs.html">Guide</a><a href="about.html">About</a>
+    </div>
+    <div>
+      <h2>Switching & study</h2>
+      <a href="onenote-alternative.html">OneNote alternative</a><a href="goodnotes-alternative.html">Goodnotes alternative</a><a href="engineering.html">Engineering &amp; math</a>
+    </div>
+    <div>
+      <h2>Help</h2>
+      <a href="docs.html#faq">FAQ</a>
+      <a href="issue.html">Report a problem</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">What's new</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel">Source code on GitHub</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">All releases</a>
+      <a href="de/onenote-alternative.html" data-lang="de" hreflang="de">Deutsch</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
