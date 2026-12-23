@@ -36,8 +36,8 @@ device events, file/folder access, runtime and window/canvas. Everything else ex
   extra line and the breadcrumbs are governed by `kritzel_core::file_browser`. A PDF opens **directly**, without a copy
   (`pdf_overlay::open`). Closed without writing on it, it stays byte-for-byte unchanged. When written on, `pdf_overlay::save`
   appends an incremental update to the same file: per page a stamp annotation with a vector appearance (strokes, markers,
-  shapes, text in Helvetica, JPEG/PNG images) that every PDF viewer shows, plus the full notebook archive under `/KritzelDoc`
-  in the catalog. On the next open everything comes back editable. Saving again replaces Kritzel's own update as long as it is
+  shapes, typed text in the app's fonts, JPEG/PNG images) that every PDF viewer shows, plus the full
+  notebook archive under `/KritzelDoc` in the catalog. On the next open everything comes back editable. Saving again replaces Kritzel's own update as long as it is
   the last one in the file; an emptied notebook restores the original file. Changes made by other programs after Kritzel are
   preserved. Encrypted PDFs are not written. **Take over as notebook** imports the PDF as a standalone notebook into the
   Kritzel subfolder, and the menu of a directly opened PDF saves it together with the notes as a notebook. In the browser,

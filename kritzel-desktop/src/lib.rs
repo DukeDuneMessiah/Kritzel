@@ -3131,7 +3131,10 @@ impl eframe::App for App {
                         .then(|| {
                             let file =
                                 kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
-                            kritzel_core::pdf_overlay::export_on_original(&file)
+                            kritzel_core::pdf_overlay::export_on_original(
+                                &file,
+                                Some(&text_render::pdf_fonts()),
+                            )
                         })
                         .flatten();
                         if let Some(result) = original {
@@ -3174,6 +3177,7 @@ impl eframe::App for App {
                             if o.vector {
                                 // Mixed: paper pages as vector, only the rest as images.
                                 job = job.mixed(kritzel_core::pdf_overlay::VectorOptions {
+                                    fonts: Some(text_render::pdf_fonts()),
                                     covers: o.covers,
                                     comments: o.comments,
                                     glyphs: Some(kritzel_core::diagram::Glyphs::from_json(
@@ -4209,7 +4213,9 @@ fn export_vector(
     // A notebook that is exactly one PDF also works in the browser: Kritzel's content onto the original.
     if o.pdf_backgrounds && !o.covers {
         let file = kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
-        if let Some(result) = kritzel_core::pdf_overlay::export_on_original(&file) {
+        if let Some(result) =
+            kritzel_core::pdf_overlay::export_on_original(&file, Some(&text_render::pdf_fonts()))
+        {
             return result;
         }
     }
@@ -4225,6 +4231,7 @@ fn export_vector(
     kritzel_core::pdf_overlay::export_vector_with(
         &file,
         &kritzel_core::pdf_overlay::VectorOptions {
+            fonts: Some(text_render::pdf_fonts()),
             covers: o.covers,
             comments: o.comments,
             glyphs: Some(kritzel_core::diagram::Glyphs::from_json(glyph_json)),

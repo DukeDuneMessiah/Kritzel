@@ -92,6 +92,8 @@ pub mod pdf_notes;
 #[cfg(feature = "pdf")]
 pub mod pdf_overlay;
 pub mod pdf_select;
+#[cfg(feature = "pdf")]
+pub mod pdf_text;
 pub mod pen_presets;
 pub mod pen_sets;
 pub mod pen_shortcuts;

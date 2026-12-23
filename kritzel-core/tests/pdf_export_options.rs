@@ -232,9 +232,9 @@ fn a_single_source_with_another_name_exports_onto_its_original_too() {
         {"t":"s","id":"s","pen":"BALLPOINT","c":-16777216,"w":3,"p":[80,200,0.5,200,170,0.7,320,230,0.5]}
     ]))
     .unwrap();
-    assert!(export_on_original(&file).is_none());
+    assert!(export_on_original(&file, None).is_none());
     adopt_single_source(&mut file);
-    let out = export_on_original(&file).expect("passt").unwrap();
+    let out = export_on_original(&file, None).expect("passt").unwrap();
     assert!(out.starts_with(&original));
     // The result opens again with the strokes.
     let again = open(out, "q".into(), "Skript".into(), 0).unwrap();
@@ -260,7 +260,7 @@ fn a_pdf_notebook_exports_onto_its_original_pages() {
         {"t":"s","id":"s","pen":"BALLPOINT","c":-16777216,"w":3,"p":[80,200,0.5,200,170,0.7,320,230,0.5]}
     ]))
     .unwrap();
-    let bytes = export_on_original(&file).expect("passt").unwrap();
+    let bytes = export_on_original(&file, None).expect("passt").unwrap();
     assert!(
         bytes.starts_with(&original),
         "das Original bleibt unverändert vorne"
@@ -275,13 +275,13 @@ fn a_pdf_notebook_exports_onto_its_original_pages() {
     if file.meta.pages.len() > 1 {
         let mut part = file.clone();
         part.meta.pages.pop();
-        assert!(export_on_original(&part).is_none());
+        assert!(export_on_original(&part, None).is_none());
     }
     let mut paper = notebook();
     assert!(
-        export_on_original(&paper).is_none(),
+        export_on_original(&paper, None).is_none(),
         "Papierheft ohne PDF-Quelle"
     );
     paper.meta.pages.clear();
-    assert!(export_on_original(&paper).is_none());
+    assert!(export_on_original(&paper, None).is_none());
 }

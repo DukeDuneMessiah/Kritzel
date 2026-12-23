@@ -494,6 +494,11 @@ pub fn font(size: f32, w: W) -> FontId {
 }
 
 pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+}
+
+/// All fonts of the app with their fallbacks; the PDF export takes them from here too (`text_render::pdf_fonts`).
+pub fn font_definitions() -> FontDefinitions {
     let mut defs = FontDefinitions::default();
     let faces: [(&str, &'static [u8]); 5] = [
         ("inter400", include_bytes!("../assets/inter-400.ttf")),
@@ -518,7 +523,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         .insert(0, "inter400".into());
     install_text_fonts(&mut defs);
     add_symbol_fallback(&mut defs);
-    ctx.set_fonts(defs);
+    defs
 }
 
 /// Fonts for text fields (`text_render::font_id`): handwriting (Caveat) and serif (Noto Serif), each regular

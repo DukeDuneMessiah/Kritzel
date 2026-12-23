@@ -6,7 +6,7 @@ description = "Kritzel-Kern: Datenmodell, .kritzel-Format, Geometrie, Aufgaben-A
 publish = false
 
 [features]
-pdf = ["dep:hayro", "dep:kurbo", "dep:png", "dep:flate2"]
+pdf = ["dep:hayro", "dep:kurbo", "dep:png", "dep:flate2", "dep:harfrust", "dep:skrifa", "dep:unicode-segmentation"]
 ink-calibration = []
 # OneNote import (`onenote::read`): reads `.one` sections. onenote_parser is MPL-2.0 and only a dependency.
 onenote = ["dep:onenote_parser", "dep:typed-path"]
@@ -38,6 +38,13 @@ png = { version = "0.18", optional = true }
 flate2 = { version = "1", optional = true }
 onenote_parser = { version = "2.1", default-features = false, optional = true }
 typed-path = { version = "0.12", optional = true }
+# Typed text in PDF exports (`pdf_text`): the crates egui lays text out with on screen, in the same versions.
+harfrust = { version = "0.12", optional = true }
+skrifa = { version = "0.44", optional = true }
+unicode-segmentation = { version = "1", optional = true }
 i_overlay = "9"
 i_triangle = "0.51"
 
+[dev-dependencies]
+# egui's built-in fonts (data only), with which the app shows signs its own fonts lack: for the tests of `pdf_text`.
+epaint_default_fonts = "0.37"

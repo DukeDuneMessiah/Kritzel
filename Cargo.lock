@@ -1743,7 +1743,9 @@ dependencies = [
 name = "kritzel-core"
 version = "0.1.0"
 dependencies = [
+ "epaint_default_fonts",
  "flate2",
+ "harfrust",
  "hayro",
  "i_overlay",
  "i_triangle",
@@ -1754,8 +1756,10 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
+ "skrifa 0.44.0",
  "thiserror 2.0.21",
  "typed-path 0.12.4",
+ "unicode-segmentation",
  "zip",
 ]
 

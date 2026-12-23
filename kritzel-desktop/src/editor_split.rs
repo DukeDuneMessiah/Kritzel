@@ -14,7 +14,8 @@ mod tests;
 pub(super) fn write_into_pdf(pdf: &std::path::Path, file: &KritzelFile) -> Result<(), String> {
     let fail = |e: String| format!("In die PDF speichern fehlgeschlagen: {e}");
     let current = host::read_linked(pdf).map_err(fail)?;
-    let bytes = kritzel_core::pdf_overlay::save(&current, file).map_err(fail)?;
+    let fonts = crate::text_render::pdf_fonts();
+    let bytes = kritzel_core::pdf_overlay::save_with(&current, file, Some(&fonts)).map_err(fail)?;
     if bytes != current {
         host::write_linked(pdf, &bytes).map_err(|e| {
             fail(format!(

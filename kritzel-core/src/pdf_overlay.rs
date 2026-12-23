@@ -11,13 +11,16 @@
 use crate::archive::KritzelFile;
 use crate::ink_geometry::{centerline, width_factor, Point};
 use crate::model::{Element, Image, PageRef, Shape, Stroke, Text};
-use crate::text::{layout_text, EstimateMeasure, TextFormat};
+use crate::pdf_text::{Embedded, TextFonts, FONT_OBJECTS};
+use crate::text::{layout_text, EstimateMeasure, FontKey, Measure, RunFont, TextFormat};
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Object, ObjectIdentifier, Stream};
 use hayro::hayro_syntax::page::Rotation;
 use hayro::hayro_syntax::Pdf;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Source of the PDF in the notebook (as in `assets::pdf_notebook`).
@@ -71,6 +74,16 @@ pub fn writable(bytes: &[u8]) -> Result<(), String> {
 
 /// Writes the notebook into the PDF `current` (current file content) and returns the new bytes.
 pub fn save(current: &[u8], file: &KritzelFile) -> Result<Vec<u8>, String> {
+    save_with(current, file, None)
+}
+
+/// Like [`save`], with typed text in the app's fonts (`None`: Helvetica, which lacks Greek letters, arrows and more).
+pub fn save_with(
+    current: &[u8],
+    file: &KritzelFile,
+    fonts: Option<&Arc<TextFonts>>,
+) -> Result<Vec<u8>, String> {
+    let fonts = shared_fonts(fonts);
     let start = match own_base(current) {
         Some(base) => &current[..base],
         None => current,
@@ -91,7 +104,9 @@ pub fn save(current: &[u8], file: &KritzelFile) -> Result<Vec<u8>, String> {
         if elements.is_empty() {
             continue;
         }
-        let overlay = overlays.entry(index).or_default();
+        let overlay = overlays
+            .entry(index)
+            .or_insert_with(|| Overlay::new(&fonts));
         // Comments as real PDF notes, so other readers show them too.
         let to_user = info.to_user;
         overlay.notes = crate::pdf_notes::note_dicts(
@@ -336,6 +351,8 @@ pub struct VectorOptions {
     pub comments: bool,
     /// Own handwritten digits for charts; without them charts stay without numbers.
     pub glyphs: Option<crate::diagram::Glyphs>,
+    /// The app's fonts for typed text; without them it is set in Helvetica, which lacks Greek letters, arrows and more.
+    pub fonts: Option<Arc<TextFonts>>,
 }
 
 /// Tape as a filled polygon with a light gloss stripe, opaque (legacy Android `drawCover`).
@@ -495,7 +512,7 @@ fn text_width(s: &str, size: f64) -> f64 {
 }
 
 /// Wraps text to the width (paragraphs stay, words move; a word that is too long stands alone).
-fn wrap(text: &str, size: f64, max_w: f64) -> Vec<String> {
+fn wrap(text: &str, max_w: f64, width: impl Fn(&str) -> f64) -> Vec<String> {
     let mut out = Vec::new();
     for para in text.split('\n') {
         let mut line = String::new();
@@ -505,7 +522,7 @@ fn wrap(text: &str, size: f64, max_w: f64) -> Vec<String> {
             } else {
                 format!("{line} {word}")
             };
-            if text_width(&cand, size) <= max_w || line.is_empty() {
+            if width(&cand) <= max_w || line.is_empty() {
                 line = cand;
             } else {
                 out.push(std::mem::take(&mut line));
@@ -544,6 +561,7 @@ fn comment_pages(
     title: &str,
     slide: (f64, f64),
     file: &KritzelFile,
+    fonts: &SharedFonts,
 ) -> Vec<Overlay> {
     const PW: f64 = 595.0;
     const PH: f64 = 842.0;
@@ -565,7 +583,7 @@ fn comment_pages(
     let mut pages: Vec<Overlay> = Vec::new();
     let mut y = 0.0;
     let new_page = |pages: &mut Vec<Overlay>, first: bool, y: &mut f64| {
-        let mut o = Overlay::default();
+        let mut o = Overlay::new(fonts);
         *y = PH - MARGIN;
         if first {
             let (tw, th) = (slide.0 * ts, slide.1 * ts);
@@ -587,13 +605,14 @@ fn comment_pages(
             );
             *y = y0 - 26.0;
         }
-        o.fonts[2] = true;
-        let _ = writeln!(
-            o.content,
-            "q 0.51 0.51 0.51 rg BT /F2 8 Tf 1 0 0 1 {} 22 Tm {} Tj ET Q",
-            fmt(MARGIN),
-            win_ansi(&format!("Kommentare – {title}"))
-        );
+        o.content.push_str("q 0.51 0.51 0.51 rg\n");
+        let heading = RunFont {
+            italic: true,
+            ..sans(8.0)
+        };
+        let title = format!("Kommentare – {title}");
+        text_line(&mut o, &heading, (MARGIN, 22.0), false, &title);
+        o.content.push_str("Q\n");
         pages.push(o);
     };
     new_page(&mut pages, true, &mut y);
@@ -601,7 +620,10 @@ fn comment_pages(
         let layouts: Vec<Vec<String>> = row
             .iter()
             .map(|m| match m.text.as_deref() {
-                Some(t) if !t.trim().is_empty() => wrap(t, FS, text_w),
+                Some(t) if !t.trim().is_empty() => match fonts {
+                    Some(f) => wrap(t, text_w, |s| f.borrow().fonts().width(&sans(FS), s)),
+                    None => wrap(t, text_w, |s| text_width(s, FS)),
+                },
                 _ => vec![],
             })
             .collect();
@@ -638,25 +660,14 @@ fn comment_pages(
             );
             let mut ty = top - FS;
             if !lines.is_empty() {
-                o.fonts[0] = true;
-                let _ = write!(
-                    o.content,
-                    "q 0 0 0 rg BT /F0 {} Tf {} TL 1 0 0 1 {} {} Tm ",
-                    fmt(FS),
-                    fmt(lead),
-                    fmt(col_x + 30.0),
-                    fmt(ty)
-                );
-                for (i, l) in lines.iter().enumerate() {
-                    if i > 0 {
-                        o.content.push_str("T* ");
-                    }
+                o.content.push_str("q 0 0 0 rg\n");
+                for l in lines {
                     if !l.is_empty() {
-                        let _ = write!(o.content, "{} Tj ", win_ansi(l));
+                        text_line(o, &sans(FS), (col_x + 30.0, ty), false, l);
                     }
+                    ty -= lead;
                 }
-                o.content.push_str("ET Q\n");
-                ty -= lines.len() as f64 * lead;
+                o.content.push_str("Q\n");
             }
             if let Some(ink) = m.ink.as_ref().filter(|i| !i.is_empty()) {
                 let (ink_s, ink_h) = ink_scale(m);
@@ -789,6 +800,17 @@ pub fn export_mixed(
         format!("<< /Title {title} /Creator (Kritzel) /Producer (Kritzel) >>").as_bytes(),
     );
     let mut page_ids = Vec::new();
+    let fonts = shared_fonts(options.fonts.as_ref());
+    // Embedded fonts, shared by all pages: their first object number, given at their first use and written at the end.
+    let mut font_ids: BTreeMap<usize, usize> = BTreeMap::new();
+    let reserve = |ids: &mut BTreeMap<usize, usize>, offsets: &mut Vec<usize>, o: &Overlay| {
+        for face in &o.faces {
+            ids.entry(*face).or_insert_with(|| {
+                offsets.extend([0; FONT_OBJECTS]);
+                offsets.len() - FONT_OBJECTS + 1
+            });
+        }
+    };
     for (index, page) in file.meta.pages.iter().enumerate() {
         if let Some(images) = rendered.get(&index) {
             for image in images {
@@ -836,7 +858,7 @@ pub fn export_mixed(
             }
             continue;
         }
-        let mut o = Overlay::default();
+        let mut o = Overlay::new(&fonts);
         template_content(&mut o, page);
         let _ = writeln!(o.content, "q 1 0 0 -1 0 {} cm", fmt(page.h));
         let no_glyphs = crate::diagram::Glyphs::default();
@@ -895,7 +917,8 @@ pub fn export_mixed(
             None,
             &stream("/Filter /FlateDecode", &deflate(o.content.as_bytes())),
         );
-        let resources = resources_dict(&o, &xobjects);
+        reserve(&mut font_ids, &mut offsets, &o);
+        let resources = resources_dict(&o, &xobjects, &font_ids);
         let notes = match (options.comments, file.pages.get(&page.id)) {
             (true, Some(content)) => {
                 let h = page.h;
@@ -929,7 +952,7 @@ pub fn export_mixed(
                 None,
                 &stream(&form, &deflate(o.content.as_bytes())),
             );
-            for c in comment_pages(&markers, &file.meta.title, (page.w, page.h), file) {
+            for c in comment_pages(&markers, &file.meta.title, (page.w, page.h), file, &fonts) {
                 let mut cx = format!(" /Fm0 {form_id} 0 R");
                 for (i, image) in c.images.iter().enumerate() {
                     let image_id = put(
@@ -946,11 +969,19 @@ pub fn export_mixed(
                     None,
                     &stream("/Filter /FlateDecode", &deflate(c.content.as_bytes())),
                 );
-                let c_res = resources_dict(&c, &cx);
+                reserve(&mut font_ids, &mut offsets, &c);
+                let c_res = resources_dict(&c, &cx, &font_ids);
                 let c_obj = format!(
                     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources {c_res} /Contents {c_content} 0 R >>"
                 );
                 page_ids.push(put(&mut out, &mut offsets, None, c_obj.as_bytes()));
+            }
+        }
+    }
+    if let Some(fonts) = &fonts {
+        for (face, first) in &font_ids {
+            for (i, body) in fonts.borrow().objects(*face, *first).iter().enumerate() {
+                put(&mut out, &mut offsets, Some(first + i), body);
             }
         }
     }
@@ -1030,11 +1061,14 @@ pub fn adopt_single_source(file: &mut KritzelFile) {
 
 /// Export onto the original PDF: if the notebook is exactly one PDF (all pages from the source `pdf`, complete and in
 /// their order), the PDF background stays vector as in the original, and Kritzel's content lies on top as annotations
-/// (like [`save`]). Kritzel can open and edit the file again. `None` if the notebook does not fit;
+/// (like [`save_with`]). Kritzel can open and edit the file again. `None` if the notebook does not fit;
 /// then [`export_mixed`] applies.
-pub fn export_on_original(file: &KritzelFile) -> Option<Result<Vec<u8>, String>> {
+pub fn export_on_original(
+    file: &KritzelFile,
+    fonts: Option<&Arc<TextFonts>>,
+) -> Option<Result<Vec<u8>, String>> {
     let source = file.entry(&format!("sources/{SOURCE}.pdf"))?;
-    fits_original(file).then(|| save(source, file))
+    fits_original(file).then(|| save_with(source, file, fonts))
 }
 
 /// Is the notebook exactly its PDF (all pages, in order)? For the dialog before the export.
@@ -1332,8 +1366,27 @@ struct Overlay {
     notes: Vec<String>,
     /// Transparenzstufen in Tausendsteln.
     alphas: Vec<u32>,
+    /// Which of the four Helvetica fonts are used.
     fonts: [bool; 4],
+    /// Fonts of the whole file for typed text and which of them this layer uses.
+    embedded: SharedFonts,
+    faces: Vec<usize>,
     images: Vec<ImageObj>,
+}
+
+type SharedFonts = Option<Rc<RefCell<Embedded>>>;
+
+fn shared_fonts(fonts: Option<&Arc<TextFonts>>) -> SharedFonts {
+    fonts.map(|f| Rc::new(RefCell::new(Embedded::new(f.clone()))))
+}
+
+impl Overlay {
+    fn new(fonts: &SharedFonts) -> Self {
+        Overlay {
+            embedded: fonts.clone(),
+            ..Default::default()
+        }
+    }
 }
 
 struct ImageObj {
@@ -1378,6 +1431,8 @@ fn update(
         out.extend_from_slice(body);
         out.extend_from_slice(b"\nendobj\n");
     };
+    // Embedded fonts: first object number, given at their first use and written after the pages.
+    let mut font_ids: BTreeMap<usize, usize> = BTreeMap::new();
     for (index, page) in parsed.pages.iter().enumerate() {
         let overlay = overlays.get(&index);
         let had_ours = page.annots.iter().any(|a| a.ours);
@@ -1405,7 +1460,13 @@ fn update(
                 object(&mut out, (image_id, 0), &stream(&dict, &image.data));
                 let _ = write!(xobjects, " /Im{i} {image_id} 0 R");
             }
-            let resources = resources_dict(overlay, &xobjects);
+            for face in &overlay.faces {
+                font_ids.entry(*face).or_insert_with(|| {
+                    let ids: [i64; FONT_OBJECTS] = std::array::from_fn(|_| alloc());
+                    ids[0] as usize
+                });
+            }
+            let resources = resources_dict(overlay, &xobjects, &font_ids);
             let [x0, y0, x1, y1] = page.bbox;
             let rect = format!("[{} {} {} {}]", fmt(x0), fmt(y0), fmt(x1), fmt(y1));
             let content = deflate(overlay.content.as_bytes());
@@ -1445,6 +1506,13 @@ fn update(
         let dict = rewrite_dict(&page.dict, b"Annots", &add)
             .ok_or("Eine PDF-Seite lässt sich nicht lesen.")?;
         object(&mut out, (page.id.0 as i64, page.id.1 as i64), &dict);
+    }
+    if let Some(fonts) = overlays.values().find_map(|o| o.embedded.as_ref()) {
+        for (face, first) in &font_ids {
+            for (i, body) in fonts.borrow().objects(*face, *first).iter().enumerate() {
+                object(&mut out, ((first + i) as i64, 0), body);
+            }
+        }
     }
     if payload.is_some() || parsed.root_has_doc {
         let mut add = Vec::new();
@@ -1514,8 +1582,9 @@ fn update(
     Ok(out)
 }
 
-/// Resource dictionary of a drawing layer: transparency levels, the four standard fonts and images.
-fn resources_dict(overlay: &Overlay, xobjects: &str) -> String {
+/// Resource dictionary of a drawing layer: transparency levels, the four standard fonts, embedded fonts (`font_ids`:
+/// object number per font) and images.
+fn resources_dict(overlay: &Overlay, xobjects: &str, font_ids: &BTreeMap<usize, usize>) -> String {
     let mut resources = String::from("<<");
     if !overlay.alphas.is_empty() {
         resources.push_str(" /ExtGState <<");
@@ -1525,7 +1594,7 @@ fn resources_dict(overlay: &Overlay, xobjects: &str) -> String {
         }
         resources.push_str(" >>");
     }
-    if overlay.fonts.iter().any(|f| *f) {
+    if overlay.fonts.iter().any(|f| *f) || !overlay.faces.is_empty() {
         resources.push_str(" /Font <<");
         for (i, name) in [
             "Helvetica",
@@ -1543,6 +1612,11 @@ fn resources_dict(overlay: &Overlay, xobjects: &str) -> String {
                 );
             }
         }
+        for face in &overlay.faces {
+            if let Some(id) = font_ids.get(face) {
+                let _ = write!(resources, " /G{face} {id} 0 R");
+            }
+        }
         resources.push_str(" >>");
     }
     if !xobjects.is_empty() {
@@ -1552,14 +1626,14 @@ fn resources_dict(overlay: &Overlay, xobjects: &str) -> String {
     resources
 }
 
-fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+pub(crate) fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
     out.extend_from_slice(b"\nendstream");
     out
 }
 
-fn deflate(data: &[u8]) -> Vec<u8> {
+pub(crate) fn deflate(data: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     // Writing into a Vec does not fail.
@@ -1569,7 +1643,7 @@ fn deflate(data: &[u8]) -> Vec<u8> {
 
 // ------------------------------------------------------------------------------------------------ Zeichnen
 
-fn fmt(v: f64) -> String {
+pub(crate) fn fmt(v: f64) -> String {
     if !v.is_finite() {
         return "0".into();
     }
@@ -2020,7 +2094,11 @@ fn shape(o: &mut Overlay, s: &Shape) {
 
 fn text(o: &mut Overlay, t: &Text) {
     let format = TextFormat::read(t);
-    let layout = layout_text(t, &format, &EstimateMeasure);
+    // The app's own widths, so lines break as on screen.
+    let layout = match &o.embedded {
+        Some(f) => layout_text(t, &format, &**f.borrow().fonts()),
+        None => layout_text(t, &format, &EstimateMeasure),
+    };
     let (ox, oy) = (t.x + layout.pad, t.y + layout.pad);
     for line in &layout.lines {
         for frag in &line.frags {
@@ -2047,19 +2125,10 @@ fn text(o: &mut Overlay, t: &Text) {
             if alpha <= 0.0 {
                 continue;
             }
-            let font = usize::from(frag.font.bold) + 2 * usize::from(frag.font.italic);
-            o.fonts[font] = true;
             o.content.push_str("q\n");
             set_alpha(o, alpha);
             color_op(o, rgb, "rg");
-            let _ = writeln!(
-                o.content,
-                "BT /F{font} {} Tf 1 0 0 -1 {} {} Tm {} Tj ET",
-                fmt(size),
-                fmt(x),
-                fmt(base),
-                win_ansi(&frag.s)
-            );
+            text_line(o, &frag.font, (x, base), true, &frag.s);
             for (on, dy) in [(frag.style.u, size * 0.12), (frag.style.st, -size * 0.3)] {
                 if on {
                     color_op(o, rgb, "RG");
@@ -2079,6 +2148,40 @@ fn text(o: &mut Overlay, t: &Text) {
     }
 }
 
+fn sans(size: f64) -> RunFont {
+    RunFont {
+        key: FontKey::Sans,
+        size,
+        bold: false,
+        italic: false,
+    }
+}
+
+/// One line of text, from its baseline at `x`, `y`, in the app's font or else in Helvetica. `flipped`: drawing surface
+/// with y down (page content) instead of the PDF's default orientation (comment pages).
+fn text_line(o: &mut Overlay, font: &RunFont, (x, y): (f64, f64), flipped: bool, s: &str) {
+    let (shown, slant) = match &o.embedded {
+        // The app has no italic fonts and slants the upright letters by a quarter.
+        Some(fonts) => (
+            fonts.borrow_mut().show(font, s, &mut o.faces),
+            if font.italic { "0.25" } else { "0" },
+        ),
+        None => {
+            let face = usize::from(font.bold) + 2 * usize::from(font.italic);
+            o.fonts[face] = true;
+            let shown = format!("/F{face} {} Tf {} Tj ", fmt(font.size), win_ansi(s));
+            (shown, "0")
+        }
+    };
+    let up = if flipped { -1 } else { 1 };
+    let _ = writeln!(
+        o.content,
+        "BT 1 0 {slant} {up} {} {} Tm {shown}ET",
+        fmt(x),
+        fmt(y)
+    );
+}
+
 /// Text as a PDF string in WinAnsi; unknown characters become `?`.
 fn win_ansi(s: &str) -> String {
     let mut out = String::from("(");
@@ -2095,8 +2198,17 @@ fn win_ansi(s: &str) -> String {
             }
             '€' => 0x80,
             '‚' => 0x82,
+            'ƒ' => 0x83,
             '„' => 0x84,
             '…' => 0x85,
+            '†' => 0x86,
+            '‡' => 0x87,
+            'ˆ' => 0x88,
+            '‰' => 0x89,
+            'Š' => 0x8A,
+            '‹' => 0x8B,
+            'Œ' => 0x8C,
+            'Ž' => 0x8E,
             '‘' => 0x91,
             '’' => 0x92,
             '“' => 0x93,
@@ -2104,7 +2216,13 @@ fn win_ansi(s: &str) -> String {
             '•' => 0x95,
             '–' => 0x96,
             '—' => 0x97,
+            '˜' => 0x98,
             '™' => 0x99,
+            'š' => 0x9A,
+            '›' => 0x9B,
+            'œ' => 0x9C,
+            'ž' => 0x9E,
+            'Ÿ' => 0x9F,
             '\u{a0}'..='\u{ff}' => c as u32 as u8,
             '\t' => b' ',
             _ => b'?',
