@@ -264,6 +264,14 @@ impl Editor {
     }
 
     pub(super) fn cancel_canvas_input(&mut self) {
+        self.cancel_formula_work();
+        self.pointer.rect = None;
+        self.link_click = None;
+        self.comment_tool_drag = None;
+        if std::mem::take(&mut self.pdf_text_temp) {
+            self.pdf_text_mode = false;
+            self.pdf_text = None;
+        }
         self.pointer.hold = None;
         self.pointer.wheel_arm = None;
         self.pointer.scale = None;
@@ -277,7 +285,10 @@ impl Editor {
         self.cancel_object_touch();
         self.study.cancel_input();
         self.hand_tap = None;
-        self.erase_session = None;
+        if self.erase_session.take().is_some_and(|s| s.changed()) {
+            // What the eraser had already taken away in the picture comes back.
+            self.invalidate_shapes();
+        }
         self.pending_text = None;
         self.finish_pending_dot();
         self.tip_gestures.cancel();
@@ -1008,6 +1019,34 @@ mod cancel_tests {
     }
 
     #[test]
+    fn interrupted_rectangle_does_not_take_the_next_pen_stroke() {
+        for lost_focus in [true, false] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let mut ed = editor_with(serde_json::json!([]), Tool::Pen("BALLPOINT"));
+            ed.zoom = 1.;
+            ed.offset = Vec2::ZERO;
+            ed.begin_rect_select(pos2(150., 120.), 150., 120.);
+            if lost_focus {
+                ed.cancel_canvas_input();
+                assert!(ed.pointer.rect.is_none());
+            }
+            frame_with(
+                &mut ed,
+                &ctx,
+                vec![],
+                vec![
+                    pen(Phase::Down, pos2(180., 220.)),
+                    pen(Phase::Move, pos2(220., 240.)),
+                    pen(Phase::Up, pos2(250., 245.)),
+                ],
+            );
+            assert!(ed.pointer.rect.is_none() && ed.live.is_none());
+            assert_eq!(strokes(&ed), 1);
+        }
+    }
+
+    #[test]
     fn palm_move_and_release_cannot_supply_pen_points_or_finish_the_stroke() {
         for stylus_only in [false, true] {
             let ctx = egui::Context::default();
@@ -1249,7 +1288,9 @@ mod cancel_tests {
                 .unwrap_or(default)
         };
         let (rounds, steps) = (env("KRITZEL_FUZZ_ROUNDS", 1), env("KRITZEL_FUZZ_STEPS", 60));
-        for seed in 1..=rounds {
+        // Reproduce one failing sequence without replaying all earlier ones.
+        let first = env("KRITZEL_FUZZ_FIRST", 1);
+        for seed in first..first.saturating_add(rounds) {
             let mut rng = Rng(seed);
             let mut ed = editor();
             let ctx = context();
@@ -1373,6 +1414,7 @@ mod cancel_tests {
                 step(&mut ed, vec![], vec![]);
             }
             let at = format!("seed {seed}");
+            assert!(ed.pointer.rect.is_none(), "{at}: selection rectangle hangs");
             assert!(ed.live.is_none(), "{at}: stroke hangs");
             assert!(ed.drag_sel.is_none(), "{at}: selection drag hangs");
             assert!(
@@ -1387,6 +1429,28 @@ mod cancel_tests {
                 ed.study.drag.is_none() && ed.ruler_drag.is_none(),
                 "{at}: drag hangs"
             );
+            // A menu left open by a long press closes with a tap beside it, like any menu.
+            if ed.pointer.menu.is_some() || ed.object_context.is_some() {
+                let beside = pos2(4.0, 852.0);
+                for pressed in [true, false] {
+                    let button = egui::Event::PointerButton {
+                        pos: beside,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    };
+                    step(
+                        &mut ed,
+                        vec![],
+                        vec![egui::Event::PointerMoved(beside), button],
+                    );
+                }
+                step(&mut ed, vec![], vec![]);
+                assert!(
+                    ed.pointer.menu.is_none() && ed.object_context.is_none(),
+                    "{at}: the menu does not close"
+                );
+            }
             // The pen writes again.
             ed.sel.clear();
             ed.select_tool(Tool::Pen("BALLPOINT"));

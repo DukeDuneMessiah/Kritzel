@@ -534,7 +534,7 @@ impl Editor {
             ui,
             &mut icons,
             th,
-            "m_settings",
+            "r_gear",
             "Timer-Einstellungen …",
             "",
             true,

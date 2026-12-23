@@ -253,6 +253,48 @@ pub(crate) fn switch_row(ui: &mut Ui, th: &Theme, value: &mut bool, label: &str)
 
 /// Single-line text field in the app style: surface, hairline border, rounded like the chips, accent border while
 /// focused. `width` in points (`f32::INFINITY` fills the row).
+/// A text written straight on the page: no box, only the line it stands on (`th` fits the paper, `ink` is the pen).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn line_field(
+    ui: &mut Ui,
+    th: &Theme,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    size: f32,
+    ink: Color32,
+    error: bool,
+) -> Response {
+    let height = row_height().max(size * 1.5);
+    let (r, area) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let id = area.id.with("edit");
+    let y = r.bottom() - 4.0;
+    ui.painter().line_segment(
+        [egui::pos2(r.left(), y), egui::pos2(r.right(), y)],
+        Stroke::new(1.5, if error { th.err } else { th.acc }),
+    );
+    let edit = egui::TextEdit::singleline(text)
+        .id(id)
+        .hint_text(crate::i18n::tx(hint))
+        .font(font(size, W::Regular))
+        .text_color(ink)
+        .frame(egui::Frame::NONE)
+        .align(Align2::LEFT_CENTER);
+    let inner = r.shrink2(vec2(2.0, 2.0));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    // Caret and selection of the app's theme can vanish on the paper.
+    let look = child.visuals_mut();
+    look.text_cursor.stroke = Stroke::new(1.6, ink);
+    look.selection.bg_fill = th.acc.gamma_multiply(0.28);
+    look.selection.stroke = Stroke::new(1.0, ink);
+    child.spacing_mut().interact_size.y = inner.height();
+    child.add_sized(inner.size(), edit)
+}
+
 pub(crate) fn text_field(
     ui: &mut Ui,
     th: &Theme,
@@ -301,8 +343,13 @@ pub(crate) fn text_field(
 /// One row of controls, all centered on the same line, [`row_height`] tall (egui's `ui.horizontal` centers a label
 /// against the row height known when the label is placed, so it sits too high next to chips).
 pub(crate) fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    row_of(ui, row_height(), add)
+}
+
+/// A [`row`] of another height (a lower follow-up line under a row, such as a formula's further forms).
+pub(crate) fn row_of<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), row_height()),
+        vec2(ui.available_width(), height),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -455,6 +502,18 @@ pub(crate) fn option_card(
     on: bool,
     width: f32,
 ) -> Response {
+    option_card_of(ui, th, title, detail, on, width, 0.0)
+}
+
+fn option_card_of(
+    ui: &mut Ui,
+    th: &Theme,
+    title: &str,
+    detail: &str,
+    on: bool,
+    width: f32,
+    min_height: f32,
+) -> Response {
     let width = width.min(ui.available_width());
     let text_w = (width - 54.0).max(40.0);
     let title_g = ui
@@ -466,7 +525,9 @@ pub(crate) fn option_card(
         th.muted,
         text_w,
     );
-    let height = (title_g.size().y + detail_g.size().y + 26.0).max(row_height() + 12.0);
+    let height = (title_g.size().y + detail_g.size().y + 26.0)
+        .max(row_height() + 12.0)
+        .max(min_height);
     let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, crate::i18n::tx(title))
@@ -501,6 +562,181 @@ pub(crate) fn option_card(
     let title_h = title_g.size().y;
     p.galley(pos2(x, r.top() + 13.0), title_g, th.ink);
     p.galley(pos2(x, r.top() + 15.0 + title_h), detail_g, th.muted);
+    resp
+}
+
+/// A few [`option_card`]s side by side, all as high as the highest (one below the other where the row is too narrow).
+/// Returns the clicked one.
+pub(crate) fn option_cards(
+    ui: &mut Ui,
+    th: &Theme,
+    options: &[(&str, &str)],
+    chosen: Option<usize>,
+) -> Option<usize> {
+    const GAP: f32 = 8.0;
+    let mut hit = None;
+    let n = options.len().max(1) as f32;
+    let width = ((ui.available_width() - GAP * (n - 1.0)) / n).floor();
+    if width < 180.0 {
+        for (i, (title, detail)) in options.iter().enumerate() {
+            let width = ui.available_width();
+            if option_card(ui, th, title, detail, chosen == Some(i), width).clicked() {
+                hit = Some(i);
+            }
+        }
+        return hit;
+    }
+    let height = options.iter().fold(0.0_f32, |height, (title, detail)| {
+        let text = |text: &str, size: f32, weight: W| {
+            ui.painter()
+                .layout(
+                    crate::i18n::tx(text),
+                    font(size, weight),
+                    th.ink,
+                    width - 54.0,
+                )
+                .size()
+                .y
+        };
+        height.max(text(title, 14.0, W::Semi) + text(detail, 12.5, W::Regular) + 26.0)
+    });
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (i, (title, detail)) in options.iter().enumerate() {
+            if option_card_of(ui, th, title, detail, chosen == Some(i), width, height).clicked() {
+                hit = Some(i);
+            }
+        }
+    });
+    hit
+}
+
+/// Tile that starts something: icon on a soft accent circle, name and one line that says what it is for (start page
+/// of an empty library). Tiles of one group share `size` so they line up.
+pub(crate) fn action_tile(
+    ui: &mut Ui,
+    th: &Theme,
+    icons: &mut Icons,
+    size: egui::Vec2,
+    icon: &'static str,
+    title: &str,
+    hint: &str,
+) -> Response {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let title = crate::i18n::tx(title);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &title));
+    let lit = resp.hovered() || resp.has_focus();
+    let radius = CornerRadius::same(14);
+    let p = ui.painter();
+    p.rect_filled(r, radius, th.surface);
+    if lit {
+        p.rect_filled(r, radius, th.hover());
+    }
+    p.rect_stroke(
+        r,
+        radius,
+        Stroke::new(1.0, if lit { th.acc } else { th.line2 }),
+        StrokeKind::Inside,
+    );
+    let left = r.left() + 16.0;
+    let badge = pos2(left + 18.0, r.top() + 34.0);
+    p.circle_filled(badge, 18.0, th.accc);
+    icons.paint(p, badge, 20.0, icon, th.acc);
+    let width = r.width() - 32.0;
+    let title = p.layout(title, font(14.0, W::Semi), th.ink, width);
+    let hint = p.layout(
+        crate::i18n::tx(hint),
+        font(12.5, W::Regular),
+        th.muted,
+        width,
+    );
+    let top = r.top() + 64.0;
+    let below = top + title.size().y + 3.0;
+    let clip = p.with_clip_rect(p.clip_rect().intersect(r));
+    clip.galley(pos2(left, top), title, th.ink);
+    clip.galley(pos2(left, below), hint, th.muted);
+    resp
+}
+
+/// A tile with a small picture above its name (and an optional hint below), for choosing among things that are
+/// easier to recognize than to read: signal forms, kinds of coordinate systems (2026-12-18). `paint` draws the
+/// picture into the given rect in the given color. Chosen: accent border and tint; not enabled: greyed, no click.
+/// Tiles of one menu share `size` so they line up in a grid (`ui.horizontal_wrapped`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn picture_tile(
+    ui: &mut Ui,
+    th: &Theme,
+    size: egui::Vec2,
+    title: &str,
+    hint: &str,
+    on: bool,
+    enabled: bool,
+    paint: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (r, resp) = ui.allocate_exact_size(size, sense);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, on, crate::i18n::tx(title))
+    });
+    let p = ui.painter();
+    let radius = CornerRadius::same(12);
+    if on {
+        p.rect_filled(r, radius, th.acc.gamma_multiply(0.12));
+    } else if resp.hovered() && enabled {
+        p.rect_filled(r, radius, th.hover());
+    }
+    p.rect_stroke(
+        r.shrink(0.5),
+        radius,
+        if on {
+            Stroke::new(1.5, th.acc)
+        } else {
+            Stroke::new(1.0, th.line2)
+        },
+        StrokeKind::Inside,
+    );
+    let fade = if enabled { 1.0 } else { 0.45 };
+    let ink = if on { th.acc } else { th.ink }.gamma_multiply(fade);
+    // The hint wraps to at most two centred lines inside the tile instead of running past its edges.
+    let hint_g = (!hint.is_empty()).then(|| {
+        let mut job = egui::text::LayoutJob::simple(
+            crate::i18n::tx(hint).to_string(),
+            font(10.5, W::Regular),
+            th.muted.gamma_multiply(fade),
+            r.width() - 12.0,
+        );
+        job.wrap.max_rows = 2;
+        job.halign = egui::Align::Center;
+        ui.fonts_mut(|f| f.layout_job(job))
+    });
+    let hint_h = hint_g.as_ref().map_or(0.0, |g| g.size().y + 1.0);
+    let title_g = p.layout(
+        crate::i18n::tx(title),
+        font(12.5, if on { W::Semi } else { W::Medium }),
+        ink,
+        r.width() - 10.0,
+    );
+    let text_h = title_g.size().y + hint_h;
+    let picture = Rect::from_min_max(
+        pos2(r.left() + 10.0, r.top() + 8.0),
+        pos2(r.right() - 10.0, r.bottom() - text_h - 10.0),
+    );
+    if picture.height() > 6.0 {
+        paint(p, picture, ink);
+    }
+    let title_at = pos2(
+        r.center().x - title_g.size().x / 2.0,
+        picture.bottom() + 4.0,
+    );
+    p.galley(title_at, title_g, ink);
+    if let Some(g) = hint_g {
+        let y = r.bottom() - 6.0 - g.size().y;
+        p.galley(pos2(r.center().x, y), g, th.muted);
+    }
     resp
 }
 
@@ -641,29 +877,36 @@ pub(crate) fn keypad_key() -> f32 {
     }
 }
 
+pub(crate) const KEYPAD_GAP: f32 = 5.;
+
 /// A keypad for entering numbers and formulas with the pen or a finger (user feedback 2026-12-17: "a number field
-/// I can use with the pen"): rows of keys, each a label; `"✓"` is drawn in the accent color. A key wider than one
-/// letter grows. Returns the label of the key tapped in this frame.
-pub(crate) fn keypad(
+/// I can use with the pen"): rows of keys, each a label; `"✓"` is drawn in the accent color. The rows share column widths. Returns the label of the key tapped in this frame.
+pub(crate) fn keypad<'a>(
     ui: &mut Ui,
     look: KeypadLook,
-    rows: &[&[&'static str]],
-) -> Option<&'static str> {
-    let size = keypad_key();
+    size: egui::Vec2,
+    rows: &[&[&'a str]],
+) -> Option<&'a str> {
     let mut pressed = None;
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(KEYPAD_GAP);
         for row in rows {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(KEYPAD_GAP);
                 for &key in *row {
                     let galley = ui.painter().layout_no_wrap(
                         key.to_owned(),
-                        font(if key.chars().count() > 2 { 14.0 } else { 18.0 }, W::Medium),
+                        font(
+                            if key.chars().count() > 2 {
+                                (size.x * 0.39).min(14.)
+                            } else {
+                                (size.x * 0.55).min(18.)
+                            },
+                            W::Medium,
+                        ),
                         look.ink,
                     );
-                    let w = size.max(galley.size().x + 18.0);
-                    let (r, resp) = ui.allocate_exact_size(vec2(w, size), Sense::click());
+                    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
                     let primary = key == "✓";
                     let fill = if primary {
                         look.accent

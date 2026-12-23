@@ -1,6 +1,8 @@
 //! Draw a page (template, elements) - shared by the editor and the library thumbnails.
 //! Prototype: belongs in `kritzel-engine` later (ARCHITECTURE.md, section 2).
 
+#[path = "render/chart.rs"]
+pub(crate) mod chart;
 use crate::ink;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Shape, Stroke};
 use kritzel_core::geom;
@@ -1629,13 +1631,12 @@ fn element_base(
             };
             let solid_area = |v: &mut Vec<Shape>| {
                 if s.k == kritzel_core::signal::KIND {
-                    let polys = kritzel_core::signal::area_polygons(s);
-                    if !polys.is_empty() {
-                        let fill = ink::color(s.c, &s.pen).gamma_multiply(0.18);
-                        for poly in polys {
-                            if let Some(m) = fill_signal_band(&poly, fill, &to_screen) {
-                                v.push(m);
-                            }
+                    let (polys, argb) = kritzel_core::signal::drawn_fill(s);
+                    let alpha = (argb as u32 >> 24) as f32 / 255.0;
+                    let fill = ink::color(argb | 0xff000000, "").gamma_multiply(alpha);
+                    for poly in polys {
+                        if let Some(m) = fill_signal_band(&poly, fill, &to_screen) {
+                            v.push(m);
                         }
                     }
                 }
@@ -1678,6 +1679,24 @@ fn element_base(
                     }
                 }
                 v.push(drawn(sketch.paths(s, &clean)));
+                return Shape::Vec(v);
+            }
+            // A curve in a coordinate system: a pen line by the hand of its chart.
+            if let Some(hand) = kritzel_core::hand_line::Hand::of(s) {
+                let mut v = Vec::new();
+                solid_area(&mut v);
+                let clean = cut.unwrap_or_else(|| geom::base_paths(s));
+                let lines = hand.lines(&clean);
+                if kind != 0 {
+                    v.push(drawn(lines));
+                    return Shape::Vec(v);
+                }
+                for (i, line) in lines.iter().enumerate() {
+                    for p in kritzel_core::hand_line::pressed(line, i as u32) {
+                        let mesh = ink::stroke_mesh(&p, &s.pen, s.c, s.w, zoom, to_screen);
+                        v.push(Shape::mesh(mesh));
+                    }
+                }
                 return Shape::Vec(v);
             }
             if cut.is_none() {
@@ -1794,7 +1813,8 @@ fn element_base(
             painter,
         ),
         Element::Diagram(g) => {
-            let strokes = diagram_strokes(g);
+            let drawn = diagram_drawing(g);
+            let strokes = &drawn.0;
             let mut shapes: Vec<Shape> = Vec::new();
             // White background as in the legacy Android app, can be disabled at creation (key `tr`).
             let geo = kritzel_core::diagram::Geo::from_element(g);
@@ -1832,6 +1852,9 @@ fn element_base(
                     ink::stroke_mesh(&s.p, &s.pen, s.c, s.w, zoom, to_screen)
                 })
             }));
+            for (color, text) in &drawn.1 {
+                shapes.push(Shape::mesh(letters_mesh(text, *color, to_screen)));
+            }
             if strokes.is_empty() {
                 shapes.push(Shape::rect_stroke(
                     Rect::from_min_max(
@@ -2300,7 +2323,7 @@ pub fn load_image_data<'a>(
 thread_local! {
     static GLYPHS: std::cell::RefCell<(u64, kritzel_core::diagram::Glyphs)> = Default::default();
     #[allow(clippy::type_complexity)]
-    static DIAGRAMS: std::cell::RefCell<HashMap<String, (u64, kritzel_core::model::Diagram, Vec<kritzel_core::model::Stroke>)>> =
+    static DIAGRAMS: std::cell::RefCell<HashMap<String, (u64, kritzel_core::model::Diagram, std::rc::Rc<ChartDrawing>)>> =
         Default::default();
 }
 
@@ -2313,25 +2336,54 @@ pub fn set_glyphs(glyphs: kritzel_core::diagram::Glyphs) {
     });
 }
 
-/// Strokes of a chart from the core (cached per chart until position, settings or digits change).
-fn diagram_strokes(d: &kritzel_core::model::Diagram) -> Vec<kritzel_core::model::Stroke> {
+/// Printed letters (triangles in page points) on screen, with the soft edge of the ink.
+pub(crate) fn letters_mesh(
+    text: &kritzel_core::region_fill::Triangles,
+    color: i64,
+    to_screen: impl Fn(f32, f32) -> Pos2,
+) -> egui::Mesh {
+    let at = |p: &[f64; 2]| {
+        let q = to_screen(p[0] as f32, p[1] as f32);
+        [q.x, q.y]
+    };
+    let soft = kritzel_core::marker::soft_fill(
+        text.points.iter().map(at).collect(),
+        text.indices.clone(),
+        kritzel_core::ink_geometry::FEATHER,
+    );
+    let color = ink::color(color, "");
+    let mut mesh = egui::Mesh::default();
+    for (p, a) in soft.positions.iter().zip(&soft.opacities) {
+        mesh.colored_vertex(egui::pos2(p[0], p[1]), color.gamma_multiply(*a));
+    }
+    mesh.indices = soft.indices;
+    mesh
+}
+
+/// Strokes of a chart and its printed letters (color, triangles in page points).
+type ChartDrawing = (
+    Vec<kritzel_core::model::Stroke>,
+    Vec<(i64, kritzel_core::region_fill::Triangles)>,
+);
+
+/// Strokes and letters of a chart from the core (cached per chart until position, settings or digits change).
+fn diagram_drawing(d: &kritzel_core::model::Diagram) -> std::rc::Rc<ChartDrawing> {
     let generation = GLYPHS.with(|g| g.borrow().0);
     DIAGRAMS.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some((gen_, old, strokes)) = cache.get(&d.id)
+        if let Some((gen_, old, drawn)) = cache.get(&d.id)
             && *gen_ == generation
             && old == d
         {
-            return strokes.clone();
+            return drawn.clone();
         }
-        let strokes = GLYPHS.with(|g| {
-            kritzel_core::diagram::build(
-                &kritzel_core::diagram::Geo::from_element(d),
-                &g.borrow().1,
-            )
+        let drawn = GLYPHS.with(|g| {
+            kritzel_core::diagram::draw(&kritzel_core::diagram::Geo::from_element(d), &g.borrow().1)
         });
-        cache.insert(d.id.clone(), (generation, d.clone(), strokes.clone()));
-        strokes
+        let print = drawn.print.iter().map(|p| (p.color, p.triangles()));
+        let drawn = std::rc::Rc::new((drawn.strokes, print.collect()));
+        cache.insert(d.id.clone(), (generation, d.clone(), drawn.clone()));
+        drawn
     })
 }
 

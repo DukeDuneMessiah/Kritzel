@@ -138,6 +138,8 @@ use text::{TextEdit, TextTap};
 mod alignment;
 #[path = "editor_blocks.rs"]
 mod blocks_ui;
+#[path = "editor_chart_menus.rs"]
+mod chart_menus;
 #[path = "editor_chart.rs"]
 mod chart_ui;
 #[path = "editor_clip_bg.rs"]
@@ -769,6 +771,8 @@ pub struct Editor {
     pub angle_suggestions: bool,
     /// Formula boxes open by themselves (setting `chartFormulas`).
     pub chart_formulas: bool,
+    /// Lettering of new coordinate systems: print instead of handwriting (setting `chartPrint`).
+    pub chart_print: bool,
     pub shape_recognition: bool,
     pub scribble_erase: bool,
     pub scribble_erase_turns: u8,
@@ -1438,6 +1442,7 @@ impl Editor {
             chart_suggestions: true,
             angle_suggestions: true,
             chart_formulas: true,
+            chart_print: false,
             shape_recognition: true,
             scribble_erase: true,
             scribble_erase_turns: kritzel_core::scribble_erase::DEFAULT_TURNS,
@@ -2748,6 +2753,7 @@ impl Editor {
                 .max_rect(canvas),
         );
         self.canvas(&mut child, th, pen, pen_eraser, allow_start);
+        let canvas = self.canvas_rect.unwrap_or(canvas);
         self.note_edit_ui(ui, canvas, th, icons);
         // Per notebook (also the right one): put a finished cut-out clip in place; free without a job.
         self.poll_clip_background(ui.ctx());
@@ -3420,6 +3426,7 @@ impl Editor {
     }
 
     fn do_undo(&mut self) {
+        self.cancel_formula_work();
         self.angle_confirmation = None;
         // An open comment takes undo and redo of the main toolbar (its sheet has its own history).
         if self.comment_history(false) {
@@ -3453,6 +3460,7 @@ impl Editor {
         }
     }
     fn do_redo(&mut self) {
+        self.cancel_formula_work();
         self.angle_confirmation = None;
         if self.comment_history(true) {
             return;
@@ -4564,13 +4572,22 @@ impl Editor {
             )
         });
         let (pos, down, pressed, released, now, wheel, hover, touch, dt) = input;
+        // The strip reads raw events for scrolling and long-press reordering.
+        // A floating formula keypad, menu or dialog can cover these coordinates.
+        // Gate the initial press only so a captured drag can still leave the list.
+        let exposed = |p| {
+            ui.ctx()
+                .layer_id_at(p)
+                .is_none_or(|layer| layer == ui.layer_id())
+        };
+        let pressed = pressed && pos.is_some_and(exposed);
         // The list area belongs to the bar (not to the window or the canvas).
         let _ = ui.interact(
             list,
             ui.scope_id().with("strip_list"),
             Sense::click_and_drag(),
         );
-        if hover.is_some_and(|h| list.contains(h)) && wheel != 0.0 {
+        if wheel != 0.0 && hover.is_some_and(|h| list.contains(h) && exposed(h)) {
             self.strip_scroll -= wheel;
             self.strip_fling = None;
         }
@@ -4647,7 +4664,7 @@ impl Editor {
         let mut page_menu = None;
         // Right-click on a preview: the page menu.
         if ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary))
-            && let Some(at) = pos.filter(|p| list.contains(*p))
+            && let Some(at) = pos.filter(|p| list.contains(*p) && exposed(*p))
             && let Some(index) = rects(self.strip_scroll)
                 .iter()
                 .position(|tr| tr.expand2(vec2(8.0, 14.0)).contains(at))
@@ -5985,7 +6002,8 @@ impl Editor {
         pen_eraser: bool,
         allow_start: bool,
     ) {
-        let rect = ui.max_rect();
+        let rect = self.chart_keypad_row(ui, th, ui.max_rect(), allow_start);
+        ui.set_clip_rect(ui.clip_rect().intersect(rect));
         self.canvas_rect = Some(rect);
         // Idle for background work like the sharp PDF clip: pen near or writing, finger or mouse pressed.
         let input_busy = pen.near
@@ -6158,13 +6176,9 @@ impl Editor {
             tip_time,
         };
 
-        self.show_keep_ink(ui, rect, th);
-        self.show_angle_confirmation(ui, th, &cx);
-        self.show_chart_offer(ui, th, &cx);
-        self.formula_panels_ui(ui, th, &cx);
-        self.show_area_offer(ui, th, &cx);
-        self.show_line_offer(ui, th, &cx);
+        self.chart_legend_ui(ui, th, &cx);
         let newest = self.handle_pen_samples(ui, pen, &cx, pinch.is_some() || palm_blocked);
+        self.tick_formula_ink(ui);
         self.tick_press_hold(ui);
         self.tick_pen_wheel(ui);
         self.paint_pen_wheel(ui);
@@ -6191,7 +6205,7 @@ impl Editor {
         self.paint_page(ui, &painter, th, &cx);
         // Highlight commented places below the ink.
         self.paint_comment_anchors(&painter, rect, view);
-        let mut shapes = self.paint_finished(ui, &painter, rect, view);
+        let mut shapes = self.paint_finished(ui, &painter, rect, view, th.bg);
         self.push_live_shapes(&painter, th, view, &mut shapes);
         painter.extend(shapes);
         if endless {
@@ -6213,6 +6227,7 @@ impl Editor {
         let to_screen = move |x, y| view.to_screen(x, y);
         self.paint_ruler(&painter, view.zoom, &to_screen);
         self.paint_selection(&painter, th, rect, view);
+        self.follow_links(ui.ctx());
         self.update_signal_focus(ui, view);
         self.paint_signal_ui(&painter, th, view);
         self.paint_comment_drag(&painter, view);
@@ -6256,6 +6271,7 @@ impl Editor {
         self.link_ui(ui, rect, th, view);
         self.alignment_ui(ui, th);
         self.diagram_ui(ui, th);
+        self.chart_strip(ui, th, rect, allow_start);
         self.comment_ui(ui, th, pen, pen_eraser);
         self.comment_list_ui(ui, th);
         self.object_context_ui(ui, th);
@@ -6425,9 +6441,12 @@ impl Editor {
             return;
         };
         if session.changed() {
+            let named = self.named_tips();
             self.snapshot();
             *self.elements_mut() = session.into_page().elements;
             self.invalidate_shapes();
+            self.settle_erased_signals();
+            self.restore_tip_names(named);
         }
         let covers = std::mem::take(&mut self.erased_covers);
         if !covers.is_empty() {
@@ -6497,7 +6516,7 @@ impl Editor {
             }
             return;
         }
-        if ctx.egui_wants_keyboard_input() {
+        if self.dismiss_chart_actions(ctx) || ctx.egui_wants_keyboard_input() {
             return;
         }
         // The open snippet bar closes itself on Escape; everything else (copy, cut, paste, undo) keeps working.

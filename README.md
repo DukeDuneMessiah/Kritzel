@@ -1,8 +1,12 @@
 <div align="center">
 
-<img src="kritzel-desktop/assets/icon.png" width="112" alt="Kritzel icon">
+<img src="kritzel-desktop/assets/icon.png" width="112" alt="Kritzl icon">
 
-# Kritzel
+# Kritzl
+
+*(formerly known as Kritzel)*
+
+**[kritzl.org](https://kritzl.org)** · [Download](https://github.com/DukeDuneMessiah/Kritzel/releases) · [Switch from OneNote or Goodnotes](https://kritzl.org/switch)
 
 **Handwritten notes, exercise sheets and endless whiteboards — made by students, for students.**<br>
 *Von Studierenden für Studierende: dein Heft für Vorlesung, Übungsblatt und Lernplan.*
@@ -14,24 +18,63 @@
 ![Browser](https://img.shields.io/badge/Browser-WebAssembly-6A2FD0?logo=webassembly&logoColor=white)
 ![English and German](https://img.shields.io/badge/UI-English%20%C2%B7%20Deutsch-555)
 
-<img src="docs/media/hero.gif" width="860" alt="A tour through Kritzel: writing on a PDF problem set, a mind map on an endless canvas, an Excel table with a live chart, math that tidies itself up, then all four side by side">
+<img src="docs/media/hero.gif" width="860" alt="A tour through Kritzl: writing on a PDF problem set, a mind map on an endless canvas, an Excel table with a live chart, math that tidies itself up, then all four side by side">
 
 </div>
 
-Kritzel is a pen-first note app for laptops with a pen, convertibles and tablets. Open the exercise sheet as a PDF and write
+Kritzl is a free, open-source OneNote and Goodnotes alternative: a pen-first handwriting app for laptops with a pen, convertibles and tablets. Open the exercise sheet as a PDF and write
 the solution right onto it, keep your lecture notes on lined or squared pages, plan the semester on an endless canvas — and
 the stroke appears under the pen as fast as the hardware allows. No account, no cloud lock-in: your notebooks are files in a
 folder you choose, synced with your own Nextcloud or OneDrive if you like.
 
+> The project is being renamed from **Kritzel** to **Kritzl**. The app, file names (`.kritzel`), packages and this
+> repository still carry the former name.
+
 ## The best of OneNote and GoodNotes
 
-| From OneNote | From GoodNotes | Only in Kritzel |
+| From OneNote | From GoodNotes | Only in Kritzl |
 |---|---|---|
 | Notebooks as tabs, a ribbon with Draw · Insert · Page · Study | Real pages: lined, squared, dotted, A4/A5, flip or scroll | **Speed first:** the stroke under the pen, measured on every change |
 | Endless canvas for mind maps and long derivations — in the same notebook as paper pages | PDFs to write on, highlighter *behind* the text | **PDFs stay PDFs** — your notes go into the same file |
 | Pages and subpages in a navigation tree | Floating pen bar and a calm, full-screen page | **Files in your folder**, synced with Nextcloud, OneDrive or Git |
-| Excel and CSV tables right on the page, with charts | Study mode: tape over the answers | **Coordinate systems** you draw signals into, math mode that learns your handwriting |
+| Excel and CSV tables right on the page, with charts | Study mode: tape over the answers | **[Coordinate systems](#engineering-and-math-draw-it-and-read-off-the-answer)** that turn your sketch into curve, formula and integral; math mode that learns your handwriting |
 | **OneNote importer** for sections and whole notebooks | **Goodnotes importer** for notebooks and whole folders | Markdown notes, a focus timer, print frames for the endless canvas, Linux and Wayland |
+
+## Engineering and math: draw it and read off the answer
+
+Problem sets are full of sketches: a signal, the area under a curve, a spectrum, poles and zeros, a fit through measured
+points. In Kritzl the sketch **is** the calculation. Draw it with the pen, and the clean curve, its formula and the result
+stand on the page in your handwriting. No dialogs, no typing, and every number stays linked to the drawing.
+
+**Sketch a wave on an empty sheet.** Small pictures below it show what it could be: seconds, angles in π, 50 Hz mains, a
+function or a sequence. Tap one and the axes, numbers and formula are there; another tap changes your mind.
+
+<img src="docs/media/chart-sketch.gif" width="860" alt="A hand-drawn wave on an empty sheet gets a row of pictures below it; tapping one adds axes in multiples of pi and the formula, tapping another changes them to milliseconds">
+
+**Scribble into an area to get its integral.** A few strokes fill the face between the curve and the axis, or between two
+curves, and write the integral in the same color, lettered A₁, A₂ … as on paper. One tap fills all arches at once. Drag the
+curve and the areas and integrals follow; the eraser takes an area away and leaves the curve.
+
+<img src="docs/media/chart-area.gif" width="860" alt="A hand-drawn sine gets its formula; two scribbles fill an area above and one below the axis with their integrals A1 and A2; dragging the sine flatter updates both values">
+
+**Transforms with the steps written out.** Impulses of one color become one equation; one tap gives its z-transform with poles
+and zeros in the unit circle, and *Write down the steps* adds the solution line by line.
+
+<img src="docs/media/chart-ztransform.gif" width="860" alt="Three hand-drawn impulses become one equation, a tap on X(z) shows poles and zeros in the unit circle, another tap writes down the whole solution">
+
+**Spectra that stay linked.** The spectrum of a drawn pulse stands below it. Make the pulse wider and watch the spectrum get
+narrower while you drag.
+
+<img src="docs/media/chart-spectrum.gif" width="860" alt="A hand-drawn rectangular pulse and its magnitude spectrum; dragging the pulse wider makes the spectrum narrower and higher">
+
+**Statistics.** Dot in your measured points and get the line of best fit with means, slope, intercept and correlation, or put in
+a normal distribution whose filled area is the probability.
+
+<img src="docs/media/chart-fit.gif" width="860" alt="Five hand-drawn points, the line of best fit chosen from the insert menu, and the calculation of slope, intercept and correlation written beside it">
+
+Also there: steps, ramps, triangles, sawtooth and exponential signals, Dirac impulses, transfer functions `H(s)` and `H(z)` with
+Bode plot and impulse response, phasors, and double and surface integrals. Formulas can be handwritten or printed, and every
+automatic step can be undone with one tap. More in [docs/COORDINATE_SYSTEMS.md](docs/COORDINATE_SYSTEMS.md).
 
 ## Two views — pick yours
 
@@ -90,16 +133,6 @@ again to recolor, or switch to *clear* to take a fill away. Fills export to PDF 
 
 <img src="docs/media/bucket.gif" width="860" alt="Two overlapping hand-drawn circles and a house; the bucket fills the left set blue, the right one red, the overlap purple and the house yellow">
 
-### Coordinate systems you draw into
-
-*Insert › Coordinate system* puts axes on the page at once, without a dialog. Draw a pulse, step, Dirac impulse, square
-wave, triangle, sawtooth, ramp, decay or sine into it and it becomes a clean signal; drag its handles to change height,
-width, period or position. Scribble between two curves to shade the area and read its integral. Type a transfer function
-`H(s)` or `H(z)` and get its poles and zeros, Bode plot or impulse response; numbers come from a pen keypad, so the
-keyboard can stay away. Everything can look clean or hand-drawn.
-
-<img src="docs/media/signals.gif" width="860" alt="A coordinate system is inserted; a hand-drawn pulse and triangle become clean signals with handles">
-
 ### Markdown notes, on their own or on the page
 
 For everything you would rather type: a Markdown note is an ordinary `.md` file next to your notebooks. Write the source
@@ -112,10 +145,10 @@ endless canvas; a linked card follows its file, and editing the card writes back
 
 ### Math mode
 
-Write naturally; Kritzel tidies up as you go: a crooked fraction bar turns straight as soon as the denominator is there
+Write naturally; Kritzl tidies up as you go: a crooked fraction bar turns straight as soon as the denominator is there
 and **grows with the numerator**, two strokes become an equals sign, a root sign wraps around what is under it, and a double
 underline marks the result. If your root or integral sign looks different from the textbook, **teach it**: write a few
-examples under *Math › Teach signs* and Kritzel recognizes your own handwriting from then on.
+examples under *Math › Teach signs* and Kritzl recognizes your own handwriting from then on.
 
 <img src="docs/media/math.gif" width="860" alt="Writing x²+1 over 2x: the crooked bar straightens and grows, then an equals sign, a root around x and a double underline get tidied">
 
@@ -153,17 +186,20 @@ dark, light or following the system.
 ### Settings that show what they do
 
 Pick the color scheme and the layout from pictures; writing aids like *draw and hold*, math mode, smoothing and pen
-prediction play a short preview of what they change. Kritzel speaks **English and German** and follows your system.
+prediction play a short preview of what they change. Kritzl speaks **English and German** and follows your system.
 
 <img src="docs/media/settings.gif" width="860" alt="Settings: switching dark and light from picture tiles, animated previews of the writing aids">
 
 ## Coming from OneNote or Goodnotes?
 
+Bring your notes with you: the importers keep handwriting editable and never change your originals
+([step by step](https://kritzl.org/switch)).
+
 - **OneNote importer:** takes single sections (`.one`) or whole notebook folders — handwriting stays editable ink, printouts
   become sharp PDF pages again (redrawn from the original PDF), images, text, links and Excel tables come along, and section
   groups become folders. Your OneNote files stay untouched.
 - **Goodnotes importer:** reads Goodnotes notebooks (`.goodnotes`) directly — single files or a whole exported folder tree,
-  whose folders become Kritzel folders. Handwriting, highlighter, shapes, pictures and text boxes become editable, the PDF
+  whose folders become Kritzl folders. Handwriting, highlighter, shapes, pictures and text boxes become editable, the PDF
   pages and paper templates stay as background, and infinite whiteboards become endless notebooks.
 - **PDFs from Goodnotes, browsers and other apps:** *Open PDF* keeps handwriting, notes and text boxes stored as
   annotations (editable Goodnotes PDF export, Firefox, Edge, Acrobat) editable on top of the clean background PDF;
@@ -186,7 +222,7 @@ Start the importers from the library's *New → Import other file types* menu, n
 
 ## Your files, your cloud
 
-- **Nextcloud** built in: sign in through the browser (also with your university account and two-factor), Kritzel gets its
+- **Nextcloud** built in: sign in through the browser (also with your university account and two-factor), Kritzl gets its
   own app password that you can revoke at any time. Or point a subject at a folder your Nextcloud client already syncs.
 - **OneDrive** built in, or any sync client (Nextcloud, OneDrive, Syncthing) on a plain folder.
 - **Git** as a storage location (desktop): closing a notebook commits, pulls and pushes. *History* shows on the pages
@@ -200,7 +236,7 @@ Start the importers from the library's *New → Import other file types* menu, n
 
 ## Built for speed
 
-A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treats latency as the most important feature:
+A pen app lives or dies by how close the ink stays to the pen tip. Kritzl treats latency as the most important feature:
 
 - **The stroke is drawn in the frame in which the pen moves** — own ink layer, raw pen input (Wayland tablet protocol,
   Windows Ink with its native point history), no WebView, no Electron.
@@ -242,7 +278,7 @@ A pen app lives or dies by how close the ink stays to the pen tip. Kritzel treat
   without comments, templates and comment pages.
 - Subjects as folders on your disk (e.g. `Math/`), with the notebooks in a subfolder next to your PDFs.
 
-## Get Kritzel
+## Get Kritzl
 
 **Ready-made programs:** download the Windows installer (or portable executable), the Linux AppImage, Flatpak bundle or
 archive, or the Android ARM64 APK from [GitHub Releases](https://github.com/DukeDuneMessiah/Kritzel/releases). Open the
@@ -268,9 +304,13 @@ Pen diagnostics (F12), WSL and Windows builds from WSL: [kritzel-desktop/README.
 | iPad | experimental native build with Apple Pencil from the same Rust code ([install](docs/IPAD_INSTALLATION.md)) |
 | Browser | the same app as WebAssembly |
 
+**iPad / iOS:** the app already runs on the iPad. It is not in the App Store yet, because that is expensive for a free
+student project; we are working on it. Until then you can build and install it yourself
+([guide](docs/IPAD_INSTALLATION.md)).
+
 ## For developers
 
-Kritzel is **one Rust codebase**: a shared core (`kritzel-core`: format, geometry, PDF, sync, prediction) and one shared UI
+Kritzl is **one Rust codebase**: a shared core (`kritzel-core`: format, geometry, PDF, sync, prediction) and one shared UI
 (`kritzel-desktop`, egui + wgpu) for every platform. Anyone working on the code (human or AI agent) reads
 [AGENTS.md](AGENTS.md) and [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
@@ -303,5 +343,5 @@ empty configuration (`tools/readme/record.sh`, see [tools/readme](tools/readme/R
 
 ## License
 
-Kritzel is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). Vendored third-party code keeps its own license:
+Kritzl is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). Vendored third-party code keeps its own license:
 `kritzel-desktop/vendor/` (`winit`, `egui-wgpu`, `octotablet`) and `kritzel-core/vendor/hayro`, see the license files there.

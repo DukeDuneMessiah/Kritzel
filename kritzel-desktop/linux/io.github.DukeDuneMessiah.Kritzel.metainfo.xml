@@ -58,6 +58,12 @@
     <binary>kritzel-desktop</binary>
   </provides>
   <releases>
+    <release version="0.8.0" date="2026-12-23">
+      <description>
+        <p>Handwritten formulas and solutions step by step in charts, linked signals and spectra, statistics, a new start page and a calmer cloud sign-in.</p>
+      </description>
+      <url type="details">https://github.com/DukeDuneMessiah/Kritzel/blob/main/CHANGELOG.md</url>
+    </release>
     <release version="0.7.1" date="2026-12-17">
       <description>
         <p>Paint bucket, four switchable looks, more coordinate system tools, teaching your own math signs, a Pomodoro focus timer and notebooks that mix paper and endless pages.</p>

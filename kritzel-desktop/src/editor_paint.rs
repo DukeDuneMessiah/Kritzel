@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
 struct FinishedView {
+    outside: Color32,
     page: usize,
     scrolling: bool,
     origin: Pos2,
@@ -277,11 +278,13 @@ impl Editor {
         painter: &egui::Painter,
         rect: Rect,
         view: View,
+        outside: Color32,
     ) -> Vec<Shape> {
         let ppp = ui.ctx().pixels_per_point();
         let content = ui.ctx().content_rect().size() * ppp;
         let size = [content.x.round() as u32, content.y.round() as u32];
         let mut finished_view = FinishedView {
+            outside,
             page: self.page,
             scrolling: self.scroll_mode(),
             origin: view.origin,
@@ -299,6 +302,8 @@ impl Editor {
         let drag = preview
             .filter(|tf| !tf.reshapes())
             .map(|tf| vec2(tf.dx as f32, tf.dy as f32) * view.zoom);
+        // Coordinate systems with their curves and areas look during the gesture as they will when it ends.
+        let live = preview.map_or_else(Vec::new, |tf| self.live_charts(tf));
         let editing_shape = self.shape_touch.is_some() || self.image_touch.is_some();
         let stable = self.erase_session.is_none()
             && self.text_edit.is_none()
@@ -384,6 +389,9 @@ impl Editor {
         let mut under_prefix = None;
         // Keep shapes ready for one window height above and below the window (continuous; no gaps when
         // zooming out). When flipping pages, only the current page.
+        let endless = self
+            .is_endless_page()
+            .then(|| (self.endless_paper_rect(rect), self.endless_config().paper));
         for (j, page_view) in self.drawn_pages(rect, view, rect.height()) {
             let to_screen = move |x, y| page_view.to_screen(x, y);
             let page_id = self.file.meta.pages[j].id.clone();
@@ -403,9 +411,53 @@ impl Editor {
                 )
                 .intersects(rect)
             });
+            let page = &self.file.meta.pages[j];
+            let (sheet, paper) = endless.unwrap_or_else(|| {
+                (
+                    Rect::from_min_size(
+                        to_screen(0., 0.),
+                        vec2(page.w as f32, page.h as f32) * zoom,
+                    ),
+                    kritzel_core::page_template::paper(page),
+                )
+            });
+            let pdf = page.extra.contains_key("src");
+            let mut backdrop = render::chart::Backdrop {
+                sheet,
+                paper: self.paper_shown(if pdf {
+                    Color32::WHITE
+                } else {
+                    paper_fill(paper)
+                }),
+                outside: finished_view.outside,
+                textured: pdf,
+            };
             let cache_view = (page_view.origin.x, page_view.origin.y, zoom);
             let mut under_ink = UnderInk::default();
+            let mut opaque_plots = Vec::new();
             for e in els {
+                if let Element::Diagram(d) = e
+                    && !d
+                        .s
+                        .get("tr")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false)
+                {
+                    opaque_plots.push(Rect::from_min_size(
+                        to_screen(d.x as f32, d.y as f32),
+                        vec2(d.w as f32, d.h as f32) * zoom,
+                    ));
+                }
+                if matches!(e, Element::Image(_)) {
+                    backdrop.textured = true;
+                }
+                let draw = |element: &Element| {
+                    backdrop.adapt(
+                        element,
+                        &opaque_plots,
+                        render::element(element, zoom, &to_screen, painter, &self.textures),
+                    )
+                };
                 // Also for skipped elements, so that images count for the following markers.
                 let below = under_ink.is_under(e);
                 if !self.show_comments && matches!(e, Element::Comment(_)) {
@@ -423,17 +475,17 @@ impl Editor {
                     continue;
                 }
                 if j == self.page
+                    && let Some(element) = live.iter().find(|e| e.id() == Some(id))
+                {
+                    finished.push(draw(element));
+                    continue;
+                }
+                if j == self.page
                     && let Some(tf) = preview.filter(|_| drag.is_none())
                     && self.preview_moves(id)
                 {
                     if let Ok(element) = kritzel_core::selection::transform(e, tf) {
-                        finished.push(render::element(
-                            &element,
-                            zoom,
-                            &to_screen,
-                            painter,
-                            &self.textures,
-                        ));
+                        finished.push(draw(&element));
                     }
                     continue;
                 }
@@ -499,6 +551,12 @@ impl Editor {
                 let e = renumbered.as_ref().unwrap_or(e);
                 let number = match e {
                     Element::Comment(c) => c.n.to_bits(),
+                    Element::Diagram(_) => backdrop.key(),
+                    Element::Shape(s)
+                        if s.k == kritzel_core::signal::KIND || s.extra.contains_key("area") =>
+                    {
+                        backdrop.key()
+                    }
                     _ => 0,
                 };
                 if !self
@@ -506,7 +564,7 @@ impl Editor {
                     .get(id)
                     .is_some_and(|c| c.view == cache_view && c.number == number)
                 {
-                    let shape = render::element(e, zoom, &to_screen, painter, &self.textures);
+                    let shape = draw(e);
                     self.page_layer_gen += 1;
                     self.cache.insert(
                         id.to_string(),
@@ -521,7 +579,7 @@ impl Editor {
                     // Text galleys point into egui's font atlas, which can be cleared at any time
                     // (scaling, atlas 80 % full). Therefore re-lay them out every frame (egui caches the galleys
                     // itself); unchanged = no new generation, the page texture is not redrawn.
-                    let shape = render::element(e, zoom, &to_screen, painter, &self.textures);
+                    let shape = draw(e);
                     if let Some(c) = self.cache.get_mut(id) {
                         c.shape = shape;
                     }
@@ -1375,7 +1433,22 @@ impl Editor {
                 None => p,
             })
             .collect();
-        painter.extend(Shape::dashed_line(&c, Stroke::new(1.5, th.acc), 6.0, 4.0));
+        // A curve of a coordinate system glows itself; a frame around it would only cross the numbers of the axes.
+        let curve = transform.is_none()
+            && (self.selected_touch_shape())
+                .is_some_and(|s| kritzel_core::signal::Signal::of(s).is_some());
+        // A filled area shows its own outline; it has no frame to pull at.
+        let area = (self.selected_touch_shape())
+            .filter(|s| transform.is_none() && s.extra.contains_key("area"));
+        if let Some(area) = area {
+            let mut outline: Vec<Pos2> = (area.p.as_chunks::<2>().0.iter())
+                .map(|p| view.to_screen(p[0] as f32, p[1] as f32))
+                .collect();
+            outline.extend(outline.first().copied());
+            painter.line(outline, Stroke::new(2.0, th.acc.gamma_multiply(0.75)));
+        } else if !curve {
+            painter.extend(Shape::dashed_line(&c, Stroke::new(1.5, th.acc), 6.0, 4.0));
+        }
         let turned = transform.is_some_and(|tf| tf.reshapes());
         if let Some(shape) = preview
             .or_else(|| self.selected_touch_shape())
@@ -1417,17 +1490,31 @@ impl Editor {
         {
             return;
         }
+        // Clear of the chart a curve or area belongs to, and of the formulas beside it.
+        let chart = self.chart_around_selection(view);
+        let r = chart.map_or(r, |c| r.union(c));
+        let r = self.legend_frame().map_or(r, |f| {
+            Rect::from_x_y_ranges(r.x_range(), r.union(f).y_range())
+        });
         // Above the rotation handle, not on it. The size comes from the last frame (`selection_bar_ui` measures it).
         let size = self.sel_bar_size;
         let above = r.top()
             - size.y
             - 10.0
-            - if self.rot_handle().is_some() || self.part_buttons().is_some() {
+            - if let Some((_, y)) = self.rot_handle() {
+                let handle = view.to_screen(0.0, y as f32).y;
+                (r.top() - handle + 8.0).max(34.0)
+            } else if self.part_buttons().is_some() {
                 34.0
+            } else if chart.is_some() || self.selected_coordinate_system().is_some() {
+                // Room for the move handle on the frame's corner.
+                14.0
             } else {
                 0.0
             };
         let below = r.bottom() + 16.0;
+        // Not under the tool row or the side panels that float over the page.
+        let rect = self.free_canvas(rect, size);
         let top = if above >= rect.top() + 8.0 {
             above
         } else if below + size.y <= rect.bottom() - 8.0 {
@@ -1448,8 +1535,38 @@ impl Editor {
                 top,
             )
         };
+        // Beside the formulas rather than on them where it is too low to stand above.
+        let left = (self.legend_frame())
+            .map(|f| f.expand(14.0))
+            .filter(|f| Rect::from_min_size(pos2(left, top), size).intersects(*f))
+            .map(|f| f.left() - size.x)
+            .filter(|beside| *beside >= rect.left())
+            .unwrap_or(left);
         // It is drawn afterwards in `selection_bar_ui` (core `selection_bar` determines the buttons).
-        self.sel_bar = Some(Rect::from_min_size(pos2(left, top), size));
+        self.sel_bar = self.bar_beside_legend(Rect::from_min_size(pos2(left, top), size));
+    }
+
+    /// The part of the canvas that no floating panel covers, as far as a bar of this size still fits in.
+    fn free_canvas(&self, canvas: Rect, size: Vec2) -> Rect {
+        let mut free = canvas;
+        for r in self.float_rects.iter().filter(|r| r.intersects(canvas)) {
+            if r.width() > r.height() {
+                if r.bottom() < canvas.top() + canvas.height() * 0.25 {
+                    free.min.y = free.min.y.max(r.bottom());
+                }
+            } else if r.height() > canvas.height() * 0.4 {
+                if r.center().x < canvas.center().x {
+                    free.min.x = free.min.x.max(r.right() + 6.0);
+                } else {
+                    free.max.x = free.max.x.min(r.left() - 6.0);
+                }
+            }
+        }
+        if free.width() < size.x {
+            free.min.x = canvas.min.x;
+            free.max.x = canvas.max.x;
+        }
+        free
     }
 
     /// Eraser circle at the pointer with the effective radius.
@@ -1596,7 +1713,11 @@ mod tests {
                 },
                 |ui| {
                     let painter = ui.painter().clone();
-                    assert!(editor.paint_finished(ui, &painter, rect, view).is_empty());
+                    assert!(
+                        editor
+                            .paint_finished(ui, &painter, rect, view, Theme::LIGHT.bg)
+                            .is_empty()
+                    );
                 },
             );
             let gpu = render::GPU.get().unwrap();

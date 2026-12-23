@@ -1,6 +1,19 @@
 # German interface text (key) TAB English. Placeholders: {} in order, {0} {1} … to reorder. \n = line break.
+Aliasing	Aliasing
+Durchtritt bei 0 dB	Crossover at 0 dB
 Einstellungen	Settings
+Gibbs: ≈ 9 % Überschwingen	Gibbs: ≈ 9 % overshoot
 Hex-Wert, z. B. #2F6BFF oder #F80	Hex value, e.g. #2F6BFF or #F80
+Instabil ab	Unstable from
+Kein Durchtritt	No crossover
+Länge	Length
+Mit K = 1 instabil	Unstable with K = 1
+Mit K = 1 stabil	Stable with K = 1
+Pole für K = 0 … ∞	Poles for K = 0 … ∞
+Scheinbar	Apparent
+Sprungantwort	Step response
+Stabil ab	Stable from
+Symmetrisch	Balanced
 ungültig	invalid
 noch leer	still empty
 leer	empty
@@ -1993,6 +2006,8 @@ Wacom-Stift: {} ist nicht lesbar ({}). Tasten und kürzester Stiftweg brauchen d
 Für dieses Bild ist kein Original gespeichert. Umschalten lässt sich der Hintergrund nur bei PDF-Ausschnitten, die seit dem 09.11.2026 eingefügt wurden.	No original is stored for this image. The background can only be switched for PDF clips inserted since 9 Nov 2026.
 optional, z. B. Physik 2	optional, e.g. Physics 2
 # Plurals: plural:<German singular>|<German plural> TAB the forms of the language, each with {} for the count
+plural:{} Ordner|{} Ordner	{} folder|{} folders
+plural:{} Fach|{} Fächer	{} subject|{} subjects
 plural:{} Heft|{} Hefte	{} notebook|{} notebooks
 plural:{} Seite|{} Seiten	{} page|{} pages
 plural:{} Heft in den Papierkorb?|{} Hefte in den Papierkorb?	Move {} notebook to the trash?|Move {} notebooks to the trash?
@@ -2058,7 +2073,6 @@ Wie lange der Stift ruhen muss. Lang hilft, wenn beim Schreiben versehentlich Fo
 Linien rasten in 45°-Schritten ein (0°, 45°, 90° …), Formen an anderen Formen, mit Führungslinien. Aus: alles ganz frei, auch beim Ziehen einer gehaltenen Form. Auch über den Magnet in der Werkzeugzeile.	Lines snap in 45° steps (0°, 45°, 90° …), shapes snap to other shapes, with guide lines. Off: everything is completely free, also when dragging a held shape. Also available through the magnet in the tool row.
 Bildschirmpunkte: wie nah ein Punkt oder eine Kante sein muss, damit es einrastet.	Screen points: how close a point or edge has to be to snap.
 Lang hilft, wenn beim Schreiben versehentlich Formen entstehen.	Long helps if shapes appear by accident while writing.
-↶ Handschrift behalten	↶ Keep handwriting
 Kurzbefehl Strg+Alt+K	Shortcut Ctrl+Alt+K
 Startet einen Bildschirmausschnitt aus jedem Programm, solange Kritzel läuft. Rahmen mit dem Stift ziehen; der Ausschnitt kommt so gross wie am Bildschirm ins offene Heft.	Starts a screen clip from any program while Kritzel is running. Drag a frame with the pen; the clip goes into the open notebook at the size it had on screen.
 Mit der Stifttaste	With the pen button
@@ -2149,8 +2163,10 @@ Mehr …	More …
 1 Treffer	1 hit
 {} Treffer	{} hits
 Durchsucht getippten Text, Kommentare und PDF-Text. Enter startet die Suche.	Searches typed text, comments and PDF text. Enter starts the search.
-Ungerade	Odd
-Gerade	Even
+Ungerade Seiten	Odd pages
+Gerade Seiten	Even pages
+Gerade	Line
+Symmetrie	Symmetry
 Seitenzahlen	Page numbers
 Einzelne Seiten und Bereiche, z. B. 1-4, 6-8, 12	Single pages and ranges, e.g. 1-4, 6-8, 12
 1-4, 6-8, 12	1-4, 6-8, 12
@@ -3133,7 +3149,7 @@ Gleichung bearbeiten	Edit equation
 In Koordinatensystem umwandeln?	Convert to coordinate system?
 Kurze Hinweise	Quick suggestions
 Koordinatensystem vorschlagen	Suggest a coordinate system
-Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten.	Offer conversion for two seconds after drawing a sine, rectangular pulse or pair of axes.
+Nach Sinus, Rechtecksignal oder Achsenkreuz vier Sekunden lang eine Umwandlung anbieten.	Offer conversion for four seconds after drawing a sine, rectangular pulse or pair of axes.
 Winkelbeschriftung vorschlagen	Suggest angle labels
 Nach dem Halten eines Winkels zwei Sekunden lang die Beschriftung anbieten.	Offer a label for two seconds after holding an angle.
 Phase an dieser Stelle fixieren	Keep the phase fixed at this position
@@ -3392,39 +3408,402 @@ Formel zu lang	Formula too long
 Formel eingeben	Enter a formula
 H ist null	H is zero
 Formeln	Formulas
-Formelbox neben dem Diagramm zeigen	Show the formula box beside the chart
-Formelbox ausblenden (ƒ(x) zeigt sie wieder)	Hide the formula box (ƒ(x) shows it again)
-Formelbox neben dem Diagramm zeigen oder ausblenden	Show or hide the formula box beside the chart
 Formel ändern	Edit the formula
-Bleibt sichtbar, auch wenn nicht am Diagramm gearbeitet wird	Stays visible when the chart is not being worked on
-Nur sichtbar, während am Diagramm gearbeitet wird	Only visible while the chart is being worked on
-Gleichung hinzufügen	Add an equation
 Übertragungsfunktion eintippen	Type the transfer function
-ƒ(x) Formeln	ƒ(x) Formulas
 Handschraffur	Hand hatching
 Leuchtstift	Highlighter
 Formeln automatisch zeigen	Show formulas automatically
-Eine ausgemalte Fläche zeigt ihr Integral in der Formelbox, ein Diagramm sein ƒ(x)-Schild. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste.	A filled area shows its integral in the formula box, a chart its ƒ(x) tab. Off: just drawing, formulas via ƒ(x) in the bar.
-Tippe die Formel mit den Tasten unten oder mit der Tastatur, dann bestätigen	Type the formula with the keys below or the keyboard, then confirm
-Tippe die Gleichung mit den Tasten unten oder mit der Tastatur, dann bestätigen	Type the equation with the keys below or the keyboard, then confirm
-Tippe die Zahl mit den Tasten unten (auch 2π oder 1/4), dann bestätigen	Type the number with the keys below (also 2π or 1/4), then confirm
-Berechnete Kurve: Farbe und Strichart ändern; ▦ Diagramm wählt alles	Computed curve: change color and line style; ▦ Chart selects everything
-Tippe die Formel an, um sie zu ändern; ▦ Diagramm wählt alles	Tap the formula to change it; ▦ Chart selects everything
-Ziehe die Linie zum Verschieben; ▦ Diagramm wählt alles	Drag the line to move it; ▦ Chart selects everything
 Im Diagramm ziehen: A = Höhe, T = Periode, Linie = verschieben – oder Zahl antippen	Drag in the chart: A = height, T = period, line = move – or tap a number
 Im Diagramm ziehen: Punkte ändern Höhe und Breite, „+“ macht periodisch, Linie verschiebt	Drag in the chart: points change height and width, “+” makes it periodic, the line moves it
-× zeichnen = Pol, ○ = Nullstelle, ziehen verschiebt – oder H(z) eintippen	Draw × = pole, ○ = zero, drag to move – or type H(z)
-× zeichnen = Pol, ○ = Nullstelle, ziehen verschiebt – oder H(s) eintippen	Draw × = pole, ○ = zero, drag to move – or type H(s)
-H(s) eintippen zeichnet den Verlauf; Gezeichnetes bleibt Tinte (Asymptoten)	Typing H(s) draws the curve; drawn lines stay ink (asymptotes)
 Einfach hineinzeichnen: Rechteck, Dirac, Sprung, Sinus … werden erkannt	Just draw into it: rectangle, Dirac, step, sine … are recognized
 Tippe oben ein Signal an, um nur es zu ändern; Umwandeln setzt das Ergebnis daneben	Tap a signal above to change only it; Transform puts the result beside it
 Strecke	Segment
 Konstante	Constant
 Punkt zu Punkt	Point to point
 Durchgehende Gerade	Full line
-Über die ganze Achse	Across the whole axis
-Ab diesem Punkt, davor konstant	From this point on, flat before
 Wert der Konstante eingeben	Enter constant value
 Steigung eingeben	Enter slope
 Durchgehend	Full axis
 Durchgehende Gerade oder Strecke (Punkt zu Punkt)	Full line or point-to-point segment
+Signal ändern zu (Lage, Breite und Höhe bleiben)	Change signal to (position, width and height stay)
+Einfügen – oder einfach hineinzeichnen	Insert – or simply draw into it
+Keins	None
+Achsen und Bereich genau eingeben	Enter axes and range exactly
+Antwort auf den Sprung: Endwert, Überschwingen, Zeiten	Response to a step: final value, overshoot, times
+H(jω) in der komplexen Ebene, Phasen- und Amplitudenreserve	H(jω) in the complex plane, phase and gain margin
+T = H/(1 + H) mit Rückführung −1, als neue s-Ebene	T = H/(1 + H) with feedback −1, as a new s-plane
+Kein periodisches Signal für einen Zeiger.	No periodic signal for a phasor.
+Für diese Übertragungsfunktion lässt sich kein Verlauf zeichnen.	No curve can be drawn for this transfer function.
+Zeiger & H(jω) bei einer Frequenz	Phasors & H(jω) at one frequency
+Zeigerdiagramm	Phasor diagram
+Dieses Signal als Zeiger A·e^(jφ) in der komplexen Ebene	This signal as a phasor A·e^(jφ) in the complex plane
+Alle Sinus-Signale als Zeiger in der komplexen Ebene	All sine signals as phasors in the complex plane
+Betrag, Phase, Δt · polar, kartesisch · Zeigerdiagramm	Magnitude, phase, Δt · polar, cartesian · phasor diagram
+Sprungantwort y(t)	Step response y(t)
+Ortskurve (Nyquist)	Nyquist plot
+Geschlossener Regelkreis	Closed loop
+Ausgang eilt vor	Output leads
+Ausgang eilt nach	Output lags
+In Phase	In phase
+Aus den Grundschwingungen	From the fundamentals
+Grundschwingung	Fundamental
+Phasenreserve	Phase margin
+Keine Durchtrittsfrequenz (|H| ≠ 1)	No crossover frequency (|H| ≠ 1)
+Amplitudenreserve	Gain margin
+Geschlossener Kreis stabil	Closed loop stable
+Geschlossener Kreis instabil	Closed loop unstable
+Kritischer Punkt	Critical point
+Kein Endwert (nicht stabil)	No final value (not stable)
+Endwert	Final value
+Überschwingen	Overshoot
+Anstiegszeit 10–90 %	Rise time 10–90 %
+Einschwingzeit ±2 %	Settling time ±2 %
+Antwort auf den Einheitssprung ε(t)	Response to the unit step ε(t)
+Achse:	Axis:
+x in π	x in π
+ωt in π	ωt in π
+t in ms · 50 Hz	t in ms · 50 Hz
+t in s · T = 1 s	t in s · T = 1 s
+ohne Einheit	no unit
+y = sin(x): Periode 2π, Achse 0, π/2, π …	y = sin(x): period 2π, axis 0, π/2, π …
+Periode 2π, Achse 0, π/2, π … – gut für Phasenverschiebungen	Period 2π, axis 0, π/2, π … – good for phase shifts
+Periode 20 ms (Netz, 50 Hz), Achse t/ms	Period 20 ms (mains, 50 Hz), axis t/ms
+Periode 1 s, Achse t/s	Period 1 s, axis t/s
+Periode 2, Achse ohne Einheit	Period 2, axis without unit
+Achsen um die Welle legen: Zeitsignal oder Funktion, mit passender Achse	Put axes around the wave: time signal or function, with a fitting axis
+Eilt vor	Leads
+Eilt nach	Lags
+Gegenphasig	In antiphase
+Symmetrisches Drehstromsystem	Balanced three-phase system
+Alle Sinus als Zeiger: Phasenverschiebungen, Summe (daneben)	All sines as phasors: phase shifts and sum (beside it)
+Das Signal als Zeiger A·e^(jφ) in der komplexen Ebene (daneben)	The signal as a phasor A·e^(jφ) in the complex plane (beside it)
+Übertragungsfunktion bei dieser Frequenz: Betrag, Phase, polar und kartesisch (daneben)	Transfer function at this frequency: magnitude, phase, polar and Cartesian (beside it)
+Übertragungsfunktion Ausgang/Eingang als Bode-Diagramm (daneben)	Transfer function output/input as a Bode plot (beside it)
+Vorschlag für dieses Diagramm (daneben)	Suggestion for this chart (beside it)
+x-Achse	x axis
+y-Achse	y axis
+von	from
+Spektrum frei	Free spectrum
+Zeiger	Phasors
+Sinus als Zeiger A·e^(jφ)	Sine as a phasor A·e^(jφ)
+Gitter, Zahlen, Aussehen und Achsen	Grid, numbers, look and axes
+„Nur Achsen“ zeigt keine Zahlen	“Axes only” shows no numbers
+Achsen: Name, von, bis, Schritt	Axes: name, from, to, step
+x in Vielfachen von π	x in multiples of π
+x logarithmisch	x logarithmic
+y als j-Achse (komplex)	y as j axis (complex)
+Quelle fehlt	Source missing
+Folgt dem Diagramm, aus dem es entstand	Follows the chart it was made from
+Ändert sich mit seiner Quelle	Changes with its source
+Die Quelle ist nicht mehr auf dieser Seite	The source is no longer on this page
+Quelle zeigen	Show source
+wählt das Diagramm, aus dem es entstand	selects the chart it was made from
+behält das Ergebnis, folgt nicht mehr	keeps the result, no longer follows
+Das ist keine Zahl	That is not a number
+Eine logarithmische Achse braucht Zahlen über 0	A logarithmic axis needs numbers above 0
+„von“ muss kleiner als „bis“ sein	“from” must be less than “to”
+So viele Schritte passen nicht auf die Achse	That many steps do not fit on the axis
+Der Schritt muss grösser als 0 sein	The step must be greater than 0
+Marken: -fc, 0, fc, fs/2	Marks: -fc, 0, fc, fs/2
+Phasenverschiebung	Phase shift
+Summenzeiger	Sum phasor
+Verbindung lösen	Unlink
+Achsennamen	Axis names
+Zahl	Number
+Diese Zahl anders beschriften: die ganze Achse folgt	Relabel this number: the whole axis follows
+Bitte eine Zahl eingeben, z. B. 10 oder 2π	Please enter a number, e.g. 10 or 2π
+Folgt seiner Quelle – erst „Verbindung lösen“, dann neu beschriften	Follows its source – choose “Unlink” first, then relabel
+Die Null bleibt an ihrem Platz – andere Zahl antippen	Zero stays where it is – tap another number
+Das Vorzeichen bleibt – für die Richtung die Achse ziehen	The sign stays – drag the axis to change direction
+Laplace	Laplace
+Fourier	Fourier
+z-Transformation	z-transform
+Leiterspannung	Line-to-line voltage
+Grenzfrequenz (−3 dB)	Cut-off frequency (−3 dB)
+Durchlassbereich (−3 dB)	Passband (−3 dB)
+Bandbreite	Bandwidth
+Durchtrittsfrequenz (|H| = 0 dB)	Crossover frequency (|H| = 0 dB)
+Faltung	Convolution
+Kreuzkorrelation	Cross-correlation
+Autokorrelation	Autocorrelation
+Ähnlichkeit bei Verschiebung um τ	Similarity at a shift by τ
+mit sich selbst (ein Puls wird ein Dreieck)	with itself (a pulse becomes a triangle)
+Energie bei τ = 0, gerade	Energy at τ = 0, even
+Faltung und Korrelation	Convolution and correlation
+Dieses Integral existiert nicht: beide Signale laufen ohne Ende weiter.	This integral does not exist: both signals go on without end.
+Länge = Summe der Längen	Length = sum of the lengths
+Fläche = Produkt der Flächen	Area = product of the areas
+Maximum	Maximum
+Impulse falten: Orte addieren, Gewichte multiplizieren	Convolving impulses: add the places, multiply the weights
+Energie	Energy
+Gerade, größter Wert bei τ = 0	Even, largest at τ = 0
+Größte Ähnlichkeit	Best match
+Über eine Periode gemittelt	Averaged over one period
+Leistung	Power
+Periodisch wie das Signal	Periodic like the signal
+Fourier-Reihe	Fourier series
+Teilsummen S₁, S₉ und Linienspektrum	Partial sums S₁, S₉ and line spectrum
+Periodisch: Fourier-Reihe	Periodic: Fourier series
+Eine Fourier-Reihe braucht ein periodisches Signal.	A Fourier series needs a periodic signal.
+Grundfrequenz	Fundamental frequency
+Gleichanteil	DC component
+Nur ungerade n	Odd n only
+An Sprüngen bleibt ≈ 9 % Überschwingen (Gibbs)	At jumps ≈ 9 % overshoot remains (Gibbs)
+Abtasten	Sample
+f_s = 10·f₀: Folge x[k], Abtasttheorem erfüllt	f_s = 10·f₀: sequence x[k], sampling theorem holds
+Folge x[k] = x(k·Tₛ) und die Abtastwerte im Signal	Sequence x[k] = x(k·Tₛ) and the samples on the signal
+Nicht lesbar – weiterschreiben oder tippen	Not readable – keep writing or type
+f_s = 1,25·f₀ < 2·f₀: der Sinus erscheint langsamer	f_s = 1.25·f₀ < 2·f₀: the sine appears slower
+Zu viele Abtastwerte für dieses Koordinatensystem.	Too many samples for this coordinate system.
+Abtastung	Sampling
+Abtasttheorem erfüllt	Sampling theorem holds
+Abtasttheorem verletzt: Aliasing	Sampling theorem violated: aliasing
+Die Abtastwerte liegen auf einem langsameren Sinus	The samples lie on a slower sine
+Wurzelortskurve	Root locus
+Pole von 1 + K·L(s) = 0 für K = 0 … ∞, Stabilitätsgrenze	Poles of 1 + K·L(s) = 0 for K = 0 … ∞, stability limit
+Pole des geschlossenen Kreises für K = 0 … ∞	Closed-loop poles for K = 0 … ∞
+Asymptoten	Asymptotes
+Verzweigungspunkt	Breakaway point
+Stabilitätsgrenze: instabil ab	Stability limit: unstable from
+Stabilitätsgrenze: stabil ab	Stability limit: stable from
+Mit K = 1 (wie eingegeben) stabil	With K = 1 (as typed) stable
+Mit K = 1 (wie eingegeben) instabil	With K = 1 (as typed) unstable
+Eigene Zeichen	Custom characters
+Eigene Zeichen …	Custom characters…
+Handschrift für Achsen und Formeln	Handwriting for axes and formulas
+Deine Zeichen sind gespeichert. Du kannst jedes einzeln ersetzen.	Your characters are saved. You can replace them individually.
+Ziffern, Buchstaben und mathematische Zeichen selbst schreiben.	Write your own digits, letters and math symbols.
+Öffne zuerst ein Heft, um eigene Zeichen aufzunehmen.	Open a notebook first to record your own characters.
+Nyquist-Grenze	Nyquist limit
+Positives Tₛ für 1 bis 400 Werte wählen	Choose a positive sampling interval for 1 to 400 samples
+Ganze Zahl von 1 bis 32 wählen	Choose an integer from 1 to 32
+Ordnung der Partialsumme	Partial sum order
+Abtastintervall in Achseneinheiten	Sampling interval in axis units
+Volumen über einem Kreissektor	Volume over a circular sector
+Oberflächenintegral	Surface integral
+Flächeninhalt mit Normalenvektor	Surface area with normal vector
+Kugelintegral	Spherical integral
+Kugelstück vom Nordpol bis θ	Spherical patch from the north pole to θ
+Randintegral	Line integral
+Umlauf entlang des Sektorrands	Circulation around the sector boundary
+3D-Integral daneben einfügen	Insert an adjacent 3D integral
+Leeres Diagramm in 3D-Integral umwandeln	Convert empty chart to a 3D integral
+Integraltyp wechseln	Switch integral type
+Kegel	Cone
+Paraboloid	Paraboloid
+Höhenfunktion wählen	Choose height function
+Umlaufsinn umkehren	Reverse direction
+Hilfen	Guides
+Achsen und Flächenelement zeigen	Show axes and area element
+Draufsicht	Top view
+Sektor von oben betrachten	View sector from above
+3D-Ansicht	3D view
+Blickwinkel zurücksetzen	Reset viewing angle
+Drehen	Rotate
+Ansicht frei drehen	Orbit freely
+Öffnungswinkel ändern	Change sector angle
+Radius ändern	Change radius
+Polwinkel ändern	Change polar angle
+Höhe ändern	Change height
+Aktiven Wert schrittweise ändern	Step through active value
+Innen drehen, am Rand verschieben	Drag inside to rotate, at the edge to move
+Im Bild nach links oder rechts ziehen	Drag left or right in the plot
+Im Bild nach oben oder unten ziehen	Drag up or down in the plot
+Messpunkt ausserhalb der Achsen oder Messreihe voll	Measurement outside axis limits or series full
+Messklammer einblenden oder bearbeiten, Enden im Bild ziehen	Show or edit the time bracket and drag its ends in the chart
+Zeiger rechnen	Phasor math
+Messpunkte	Measurements
+Komplexer Punkt	Complex point
+Zeiger polar	Polar phasor
+Impedanz einer RLC-Reihenschaltung	Series RLC impedance
+Drehstrom in Stern oder Dreieck	Three-phase star or delta
+Messung in beide Diagramme	Add measurement to both charts
+Messung in dieses Diagramm	Add measurement to this chart
+PID-Regler als H(s)	PID controller as H(s)
+Zustandsraum mit zwei Zuständen als H(s)	Two-state space model as H(s)
+Letzten Punkt entfernen	Remove last point
+Dreieck zeigen	Show delta
+Stern zeigen	Show star
+Letzte zwei Zeiger A und B	Last two phasors A and B
+Werte und Einheiten prüfen	Check values and units
+Linear rekonstruieren	Reconstruct linearly
+Werte halten	Zero-order hold
+Zwischen den Messwerten auf t/Tₛ	Between measured values on t/Tₛ
+Signale addieren	Add signals
+Faltung schrittweise ansehen	Step through convolution
+Bode mit anderem Diagramm	Bode with another chart
+Integral im Ausschnitt	Integral in visible window
+Verschiebung eingeben	Enter shift
+Verschiebung der gespiegelten Kurve	Shift of the mirrored curve
+Gespiegelte Kurve verschieben	Move the mirrored curve
+Fluss	Flux
+Zwischen Fläche und Fluss wechseln	Switch between area and flux
+Normale umkehren	Reverse normal
+Winkel übernehmen	Set angle
+Umriss am Startpunkt schliessen	Close the outline at its start
+Umriss prüfen	Check the outline
+Grösseren Umriss zeichnen	Draw a larger outline
+Einfacher zeichnen und keine Ränder kreuzen	Simplify the outline and avoid crossing edges
+Auswahl prüfen	Check selection
+Funktion im Gebiet nicht definiert oder Gebiet zu komplex	Function undefined in the region or region too complex
+Formel mit x und y prüfen	Check the formula in x and y
+Loch oder Insel	Hole or island
+Zum Kreissektor	Restore sector
+Zwei gegenüberliegende Ecken mit dem Stift verbinden	Drag the pen between opposite corners
+Innen ein Loch oder daneben eine Insel zeichnen	Draw a hole inside or a separate island outside
+Neuen Rand mit dem Stift zeichnen und am Startpunkt schliessen	Trace the new boundary with the pen and close it at the start
+Umriss	Outline
+Gebiet prüfen	Check region
+Gebiet zeichnen	Draw region
+Integrationsgebiet in der Draufsicht zeichnen	Draw integration bounds from above
+Eigene Höhenfunktion eingeben	Enter a custom height function
+Vorlagen	Presets
+Sattel	Saddle
+Wellen	Waves
+Glocke	Bell
+Grenzen eingeben	Enter limits
+Grenzen prüfen. Es gilt a < b und g(x) ≤ h(x).	Check bounds. Use a < b and g(x) ≤ h(x).
+Von a bis b, unten g(x), oben h(x). Beispiel 0 ; 1 ; x² ; x	From a to b, lower g(x), upper h(x). Example 0 ; 1 ; x² ; x
+Messklammer entfernen	Remove measurement
+Handschrift behalten	Keep handwriting
+Formeln vergrössern oder verkleinern	Resize formulas
+Ausblenden	Hide
+Letzten Strich entfernen	Remove the last stroke
+Füllung entfernen	Remove fill
+Die Punkte liegen genau übereinander.	The points stand exactly above each other.
+Rechenweg	Steps
+Rechenweg dazu schreiben	Write down the steps
+Schritt für Schritt neben das Diagramm schreiben	Write it step by step beside the chart
+Einfügen ▾	Insert ▾
+Umwandeln ▾	Convert ▾
+Normalverteilung N(μ; σ)	Normal distribution N(μ; σ)
+Ausgemalte Fläche = Wahrscheinlichkeit, z. B. P-Wert	Filled area = probability, e.g. P-value
+Ausgleichsgerade	Line of best fit
+Durch {} gezeichnete Punkte	Through {} drawn points
+Zeichne zuerst drei Punkte • oder Kreuze × hinein	First draw three dots • or crosses × into it
+Eine Dauer in der Zeichnung ausmessen	Measure a duration in the drawing
+Formeln neben das Diagramm schreiben oder ausblenden	Write the formulas beside the chart or hide them
+Beschriftung	Lettering
+Druckschrift	Print
+Transformierte zu jeder Formel	Transform of every formula
+Faltung der beiden Folgen (daneben)	Convolution of the two sequences (beside it)
+Systemfunktion H(z) aus Eingang und Ausgang (daneben)	System function H(z) from input and output (beside it)
+z-Transformation: Pole und Nullstellen im Einheitskreis (daneben)	z-transform: poles and zeros in the unit circle (beside it)
+Laplace-Transformation mit Polen und Nullstellen (daneben)	Laplace transform with poles and zeros (beside it)
+So lassen, wie es gezeichnet ist	Leave it as drawn
+Strich behalten	Keep stroke
+Eine Zahl grösser als null eingeben	Enter a number greater than zero
+Pole und Nullstellen im Einheitskreis	Poles and zeros in the unit circle
+Laplace-Transformation	Laplace transform
+Pole und Nullstellen in der s-Ebene	Poles and zeros in the s-plane
+Systemfunktion	System function
+Aus Eingang und Ausgang: Pole, Nullstellen, h[k]	From input and output: poles, zeros, h[k]
+Impulse	Impulses
+So lang ist die Achse nicht.	The axis is not that long.
+Alle von	All of
+Nur diese	Only this one
+Nur hier	Only here
+Jede Fläche unter der ganzen Kurve	Every area under the whole curve
+Druckschrift – antippen für Handschrift	Print – tap for handwriting
+Handschrift – antippen für Druckschrift	Handwriting – tap for print
+Formel ändern (oder mit dem Stift darauf schreiben)	Change formula (or write on it with the pen)
+antippen und tippen	tap and type
+schreiben oder antippen	write or tap
+schreiben	write
+Diagramme in Druckschrift	Charts in print
+Zahlen und Formeln neuer Diagramme stehen in Druckschrift statt in Handschrift. Jedes Diagramm lässt sich mit „Aa“ in der Leiste umschalten.	Numbers and formulas of new charts are printed instead of handwritten. Every chart can be switched with “Aa” in its bar.
+Kurven und ausgemalte Flächen schreiben ihre Formel neben das Diagramm. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste.	Curves and filled areas write their formula beside the chart. Off: drawing only, formulas through ƒ(x) in the bar.
+Sekunden	Seconds
+Winkel in π	Angle in π
+Netz 50 Hz	Mains 50 Hz
+Funktion f(x)	Function f(x)
+Spektrum X(f)	Spectrum X(f)
+Spektrum X(Ω)	Spectrum X(Ω)
+Zeit x(t)	Time x(t)
+ohne Zahlen	no numbers
+Nur die Achsen, ohne Zahlen und Formel	Only the axes, without numbers and formula
+Abgetastet: 8 Werte pro Periode, Achse k	Sampled: 8 values per period, axis k
+Verschiebungssatz	Shifting theorem
+Erweitern	Expanding
+Erweitern mit #	Expanding by #
+Kürzen	Cancelling
+Kürzen mit #	Cancelling by #
+Nullstellen	Zeros
+Pole	Poles
+Keine Pole	No poles
+ROC	ROC
+# spiegeln, um k schieben, Produkte addieren	Mirror #, shift by k, add the products
+Orte addieren, Gewichte multiplizieren	Add the places, multiply the weights
+Probe	Check
+Paare zusammenfassen	Combine pairs
+Differenzengleichung	Difference equation
+Partialbrüche	Partial fractions
+Rücktransformation	Inverse transform
+Grenzstabil	Marginally stable
+Verschoben um t₀	Shifted by t₀
+Euler	Euler
+Faltung wird Produkt	Convolution becomes a product
+Partielle Integration	Integration by parts
+Konvergiert für	Converges for
+Ausgleichsgerade durch # Punkte	Line of best fit through # points
+Mittelwerte	Means
+Achsenabschnitt	Intercept
+Korrelation	Correlation
+Grenzen	Limits
+Nur so weit, wie schraffiert ist	Only as far as it is hatched
+Zwei Zahlen eingeben, die kleinere zuerst: 1 ; 2	Enter two numbers, the smaller one first: 1 ; 2
+Die Grenzen liegen ausserhalb der Achse	The limits lie outside the axis
+Formel prüfen, zum Beispiel x² oder t·x	Check the formula, for example x² or t·x
+Zwischen diesen Grenzen hat das Integral keinen Wert	The integral has no value between these limits
+Integral ändern (oder mit dem Stift darauf schreiben)	Change the integral (or write on it with the pen)
+Alle Rechtecke	All rectangles
+Fläche ausmalen	Fill this area
+Alle Dreiecke	All triangles
+Alle Bögen	All arches
+Alle Zähne	All teeth
+Ganze Kurve	Whole curve
+Nur die Fläche, die schraffiert wurde	Only the area that was hatched
+Womit möchtest du anfangen?	What would you like to start with?
+Alles Weitere, auch Importe aus anderen Apps, findest du unter „Neu“.	Everything else, including imports from other apps, is under “New”.
+Papierseiten, liniert, kariert oder leer	Paper pages, lined, squared or blank
+Direkt darauf schreiben und markieren	Write and highlight right on it
+Dieser Ordner ist noch leer	This folder is still empty
+Was du hier anlegst, liegt gleich in diesem Ordner.	What you create here goes straight into this folder.
+Du hast schon Hefte auf einem anderen Gerät?	Already have notebooks on another device?
+Cloud verbinden	Connect cloud
+Vorhandenen Ordner verknüpfen	Link existing folder
+Eigene, Firmen- oder Hochschul-Cloud	Your own, company or university cloud
+Mit deinem Microsoft-Konto	With your Microsoft account
+Adresse deiner Nextcloud	Address of your Nextcloud
+z. B. cloud.example.org	e.g. cloud.example.org
+Anwendungs-ID (Client-ID)	Application ID (client ID)
+z. B. 1a2b3c4d-…	e.g. 1a2b3c4d-…
+Danach öffnet sich die Anmeldung bei Microsoft. Hefte aus dem Ordner „Kritzel“ in deinem OneDrive erscheinen dann hier.	The Microsoft sign-in opens next. Notebooks from the “Kritzel” folder in your OneDrive then appear here.
+Microsoft verlangt für den Zugriff eine eigene Anwendungs-ID. Du legst sie einmal kostenlos im Azure-Portal unter „App-Registrierungen“ an und trägst sie auf jedem Gerät ein.	Microsoft requires your own application ID for access. You create it once, free of charge, in the Azure portal under “App registrations” and enter it on every device.
+Du meldest dich im Browser an, auch mit Zwei-Faktor. Gleiche diesen Ordner nicht zusätzlich mit dem Nextcloud-Client ab, sonst bearbeiten zwei Programme dieselben Dateien.	You sign in in the browser, two-factor included. Do not also sync this folder with the Nextcloud client, or two programs will edit the same files.
+Du meldest dich im Browser an, auch mit Zwei-Faktor. Kritzel bekommt ein eigenes App-Passwort, das sich in der Nextcloud unter Einstellungen › Sicherheit jederzeit widerrufen lässt.	You sign in in the browser, two-factor included. Kritzel gets its own app password, which you can revoke at any time in Nextcloud under Settings › Security.
+Fach aus der Nextcloud	Subject from Nextcloud
+Melde dich an, dann wählst du hier den Ordner des Fachs.	Sign in, then choose the subject's folder here.
+„{}“ angelegt.	“{}” created.
+Ordner „{}“	Folder “{}”
+Unerwartete Antwort von Git: {}	Unexpected answer from Git: {}
+Zusammenführen fehlgeschlagen.	Merging failed.
+{}: Ungültiger Pfad aus der Cloud	{}: invalid path from the cloud
+PDF „{}“: {}	PDF “{}”: {}
+PDF „{}“ entfernen: {}	Removing PDF “{}”: {}
+PDF „{}“ verschieben: {}	Moving PDF “{}”: {}
+Die To-do-App antwortet mit Fehler {}.	The to-do app answers with error {}.
+Kein Ordner für die Einstellungen.	No folder for the settings.
+Messklammer Δt	Measuring bracket Δt
+Formel wieder zeigen	Show the formula again
+Formel ausblenden	Hide the formula
+Geschriebenes verwerfen	Discard what was written
+Formeln verschieben	Move the formulas
+Abgemeldet.	Signed out.
+Git-Abgleich unerwartet beendet	Git sync ended unexpectedly
+Bildschirmfoto fehlgeschlagen.	The screenshot failed.
+Die To-do-App spricht Protokoll {} (erwartet {}).	The to-do app speaks protocol {} (expected {}).
+Nextcloud: App-Passwort widerrufen, HTTP {}	Nextcloud: revoking the app password, HTTP {}
+Wacom-Stifttasten: {}	Wacom pen buttons: {}
+Stiftlooks.kritzel-pens	Pen looks.kritzel-pens
+Kritzel-Einstellungen.kritzel-settings	Kritzel settings.kritzel-settings

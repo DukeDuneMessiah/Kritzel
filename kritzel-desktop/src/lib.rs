@@ -1114,6 +1114,20 @@ impl App {
         }
     }
 
+    /// With the own window frame the library's header is the title bar. Only open tabs of the classic view need a bar
+    /// of their own above it.
+    fn library_is_title_bar(&self, ctx: &egui::Context) -> bool {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let versions = self.versions.is_some();
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let versions = false;
+        !versions
+            && !self.document_open()
+            && !self.ribbon_transitioning()
+            && title_bar::shown(ctx, &self.cfg.settings)
+            && (self.cfg.settings.one_note_layout || self.classic_tab_paths().is_empty())
+    }
+
     fn location_dialog_open(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -2345,6 +2359,9 @@ impl eframe::App for App {
         {
             tabbed_body = self.notebook_tabs_ui(ui, &th);
             &mut tabbed_body
+        } else if self.library_is_title_bar(&ctx) {
+            // The library draws its header into the title bar.
+            ui
         } else if title_bar::shown(&ctx, &self.cfg.settings) || self.classic_tab_row(&ctx) {
             // Own window frame: library and classic view get the title bar with logo and window buttons too; the
             // classic view shows its tabs there. With the system frame the classic tabs get their own row.
@@ -2443,6 +2460,11 @@ impl eframe::App for App {
             ed.chart_suggestions = self.cfg.settings.chart_suggestions;
             ed.angle_suggestions = self.cfg.settings.angle_suggestions;
             ed.chart_formulas = self.cfg.settings.chart_formulas;
+            if let Some(print) = ed.take_chart_print() {
+                self.cfg.settings.chart_print = print;
+                let _ = self.cfg.save();
+            }
+            ed.chart_print = self.cfg.settings.chart_print;
             ed.scribble_erase = self.cfg.settings.scribble_erase;
             ed.scribble_erase_turns = self.cfg.settings.scribble_erase_turns;
             ed.math_mode = self.cfg.settings.math_mode;
@@ -2907,11 +2929,7 @@ impl eframe::App for App {
                         dpi: 200,
                         ..self.cfg.settings.pdf_export.clone()
                     };
-                    let file = kritzel_core::pdf_export::prepare(
-                        &ed.file,
-                        &[ed.current_page_index()],
-                        &options,
-                    );
+                    let file = ed.export_copy(&[ed.current_page_index()], &options);
                     let mut job = pdf_export::PdfExport::new(
                         std::path::PathBuf::new(),
                         ed.file.meta.title.clone(),
@@ -3073,7 +3091,7 @@ impl eframe::App for App {
                     } else {
                         request.options.pages.clone()
                     };
-                    let file = kritzel_core::pdf_export::prepare(&ed.file, &pages, &options);
+                    let file = ed.export_copy(&pages, &options);
                     let mut job = pdf_export::PdfExport::new(
                         path,
                         ed.file.meta.title.clone(),
@@ -3123,16 +3141,16 @@ impl eframe::App for App {
                             o,
                         );
                         // A notebook that is exactly one PDF: onto the original, the background stays vector.
-                        let original = (o.vector
-                            && o.pdf_backgrounds
-                            && !o.covers
-                            && blocker.is_some())
-                        .then(|| {
-                            let file =
-                                kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
-                            kritzel_core::pdf_overlay::export_on_original(&file)
-                        })
-                        .flatten();
+                        let original =
+                            (o.vector && o.pdf_backgrounds && !o.covers && blocker.is_some())
+                                .then(|| {
+                                    let file = ed.export_copy(&request.pages, o);
+                                    kritzel_core::pdf_overlay::export_on_original(
+                                        &file,
+                                        Some(&text_render::pdf_fonts()),
+                                    )
+                                })
+                                .flatten();
                         if let Some(result) = original {
                             let result =
                                 result.and_then(|bytes| crate::host::write_linked(&path, &bytes));
@@ -3161,8 +3179,7 @@ impl eframe::App for App {
                                 Err(error) => error,
                             });
                         } else {
-                            let file =
-                                kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
+                            let file = ed.export_copy(&request.pages, o);
                             let mut job = pdf_export::PdfExport::new(
                                 path,
                                 ed.file.meta.title.clone(),
@@ -3173,6 +3190,7 @@ impl eframe::App for App {
                             if o.vector {
                                 // Mixed: paper pages as vector, only the rest as images.
                                 job = job.mixed(kritzel_core::pdf_overlay::VectorOptions {
+                                    fonts: Some(text_render::pdf_fonts()),
                                     covers: o.covers,
                                     comments: o.comments,
                                     glyphs: Some(kritzel_core::diagram::Glyphs::from_json(
@@ -3265,7 +3283,11 @@ impl eframe::App for App {
                 self.toast(m);
             }
             if let Some(json) = pen_looks_export {
-                self.export_looks(ui.ctx(), "Stiftlooks.kritzel-pens".into(), json);
+                self.export_looks(
+                    ui.ctx(),
+                    crate::i18n::t("Stiftlooks.kritzel-pens").into(),
+                    json,
+                );
             }
             if let Some(path) = open_note {
                 self.open(&path);
@@ -3311,6 +3333,7 @@ impl eframe::App for App {
             }
             self.lib.stack_front = self.cfg.settings.stack_notebook_front;
             self.lib.preview_format = self.cfg.settings.library_preview == "format";
+            self.lib.own_frame = self.library_is_title_bar(&ctx);
             self.lib.new_endless = self.cfg.settings.new_notes_endless;
             self.lib.sort = self.cfg.settings.effective_library_sort();
             self.lib
@@ -3392,6 +3415,7 @@ impl eframe::App for App {
                     self.pick_root(&ctx);
                 }
                 Some(Action::Settings) => self.settings_open = true,
+                Some(Action::Home) => self.go_home(),
                 Some(Action::View(list, size)) => {
                     self.cfg.settings.library_layout = if list { "list" } else { "cards" }.into();
                     self.cfg.settings.library_card_size = size.key().into();
@@ -4207,8 +4231,10 @@ fn export_vector(
     let o = &request.options;
     // A notebook that is exactly one PDF also works in the browser: Kritzel's content onto the original.
     if o.pdf_backgrounds && !o.covers {
-        let file = kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
-        if let Some(result) = kritzel_core::pdf_overlay::export_on_original(&file) {
+        let file = ed.export_copy(&request.pages, o);
+        if let Some(result) =
+            kritzel_core::pdf_overlay::export_on_original(&file, Some(&text_render::pdf_fonts()))
+        {
             return result;
         }
     }
@@ -4220,10 +4246,11 @@ fn export_vector(
             "{reason} Im Browser geht die Bild-Ausgabe noch nicht; „PDF-Hintergründe“ ausschalten oder am Desktop exportieren."
         ));
     }
-    let file = kritzel_core::pdf_export::prepare(&ed.file, &request.pages, o);
+    let file = ed.export_copy(&request.pages, o);
     kritzel_core::pdf_overlay::export_vector_with(
         &file,
         &kritzel_core::pdf_overlay::VectorOptions {
+            fonts: Some(text_render::pdf_fonts()),
             covers: o.covers,
             comments: o.comments,
             glyphs: Some(kritzel_core::diagram::Glyphs::from_json(glyph_json)),

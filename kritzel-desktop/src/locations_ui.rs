@@ -13,6 +13,8 @@ pub(super) struct LocationsUi {
     subfolder_dirty: bool,
     /// Folders of the Nextcloud client, read once each time the dialog opens (small file).
     client_folders: Option<Vec<kritzel_core::nextcloud_client::ClientFolder>>,
+    /// The dialog shows its Nextcloud sign-in page; the folder choice follows by itself.
+    sign_in: bool,
     /// Choose a Nextcloud folder for a Nextcloud storage location.
     remote: Option<RemoteBrowser>,
 }
@@ -84,7 +86,7 @@ enum Action {
     Reorder(String, usize),
     Pick,
     Link(PathBuf),
-    /// Choose a Nextcloud folder (opens the folder picker or, when not signed in, the sign-in window).
+    /// Choose a Nextcloud folder (shows the folder picker or, when not signed in, the sign-in page).
     BrowseRemote,
     LinkRemote(String),
 }
@@ -185,6 +187,13 @@ impl App {
         if let Some(browser) = &mut self.locations_ui.remote {
             browser.poll();
         }
+        if self.locations_ui.sign_in
+            && let Some(account) = self.onedrive.nextcloud_account()
+        {
+            self.locations_ui.sign_in = false;
+            self.onedrive.end_ablage_sign_in();
+            self.locations_ui.remote = Some(RemoteBrowser::open(ctx, account, String::new()));
+        }
         let client = self.locations_ui.client_folders.clone().unwrap_or_default();
 
         let mut close = false;
@@ -199,6 +208,25 @@ impl App {
             width,
             |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                if self.locations_ui.sign_in {
+                    crate::material::card_title(
+                        ui,
+                        th,
+                        "Fach aus der Nextcloud",
+                        Some("Melde dich an, dann wählst du hier den Ordner des Fachs."),
+                    );
+                    if self.onedrive.ablage_sign_in_ui(ui, ctx, th, icons) {
+                        self.locations_ui.sign_in = false;
+                        self.onedrive.end_ablage_sign_in();
+                    }
+                    return;
+                }
+                if let Some(browser) = &mut self.locations_ui.remote {
+                    if remote_browser_ui(ui, ctx, th, icons, browser, &client, &mut action) {
+                        self.locations_ui.remote = None;
+                    }
+                    return;
+                }
                 let sub = self.cfg.settings.notebook_subfolder.trim().to_string();
                 crate::material::card_title(
                     ui,
@@ -210,12 +238,6 @@ impl App {
                         if sub.is_empty() { "00_Kritzel" } else { &sub }
                     ))),
                 );
-                if let Some(browser) = &mut self.locations_ui.remote {
-                    if remote_browser_ui(ui, ctx, th, browser, &client, &mut action) {
-                        self.locations_ui.remote = None;
-                    }
-                    return;
-                }
                 egui::ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() * 0.5).max(120.0))
                     .auto_shrink([false, true])
@@ -229,7 +251,7 @@ impl App {
                             match location_card(
                                 ui,
                                 th,
-                                "Bisheriger Kritzel-Ordner",
+                                crate::i18n::t("Kritzel-Ordner"),
                                 &path,
                                 active.is_none(),
                                 None,
@@ -349,7 +371,7 @@ impl App {
                         th,
                         icons,
                         Secondary,
-                        Some("a_cloud"),
+                        Some("r_cloud"),
                         "Aus der Nextcloud …",
                         valid.is_ok(),
                     )
@@ -373,6 +395,8 @@ impl App {
             self.locations_ui.open = false;
             self.locations_ui.client_folders = None;
             self.locations_ui.remote = None;
+            self.locations_ui.sign_in = false;
+            self.onedrive.end_ablage_sign_in();
             if std::mem::take(&mut self.locations_ui.subfolder_dirty) {
                 if let Err(error) = self.cfg.save() {
                     self.toast(error);
@@ -438,9 +462,10 @@ impl App {
                             Some(RemoteBrowser::open(ctx, account, String::new()));
                     }
                     None => {
-                        // Sign in first (only for storage locations; the Kritzel folder keeps syncing as before).
-                        self.locations_ui.open = false;
-                        self.onedrive.request_nextcloud_for_ablage();
+                        // Sign in first, on a page of this dialog (only for storage locations; the Kritzel folder
+                        // keeps syncing as before).
+                        self.locations_ui.sign_in = true;
+                        self.onedrive.begin_ablage_sign_in();
                     }
                 }
                 Ok(())
@@ -883,24 +908,23 @@ fn remote_browser_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     th: &Theme,
+    icons: &mut crate::icons::Icons,
     browser: &mut RemoteBrowser,
     client: &[kritzel_core::nextcloud_client::ClientFolder],
     action: &mut Option<Action>,
 ) -> bool {
+    use crate::widgets::Kind::{Primary, Secondary};
+    use crate::widgets::button;
     let mut go_to: Option<String> = None;
     let mut cancel = false;
-    ui.label(
-        egui::RichText::new(crate::i18n::t("Nextcloud-Ordner wählen"))
-            .font(font(15.0, W::Semi))
-            .color(th.ink),
-    );
-    ui.label(
-        egui::RichText::new(
-            crate::i18n::t("Wähle das Fach, z. B. Physik 2. Kritzel legt eine Kopie des ganzen Ordners (auch PDFs) auf dieses Gerät und \
-             gleicht sie ab; die Hefte liegen darin im Unterordner wie am PC."),
-        )
-        .font(font(12.5, W::Regular))
-        .color(th.muted),
+    crate::material::card_title(
+        ui,
+        th,
+        "Nextcloud-Ordner wählen",
+        Some(crate::i18n::t(
+            "Wähle das Fach, z. B. Physik 2. Kritzel legt eine Kopie des ganzen Ordners (auch PDFs) auf dieses Gerät und \
+             gleicht sie ab; die Hefte liegen darin im Unterordner wie am PC.",
+        )),
     );
     // Breadcrumbs: account › folder › subfolder
     ui.horizontal_wrapped(|ui| {
@@ -933,34 +957,51 @@ fn remote_browser_ui(
             .font(font(12.5, W::Regular))
             .color(th.acc),
         );
-        if ui
-            .button(crate::i18n::t("Lokalen Ordner verknüpfen"))
-            .clicked()
+        if button(
+            ui,
+            th,
+            icons,
+            Secondary,
+            Some("r_folder"),
+            "Lokalen Ordner verknüpfen",
+            true,
+        )
+        .clicked()
         {
             *action = Some(Action::Link(local));
         }
     }
+    // Always the same height: the dialog does not change its size from folder to folder.
+    let height = (ctx.content_rect().height() * 0.4).clamp(120.0, 300.0);
     crate::wheel_scroll::vertical(
         ui,
         "locations_list",
         egui::ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() * 0.4).max(120.0))
-            .auto_shrink([false, true]),
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, false]),
         |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            let note = |ui: &mut egui::Ui, text: &str, color: Color32| {
+                ui.label(
+                    egui::RichText::new(crate::i18n::tx(text))
+                        .font(font(13.0, W::Regular))
+                        .color(color),
+                );
+            };
             if browser.loading.is_some() {
-                ui.label(egui::RichText::new(crate::i18n::t("Lädt …")).color(th.muted));
+                note(ui, "Lädt …", th.muted);
             } else if !browser.error.is_empty() {
-                ui.label(egui::RichText::new(crate::i18n::tx(&browser.error)).color(th.err));
+                note(ui, &browser.error, th.err);
             } else if browser.folders.is_empty() {
-                ui.label(egui::RichText::new(crate::i18n::t("Keine Unterordner.")).color(th.muted));
+                note(ui, "Keine Unterordner.", th.muted);
             }
             for name in &browser.folders {
-                let button = egui::Button::new(
-                    egui::RichText::new(crate::i18n::trs(format!("{name}  ›")))
-                        .font(font(14.0, W::Medium)),
-                )
-                .min_size(vec2(ui.available_width(), 34.0));
-                if ui.add(button).clicked() {
+                let extra = crate::new_menu::Extra {
+                    unfolded: Some(false),
+                    ..Default::default()
+                };
+                if crate::new_menu::row(ui, th, icons, "r_folder", name, extra).clicked() {
                     go_to = Some(if browser.path.is_empty() {
                         name.clone()
                     } else {
@@ -971,42 +1012,29 @@ fn remote_browser_ui(
         },
     );
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let parent = browser
-            .path
-            .rsplit_once('/')
-            .map_or(String::new(), |(p, _)| p.to_owned());
-        if ui
-            .add_enabled(
-                !browser.path.is_empty(),
-                egui::Button::new(crate::i18n::t("Zurück")).corner_radius(18.0),
-            )
-            .clicked()
-        {
-            go_to = Some(parent);
-        }
-        if ui
-            .add(egui::Button::new(crate::i18n::t("Abbrechen")).corner_radius(18.0))
-            .clicked()
-        {
-            cancel = true;
+    crate::widgets::row(ui, |ui| {
+        // Up through the folders, then back to the subjects.
+        if button(ui, th, icons, Secondary, None, "Zurück", true).clicked() {
+            match browser.path.rsplit_once('/') {
+                Some((parent, _)) => go_to = Some(parent.to_owned()),
+                None if browser.path.is_empty() => cancel = true,
+                None => go_to = Some(String::new()),
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let link = ui
-                .add_enabled(
-                    !browser.path.is_empty() && browser.loading.is_none(),
-                    egui::Button::new(
-                        egui::RichText::new(crate::i18n::t("Diesen Ordner verknüpfen"))
-                            .font(font(14.0, W::Semi))
-                            .color(th.onacc),
-                    )
-                    .fill(th.acc)
-                    .corner_radius(18.0)
-                    .min_size(vec2(0.0, 36.0)),
-                )
-                .on_hover_text(crate::i18n::t(
-                    "Das ganze Konto lässt sich nicht verknüpfen, nur ein Ordner darin.",
-                ));
+            let ready = !browser.path.is_empty() && browser.loading.is_none();
+            let link = button(
+                ui,
+                th,
+                icons,
+                Primary,
+                None,
+                "Diesen Ordner verknüpfen",
+                ready,
+            )
+            .on_hover_text(crate::i18n::t(
+                "Das ganze Konto lässt sich nicht verknüpfen, nur ein Ordner darin.",
+            ));
             if link.clicked() {
                 *action = Some(Action::LinkRemote(browser.path.clone()));
             }

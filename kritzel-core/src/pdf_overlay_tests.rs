@@ -483,6 +483,7 @@ fn vector_export_draws_covers_comment_badges_and_diagrams_on_request() {
             covers: true,
             comments: true,
             glyphs: None,
+            fonts: None,
         },
     )
     .unwrap();
@@ -514,6 +515,7 @@ fn vector_export_draws_covers_comment_badges_and_diagrams_on_request() {
             covers: false,
             comments: false,
             glyphs: Some(glyphs),
+            fonts: None,
         },
     )
     .unwrap();
@@ -562,6 +564,7 @@ fn vector_export_adds_a_comment_page_after_a_slide_with_comments() {
             covers: false,
             comments: true,
             glyphs: None,
+            fonts: None,
         },
     )
     .unwrap();
@@ -590,16 +593,17 @@ fn text_wrapping_uses_helvetica_widths() {
     assert!(
         (text_width("Hallo", 10.0) - (722.0 + 556.0 + 222.0 + 222.0 + 556.0) / 100.0).abs() < 1e-9
     );
-    let lines = wrap("eins zwei drei vier fünf sechs sieben acht", 11.0, 80.0);
+    let at_11 = |s: &str| text_width(s, 11.0);
+    let lines = wrap("eins zwei drei vier fünf sechs sieben acht", 80.0, at_11);
     assert!(
         lines.len() > 2
             && lines
                 .iter()
                 .all(|l| text_width(l, 11.0) <= 80.0 || !l.contains(' '))
     );
-    assert_eq!(wrap("a\n\nb", 11.0, 80.0), ["a", "", "b"]);
+    assert_eq!(wrap("a\n\nb", 80.0, at_11), ["a", "", "b"]);
     assert_eq!(
-        wrap("Superlangeswortohneleerzeichen", 11.0, 50.0).len(),
+        wrap("Superlangeswortohneleerzeichen", 50.0, at_11).len(),
         1,
         "zu langes Wort steht allein"
     );

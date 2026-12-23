@@ -236,6 +236,20 @@ pub fn base_paths(s: &Shape) -> Vec<Vec<[f64; 2]>> {
     })
 }
 
+/// Whether a closed polygon contains a point (even-odd rule).
+pub fn polygon_contains(polygon: &[[f64; 2]], [x, y]: [f64; 2]) -> bool {
+    let mut within = false;
+    let mut last = polygon.last().copied().unwrap_or_default();
+    for &[bx, by] in polygon {
+        let [ax, ay] = last;
+        if (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax {
+            within = !within;
+        }
+        last = [bx, by];
+    }
+    within
+}
+
 /// Stretches of the outline taken away by the pixel eraser, as fractions (0..1) of the outline length, sorted and
 /// disjoint. Fractions follow the shape when it is moved, turned or resized (like the deleted junction marks).
 pub fn cuts_of(s: &Shape) -> Vec<(f64, f64)> {
@@ -800,6 +814,7 @@ pub fn map_element(
             }
             sh.p = p;
             sh.w = map_w(sh.w);
+            crate::signal::map_shade_base(sh, &f);
         }
         Element::Text(t) => {
             let (x, y) = f(t.x, t.y);

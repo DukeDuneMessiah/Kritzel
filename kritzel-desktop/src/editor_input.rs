@@ -74,6 +74,10 @@ impl Editor {
                     continue;
                 }
             }
+            if self.formula_sample(ui, s, &cx) {
+                newest = Some(Instant::now());
+                continue;
+            }
             if self
                 .signal_owner()
                 .is_some_and(|owner| owner != s.src || s.phase == Phase::Down)
@@ -226,6 +230,7 @@ impl Editor {
             && !self.card_rects.iter().any(|r| r.contains(pos))
             && !self.sel_bar.is_some_and(|b| b.contains(pos))
             && !self.signal.pad.is_some_and(|r| r.contains(pos))
+            && !self.signal.strip.is_some_and(|r| r.contains(pos))
             && !self.signal.panels.iter().any(|(_, r)| r.contains(pos))
             && !self.study.toolbar.is_some_and(|bar| bar.contains(pos))
             && !self.study.tape_bar.is_some_and(|bar| bar.contains(pos))
@@ -257,6 +262,9 @@ impl Editor {
         cx: &CanvasFrame,
     ) -> bool {
         let eraser = self.tool == Tool::Eraser || cx.pen_eraser;
+        // A lost mouse release must not take the next pen's move and lift.
+        self.pointer.rect = None;
+        self.cancel_formula_work();
         self.angle_confirmation = None;
         self.signal.offer = None;
         self.cancel_signal_entry();
@@ -844,6 +852,22 @@ impl Editor {
         self.predict_origin = None;
         self.predict_time_ms = None;
         self.shape_hold.cancel();
+        // A pen tap on a number of the selected coordinate system makes it a field (no pop-up).
+        if self.live.is_some()
+            && self.held_shapes.is_empty()
+            && !self.hl()
+            && cx.rect.contains(s.pos)
+            && self
+                .tip_gestures
+                .is_short_tap(cx.tip_time, s.pos.x as f64, s.pos.y as f64)
+            && self.open_tick_edit(x as f64, y as f64)
+        {
+            self.tip_gestures.cancel();
+            self.live = None;
+            self.ruler_edge = None;
+            self.cancel_shape_hold();
+            return false;
+        }
         // A pen tap on a signal (or on the axes of a coordinate system) selects it instead of leaving a dot, so its
         // handles show (user wish 2026-12-14).
         if self.live.is_some()
@@ -1010,7 +1034,7 @@ impl Editor {
         };
         self.sel = if tapped {
             let hit = self
-                .chart_target([poly[0], poly[1]], if finger { 18. } else { 10. })
+                .chart_pick([poly[0], poly[1]], if finger { 18. } else { 10. })
                 .or_else(|| {
                     self.query_scene()
                         .tap(poly[0], poly[1], tap_options)
@@ -1082,33 +1106,6 @@ impl Editor {
         if l.len() == 3 {
             l.extend_from_within(0..3);
         }
-        // Scribble-to-erase (GitHub #2(3)): a tight zigzag over existing ink/shapes erases them in one undo step
-        // and offers the "Handschrift behalten" chip to restore the stroke if triggered unintentionally.
-        if self.scribble_erase
-            && !self.no_wire
-            && !self.hl()
-            && !matches!(
-                tip_result,
-                kritzel_core::tip_gestures::TapResult::Pending { .. }
-            )
-        {
-            let hit = kritzel_core::scribble_erase::targets_with(
-                &l,
-                self.elements(),
-                self.erase_filter,
-                self.scribble_erase_turns,
-            );
-            if !hit.is_empty() {
-                self.snapshot();
-                let els = self.elements_mut();
-                for idx in hit.into_iter().rev() {
-                    els.remove(idx);
-                }
-                self.invalidate_shapes();
-                self.offer_ink(l);
-                return;
-            }
-        }
         self.next_id += 1;
         let mut el = Element::Stroke(kritzel_core::model::Stroke {
             id: format!("s{}-{}", now_ms(), self.next_id),
@@ -1119,6 +1116,48 @@ impl Editor {
             d: (dash != 0).then_some(self.pen_dash),
             extra: Default::default(),
         });
+        // Scribble-to-erase (GitHub #2(3)): a tight zigzag over existing ink/shapes erases them in one undo step
+        // and offers the "Handschrift behalten" chip to restore the stroke if triggered unintentionally.
+        if let Element::Stroke(stroke) = &el
+            && self.scribble_erase
+            && !self.no_wire
+            && !self.hl()
+            && !matches!(
+                tip_result,
+                kritzel_core::tip_gestures::TapResult::Pending { .. }
+            )
+        {
+            let hit = kritzel_core::scribble_erase::targets_with(
+                &stroke.p,
+                self.elements(),
+                self.erase_filter,
+                self.scribble_erase_turns,
+            );
+            if !hit.is_empty() {
+                // A fill often crosses its own boundary. Resolve enclosed
+                // chart faces before letting a scratch-out delete the curve.
+                // So does the second stroke of a hatching over the first one.
+                let of_chart = |e: &Element| matches!(e, Element::Shape(s) if s.k == kritzel_core::signal::KIND || s.extra.contains_key("area"));
+                let begun =
+                    (hit.iter()).all(|&i| self.elements()[i].id().is_some_and(|id| self.waits(id)));
+                if (begun || hit.iter().any(|&i| of_chart(&self.elements()[i])))
+                    && self.try_chart_fill_before_erase(&el, stroke, begun)
+                {
+                    return;
+                }
+                self.snapshot();
+                let els = self.elements_mut();
+                for idx in hit.into_iter().rev() {
+                    els.remove(idx);
+                }
+                kritzel_core::signal_region::prune_areas(els);
+                self.invalidate_shapes();
+                if let Element::Stroke(stroke) = el {
+                    self.offer_ink(stroke.p);
+                }
+                return;
+            }
+        }
         if let Element::Stroke(stroke) = &mut el
             && self.hl()
             && self.marker_merge
@@ -1162,6 +1201,15 @@ impl Editor {
         {
             return;
         }
+        // A name written at a chart's arrow tip: the chart's own name steps aside.
+        if !matches!(
+            tip_result,
+            kritzel_core::tip_gestures::TapResult::Pending { .. }
+        ) && self.try_tip_name(&el)
+        {
+            return;
+        }
+        self.wait_for_more(&el);
         self.finish_tip_ink(el, tip_result);
     }
 }

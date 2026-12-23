@@ -17,12 +17,12 @@ src/editor_tool_row.rs	1
 src/editor_tools.rs	1
 src/export_as_dialog.rs	1
 src/export_dialog.rs	1
+src/folder_import.rs	2
 src/git_ui.rs	1
-src/library.rs	4
+src/library.rs	3
 src/library_notebooks.rs	1
 src/library_select.rs	1
 src/locations_ui.rs	1
 src/markdown.rs	2
 src/markdown_view.rs	1
-src/folder_import.rs	2
 src/settings_ui.rs	1

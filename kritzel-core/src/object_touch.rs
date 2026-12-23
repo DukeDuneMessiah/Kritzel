@@ -84,7 +84,8 @@ fn head_grips(shape: &Shape) -> Vec<ShapeGrip> {
 }
 
 pub fn shape_grips(shape: &Shape) -> Vec<ShapeGrip> {
-    if !shape.p.iter().all(|v| v.is_finite()) {
+    // A filled area of a chart follows its curves and its limits; pulled at a corner it would lie about both.
+    if !shape.p.iter().all(|v| v.is_finite()) || shape.extra.contains_key("area") {
         return vec![];
     }
     match shape.k.as_str() {

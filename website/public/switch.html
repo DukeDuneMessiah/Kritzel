@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import OneNote, Goodnotes, Xournal++ and PDF notes · Kritzl</title>
+<meta name="description" content="Move your handwritten notes to Kritzl: import OneNote sections and notebooks, Goodnotes files, Xournal++, Excalidraw and annotated PDFs. Handwriting stays editable, your originals stay untouched.">
+<link rel="canonical" href="https://kritzl.org/switch">
+<link rel="alternate" hreflang="en" href="https://kritzl.org/switch">
+<link rel="alternate" hreflang="de" href="https://kritzl.org/de/switch">
+<link rel="alternate" hreflang="x-default" href="https://kritzl.org/switch">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kritzl">
+<meta property="og:title" content="Import OneNote, Goodnotes, Xournal++ and PDF notes · Kritzl">
+<meta property="og:description" content="Move your handwritten notes to Kritzl: import OneNote sections and notebooks, Goodnotes files, Xournal++, Excalidraw and annotated PDFs. Handwriting stays editable, your originals stay untouched.">
+<meta property="og:url" content="https://kritzl.org/switch">
+<meta property="og:image" content="https://kritzl.org/assets/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#F3F4F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<link rel="preload" href="assets/fonts/inter-500.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<link rel="alternate" type="text/markdown" href="https://kritzl.org/switch.md" title="Markdown version">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareApplication", "@id": "https://kritzl.org/#app", "name": "Kritzl", "alternateName": "Kritzel", "url": "https://kritzl.org/", "description": "Move your handwritten notes to Kritzl: import OneNote sections and notebooks, Goodnotes files, Xournal++, Excalidraw and annotated PDFs. Handwriting stays editable, your originals stay untouched.", "applicationCategory": "EducationalApplication", "operatingSystem": "Windows 10, Windows 11, Linux, Android", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "license": "https://www.gnu.org/licenses/gpl-3.0.html", "downloadUrl": "https://kritzl.org/download", "sameAs": ["https://github.com/DukeDuneMessiah/Kritzel"], "screenshot": "https://kritzl.org/assets/social-preview.png"}, {"@type": "FAQPage", "@id": "https://kritzl.org/switch#faq", "inLanguage": "en", "mainEntity": [{"@type": "Question", "name": "Do I lose anything when importing from OneNote?", "acceptedAnswer": {"@type": "Answer", "text": "Some things do not carry over, for example equations arrive as text and audio or video only as attachments. See the full list ."}}, {"@type": "Question", "name": "Can I import several notebooks at once?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Choose a whole folder: OneNote section groups, Goodnotes folders and PDF folders keep their structure."}}, {"@type": "Question", "name": "Is an import from Notability supported?", "acceptedAnswer": {"@type": "Answer", "text": "There is no direct Notability importer. PDFs exported from other apps can be opened and written on."}}]}]}</script>
+<script src="assets/boot.js"></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body class="page-switch" data-api="https://api.github.com/repos/DukeDuneMessiah/Kritzel/releases/latest">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="index.html" aria-label="Kritzl"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+    <nav class="nav" id="nav" aria-label="Menu">
+      <a href="index.html">Overview</a><a href="switch.html" aria-current="page">Switch</a><a href="download.html">Download</a><a href="docs.html">Guide</a><a href="about.html">About</a>
+      <a class="nav-issue" href="issue.html">Report a problem</a>
+    </nav>
+    <div class="top-tools">
+      <a class="lang" href="de/switch.html" hreflang="de" lang="de" data-lang="de" title="Deutsch">DE</a>
+      <button class="icon-btn theme-btn" type="button" title="Switch between light and dark" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-sun" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5v2m0 16v2M4.2 4.2l1.4 1.4m12.8 12.8 1.4 1.4M2 12h2m16 0h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/><path class="i-moon" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg></button>
+      <button class="icon-btn menu-btn" type="button" aria-label="Menu" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="main">
+<section class="about-hero paper">
+  <div class="wrap">
+    <span class="eyebrow">Switching</span>
+    <h1>Your old notes<br>come with you.</h1>
+    <p class="lead">Years of notes should not keep you in one app. Kritzl, formerly known as Kritzel, imports from the programs students use and can export again, so switching is not a one-way street.</p>
+    <div class="btn-row">
+      <a class="btn btn-primary" href="download.html"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Download for free</a>
+      <a class="btn btn-secondary" href="docs.html">Read the guide</a>
+    </div>
+  </div>
+</section>
+
+<section class="tight">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">What you can bring</span>
+      <h2>From OneNote, Goodnotes and more</h2>
+    </div>
+    <div class="grid grid-3">
+      <div class="card"><h3>OneNote</h3><p>Single sections (<code>.one</code>) or whole notebooks. Handwriting stays editable, printouts become sharp PDF pages, section groups become folders.</p></div>
+      <div class="card"><h3>Goodnotes</h3><p><code>.goodnotes</code> notebooks or a whole exported folder tree. Handwriting, highlighter, shapes, pictures and text boxes stay editable.</p></div>
+      <div class="card"><h3>PDFs with annotations</h3><p>Notes made in Goodnotes, Acrobat, Edge or Firefox stay editable on the clean page. Whole PDF folders can be imported at once.</p></div>
+      <div class="card"><h3>Xournal++</h3><p>Opens <code>.xopp</code> and <code>.xoj</code> with PDF background and pressure, and writes <code>.xopp</code> back.</p></div>
+      <div class="card"><h3>Excalidraw and Obsidian</h3><p>Opens <code>.excalidraw</code> and <code>.excalidraw.md</code> as an endless canvas, and exports back.</p></div>
+      <div class="card"><h3>Excel, CSV, Markdown, InkML</h3><p>Spreadsheets become live tables with charts, Markdown files are notes, InkML handwriting comes in and goes out.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="prose">
+      <h2>Switch in four steps</h2>
+      <ol class="steps">
+        <li>Install Kritzl from the <a href="download.html">download page</a>. It is free and needs no account.</li>
+        <li>Collect your old notes: <code>.one</code> sections or a notebook folder from OneNote, <code>.goodnotes</code> files or a folder export from Goodnotes, or your PDFs.</li>
+        <li>In the library choose <b>New</b> › <b>Import other file types</b>, pick the files, then the subject and folder. You can also drag them into the library.</li>
+        <li>Read the summary, which lists anything that did not come along, and keep your originals until you have checked the pages.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="tight">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">And you can leave again</span>
+      <h2>Export whenever you like</h2>
+    </div>
+    <div class="grid grid-3">
+      <div class="card"><h3>PDF</h3><p>All pages or ranges, as vectors or images, with or without comments.</p></div>
+      <div class="card"><h3>SVG and PNG</h3><p>One file per page, for other documents.</p></div>
+      <div class="card"><h3>Open formats</h3><p>Xournal++, Excalidraw and InkML. Kritzl's own format is a ZIP with JSON pages.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="tight" id="faq">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">FAQ</span>
+      <h2>Questions and answers</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Do I lose anything when importing from OneNote?</summary><div><p>Some things do not carry over, for example equations arrive as text and audio or video only as attachments. See the <a href="onenote-alternative.html">full list</a>.</p></div></details>
+      <details><summary>Can I import several notebooks at once?</summary><div><p>Yes. Choose a whole folder: OneNote section groups, Goodnotes folders and PDF folders keep their structure.</p></div></details>
+      <details><summary>Is an import from Notability supported?</summary><div><p>There is no direct Notability importer. PDFs exported from other apps can be opened and written on.</p></div></details>
+    </div>
+  </div>
+</section>
+
+<section class="tight">
+  <div class="wrap">
+    <div class="cta paper">
+      <p class="note" aria-hidden="true">ready when you are ✎</p>
+      <h2>Try it with one of your own notebooks.</h2>
+      <p>Free for Windows, Linux and Android tablets. No account, and your original files stay untouched.</p>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="download.html"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Download for free</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="foot-inner">
+    <div class="foot-brand">
+      <a class="brand" href="index.html"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
+      <p>Handwritten notes that stay yours.</p>
+      <p class="fine">Free and open source under the GNU GPL v3.<br>Made by students, for everyone who writes by hand.<br>Kritzl was formerly known as Kritzel.</p>
+    </div>
+    <div>
+      <h2>Kritzl</h2>
+      <a href="index.html">Overview</a><a href="switch.html">Switch</a><a href="download.html">Download</a><a href="docs.html">Guide</a><a href="about.html">About</a>
+    </div>
+    <div>
+      <h2>Switching & study</h2>
+      <a href="onenote-alternative.html">OneNote alternative</a><a href="goodnotes-alternative.html">Goodnotes alternative</a><a href="engineering.html">Engineering &amp; math</a>
+    </div>
+    <div>
+      <h2>Help</h2>
+      <a href="docs.html#faq">FAQ</a>
+      <a href="issue.html">Report a problem</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">What's new</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel">Source code on GitHub</a>
+      <a href="https://github.com/DukeDuneMessiah/Kritzel/releases">All releases</a>
+      <a href="de/switch.html" data-lang="de" hreflang="de">Deutsch</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

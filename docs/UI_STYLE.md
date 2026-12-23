@@ -32,6 +32,8 @@ until 2026-12-11 every feature built with them added another old-looking menu th
 | A few short options in one menu row | `pointer::menu_segments` | |
 | Caption, separator, icon row at the top of a menu | `pointer::menu_caption`, `menu_separator`, `quick_row`; width with `menu_width` | |
 | Dialog | `material::card` + `card_title` + `card_buttons` (also gives the tablet look) | `material.rs` |
+| Two or three ways to choose from in a dialog, each with a line of explanation | `widgets::option_cards` (side by side, equal height) | `widgets.rs` |
+| Tile that starts something (start page) | `widgets::action_tile` | |
 | Option, filter or preset | `widgets::chip` | `widgets.rs` |
 | Action button | `widgets::button` with `Kind::Primary` (once per bar or dialog) or `Kind::Secondary` | |
 | Icon-only button | `widgets::icon_button` | |
@@ -43,6 +45,13 @@ until 2026-12-11 every feature built with them added another old-looking menu th
 | Settings page | `settings_ui::section` with `Card` rows, picture tiles `settings_preview::tiles`, `settings_ui::segmented` | `settings_ui.rs`, `settings_preview.rs` |
 | Colors | swatches like the tool row (circle radius 11, 0.5 pt `th.line2`, 2.5 pt `th.acc` ring when chosen); palettes with `color_picker::palette_row` | `editor_tool_row.rs`, `color_picker.rs` |
 | Pen width and stroke type | `tapered_slider`, `line_preview` | `editor_tool_row.rs` |
+
+**A dialog stays where it opened.** `material::card` and `material::dialog` keep the upper edge while their content changes; only
+the lower edge moves. If a choice in the dialog switches between forms, reserve the height of the taller one so that the
+buttons stay in place too (`onedrive_ui.rs`, `measure_form`). A further step (sign-in, choosing a folder) is a page of the
+same dialog with "Zurück", never a second dialog (`locations_ui.rs`).
+
+**Icons:** line icons `r_*` for tools; the settings are `r_gear` everywhere.
 
 Inside an app menu (`.app_menu()`), egui's `ui.button` comes out as a plain text row; menus that consist only of such
 rows (the library's "Neu" menu and the header bar's subject menu, which share the import submenu) are the accepted

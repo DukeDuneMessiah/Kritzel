@@ -1064,3 +1064,214 @@ Goal: refine navigation, imports and version history in Kritzel's own "Ruhiges P
   recently used notebook in the same folder, then of the storage location, instead of the fixed default. It came with the
   iPad Workspace view (removed again, see `AGENTS.md`, "One app, not one per developer"), where it only applied to that
   view. Wanted later as an ordinary setting next to "Neue Hefte" that every view respects, not as a mode branch.
+
+## 2026-12-18: Coordinate systems with the pen, picture menus, phasors and control engineering
+
+User feedback: "With the pen I cannot reliably lengthen, resize and drag the coordinate system. The menu of a selected
+coordinate system is not intuitive and not pretty. With two sine curves I want to say: make me a transfer function,
+show it in polar form and in the complex plane. Make the coordinate system the universal tool for higher mathematics
+and electrical engineering: complex plane, transfer functions, phase shift, Fourier, z- and s-transform, signals and
+systems, control engineering, with perfect UX." Design and state in `docs/COORDINATE_SYSTEMS.md`, section 3.9.
+
+Done:
+- Pen grips for charts: move (top left), resize width and height on their own (bottom right), axis ends as pills
+  grabbed short of the arrow tip, half steps, a ghost line while dragging, grips visible on hover.
+- Picture menus: chart kinds and signal forms as tiles with small pictures; bar buttons with picture or icon and a short
+  name; "Ansicht" with a segmented grid row and switches; short hints.
+- Two sines → `H(jω) = Y/X` at their frequency: polar, exponential and cartesian form, dB, lead/lag and `Δt`, phasor
+  diagram in the complex plane (phasors as arrows, `H` dashed, `Δφ` as an arc); fundamental for other periodic forms.
+- H(s) → Nyquist plot with phase and gain margin and closed-loop stability, step response with final value,
+  overshoot, rise and settling time, closed loop `T = H/(1 + H)` as a new s-plane.
+
+Derived wishes (open, roughly in order of value per effort):
+- **Root locus** over a gain K for an s-plane (poles of `den + K·num` while K runs), with K readable by dragging along
+  the locus.
+- **Phasor arithmetic and impedances:** add two phasors in the diagram (parallelogram), `Z = R + jωL + 1/(jωC)` typed or
+  from drawn components, current and voltage phasors of a series/parallel circuit, power triangle (P, Q, S, cos φ).
+- **Convolution and correlation** of two signals beside them (`rect ∗ rect = triangle`, discrete `y = x ∗ h`),
+  with the mirrored, shifted operand shown while dragging τ.
+- **Bode markers:** corner frequencies, −3 dB point, phase and gain margin drawn into a Bode pair, asymptotes on demand.
+- **PID and standard blocks:** pick P, PI, PD, PID, PT1, PT2, IT1, dead time (Padé) with sliders; writes `H(s)` and
+  updates Bode, Nyquist and step response beside it.
+- **Lead/lag between curves on the time chart:** drag a measuring bracket between two zero crossings, it shows `Δt`
+  and `Δφ` (the inverse of the phasor view).
+- **Fourier series:** coefficients aₙ, bₙ or cₙ of a periodic signal as stems beside it, partial sums with a slider
+  (Gibbs).
+- **Laplace/z table lookup in the formula box:** the transform of a recognized signal (`e^(−at)·ε(t) ○—● 1/(s + a)`)
+  as a row.
+- **Sampling and aliasing:** x(t) → x[k] with a chosen Ts, the periodic spectrum, reconstruction.
+- **State space:** `ẋ = Ax + Bu` typed as a small matrix, poles = eigenvalues, step response.
+- **Complex numbers on their own:** a point drawn into the complex plane shows `a + jb`, `r∠φ`, `r·e^{jφ}`; conjugate,
+  sum and product of two points with arrows.
+
+Second round, same day ("I often hit the function when I wanted to resize the chart; a drawn sine must ask whether it
+is y or which time range; with two sines it should guess H(jω) or Bode; with three sines show their phase shifts").
+Design in `docs/COORDINATE_SYSTEMS.md`, section 3.10.
+
+Done:
+- First the whole, then the part: the first tap on anything in a chart selects the chart, the second tap on a curve
+  selects that curve; dragging on a curve that is not selected moves the whole chart; the chart's visible handles win
+  over a selected curve's line; hidden handles no longer catch the pen.
+- A drawn wave asks for its kind and then its axis (ωt in π, t in ms at 50 Hz, t in s, without unit; y(x) with x in
+  π); "In Koordinatensystem ▾" offers the same choices.
+- Proposals in the bar (wand icon): two sines → `H(jω) = x₂/x₁` and phasors, three → phasor diagram first, input and
+  response → Bode, one sine → phasor, otherwise the spectrum; s-plane → Bode and step response.
+- Phasor diagram of any number of sines: shifts against the first as arcs, the sum phasor (superposition), a zero
+  sum and the symmetric three-phase system named.
+
+Derived wishes (open):
+- **Units through the transforms:** a time axis `t/ms` gives a spectrum in `f/kHz`, `t/µs` → `f/MHz`; the Bode plot of
+  two signals in Hz of that unit.
+- **Line-to-line voltages:** for three phasors, `U₁₂ = U₁ − U₂` (√3 and +30°) and the star/delta picture on request.
+- **Propose without selecting:** after drawing the second sine of one frequency into a chart, a short offer bubble
+  (like the one after a sketch) with `H(jω)` and `Zeiger`, ignorable.
+- **Drag a phasor:** dragging a phasor tip in the diagram changes amplitude and phase of its sine in the time chart
+  (two-way link), the sum and arcs follow.
+- **Measured point in Bode:** two sines give one point of H(jω); place it into a Bode pair and fit a PT1/PT2 through
+  it on request.
+
+Third round, same evening (screen recording of a user test, findings with timestamps and causes in
+`docs/COORDINATE_SYSTEMS.md`, section 3.11). Next, in this order:
+- **Live link between source and derived charts** (most wanted): a phasor plane, spectrum, Bode plot or s-plane made
+  from a chart follows every change of its source signals (drag, typed formula, new or deleted signal), keeps its
+  own colours and line styles, shows "↔ aus x(t)" and can be frozen; recomputed only on a change of the linked
+  chart, at most every 100 ms while dragging, never during a stroke. Later two-way (drag a phasor, the sine follows).
+- **One look for all charts:** the complex, s-, z- and phasor plane are transparent like signal charts and follow
+  theme and paper (today a white box from the legacy default); grid, numbers, background and hand-drawn are the same
+  "Ansicht" switches for every kind.
+- **No pop-ups:** replace the modal "Achsen & Darstellung" dialog with direct work on the chart (axis ends, tick
+  numbers as inline fields) and the "Ansicht" dropdown that applies at once.
+- **A phasor plane is not an s-plane:** its own role, bar and hint; arrows named "Zeiger X₁" without "Fläche"; an
+  empty phasor plane keeps its role.
+- **Segment rows that fit their words:** measured cell widths instead of a fixed 54 pt; "Nur Achsen" and the number
+  switches agree.
+- **Placement:** results, formula boxes and menus stay in the visible area beside the source, never over another
+  chart; the "ƒ(x) Formeln" tab never covers the bar; the kind menu flips up or scrolls at the screen edge.
+- **Offer for plain ink:** a freehand ink wave gets the chart offer like a snapped one; two crossing strokes become a
+  coordinate system.
+- **Stable areas:** a hatched area keeps the curves it was drawn between when a new curve is drawn into the chart.
+- **Grips on light paper** as outlined icons, not grey blobs; English entries for "x-Achse", "y-Achse", "von",
+  "Spektrum frei".
+
+**Done 2026-12-19** (details in `docs/COORDINATE_SYSTEMS.md`, section 3.12): live links with "↔ x(t) ▾" (show the
+source, unlink), recomputed once per change and in the same undo step as the source change; transparent planes and
+Bode charts; one "Ansicht ▾" with grid, numbers, white background, hand-drawn, axes fields, scales and digit height
+instead of the "Achsen" dialog; the phasor plane as its own kind with named phasors and no "Fläche"; measured segment
+rows; results, formula boxes and tabs placed beside the source inside the view; plain ink waves and an ink axis
+cross (also T or L shaped, with drawn arrowheads) become one chart with its signals; filled areas keep their curves;
+grips drawn on the paper with an accent that stands out; English entries for the new and the four listed texts.
+Still open: a tapped tick number as an inline field, arrowheads drawn as separate strokes, the two-way link (drag a
+phasor, the sine follows).
+
+**Done 2026-12-19, second round** (every scenario played through, `docs/COORDINATE_SYSTEMS.md`, section 3.13): words,
+digits and helper lines written into a chart stay ink; a curve drawn past the arrow grows the axis; names written at
+the arrow tips go with the tips (drag, move, copy, delete) and replace the chart's own names; hand-drawn axes as an L
+in one stroke, with separate arrowheads, ticks (they set the unit), names and numbers become one chart that keeps the
+user's labels; a new coordinate system goes beside the writing, not on it; a tapped tick number becomes a field and
+relabels its axis without moving the drawing. Still open: partly erased signals keep their full range, a "1" just
+below the axis can become an impulse, the two-way phasor link.
+
+**Done 2026-12-19, third round** (`docs/COORDINATE_SYSTEMS.md`, section 3.14): erasing part of a signal shortens it
+or splits it into two signals (combs and sequences lose the erased impulses and stems), so spectrum and formula box
+see what is drawn; a "1" written under the time axis stays a number; dragging a phasor's tip steers its sine
+(amplitude and phase, one undo step); the number field follows its chart, relabels both axes of a complex plane and
+leaves the k of a sequence alone. Still open: hiding the chart's own axis name when a name is written at the tip of
+an inserted chart.
+
+**Done 2026-12-19, fourth round** (`docs/COORDINATE_SYSTEMS.md`, section 3.15): a name written at the tip of an
+inserted chart replaces the chart's own name (one undo step, erasing it brings the name back); the pieces of an
+erased-apart sine are one phasor and follow its tip together, and a spectrum of that signal sees every piece; time
+axes with a unit (`t/ms`) read as time everywhere. From the derived wishes above: units through the transforms
+(`f/kHz`, `ω/(1/ms)`, `Δt = 0,25 ms`), the Laplace/Fourier/z pair of each signal as a formula box row, the
+line-to-line phasors of a balanced three-phase system, the offer of H(jω) and phasors right after drawing a second
+sine (no selecting), and the −3 dB points of a Bode magnitude. Still open from that list: root locus, phasor
+arithmetic and impedances, convolution and correlation, PID blocks, a measuring bracket for Δt on the time chart,
+Fourier series with partial sums, sampling and aliasing, state space, complex numbers as points, phase and gain margin
+drawn into a Bode pair, star/delta picture, a measured point placed in a Bode pair.
+
+**Done 2026-12-19, fifth round** (`docs/COORDINATE_SYSTEMS.md`, section 3.16): the phase and gain margin drawn into
+the Bode pair of an s-plane, the root locus over K (asymptotes, breakaway points, K_krit, the poles for K = 1),
+convolution, cross- and autocorrelation of the signals of a chart (impulses and sequences included, impossible
+integrals not offered), the Fourier series with partial sums S₁ and S₉, coefficients as fractions of π, the general
+term and the line spectrum, and sampling with aliasing (the alias sine through the samples, the sequence x[k]). All
+linked to their source. Edge case fixed on the way: a result chart no longer lands half off a fixed page when there
+is room elsewhere on it. Still open: phasor arithmetic and impedances, PID blocks, a measuring bracket for Δt, state
+space, complex numbers as points, star/delta picture, a measured point placed in a Bode pair, a freely chosen T_s
+and order of the partial sum.
+
+## 2026-12-20 · Coordinate system interaction plan
+
+1. Replay lasso, finger, pen and cancellation around the same chart. Keep a whole graph together without taking
+   surrounding notes. Respect explicit selection, locks and strict enclosure.
+2. Check constants in both directions, including pen lift jitter, against short marks and slopes. Grow fills with
+   unbounded lines, preserve deliberate segments and vertical borders, and check undo and integral values.
+3. Check transform eligibility against actual operands and distinguish exact line spectra from finite windows.
+   Make sampling interval and Fourier order editable without losing the link to the source.
+4. Extend the existing handwriting editor to chart letters, Greek symbols and operators. Check contrast and
+   hierarchy on transparent and opaque plots, including Bode and complex axes.
+5. Follow up with independent model and rendering tests for double integrals, oriented boundaries and 3D surface
+   patches (including spherical coordinates, normals and area elements). Keep these distinct from planar fills.
+
+Implemented in this round (details in section 8 of COORDINATE_SYSTEMS.md): lasso geometry and signal selection,
+finger guard, constant recognition and preset, area refitting and copy references, DC and finite sine spectra,
+Bode input filtering, adjustable sampling interval and partial sum order, handwriting groups and adaptive pen guides.
+Remaining tasks include the 3D work above, a draggable Δt bracket, complex point input, phasor arithmetic and
+impedances, star/delta diagrams, PID blocks, state space and measured Bode points.
+
+## 2026-12-20 · Interactive 3D and remaining signal tasks
+
+Plan and checks in COORDINATE_SYSTEMS.md section 9. Added parameterized teaching models for double, surface,
+spherical and boundary integrals, signed flux and circulation. Added the Δt bracket, complex measurements,
+phasor operations, series RLC and parallel impedances, balanced star/delta vectors, PID and a two-state SISO
+transfer function, grouped Bode measurements, cross-chart Bode, two reconstruction choices, signal sum,
+a sliding convolution product and smaller result placement. General fields and surfaces, physical wiring
+schematics, a controller block editor, higher-dimensional state spaces and fully occupied pages remain open.
+
+## 2026-12-21 · Free functions, drawn bounds and chart stability
+
+1. Extend shared plot expressions to x and y without changing one-variable equations.
+2. Draw an outer boundary, holes or islands in a temporary top view. Check closure, intersections, cancellation
+   and undo. Support rectangles, snap and numeric limits between curves.
+3. Verify signed volume, surface area, flux and circulation against known examples and inspect the example notebook.
+4. Fix the linked-chart crash and stale tint during resize, then replay the s-plane and z-plane interactions.
+
+Implemented in COORDINATE_SYSTEMS.md section 10. Follow-up work includes parametric surfaces, custom vector
+fields and physical stylus checks. The current mesh and integral are bounded numerical approximations.
+
+## 2026-12-21 · Chart interaction audit
+
+1. Check pen proposals with circuit tools enabled and distinguish actual components, free axes and waves.
+   Compare drift, lift hooks and held lines against genuine periodic signals at several zoom levels.
+2. Exercise the full fill lifecycle, including re-marking a face, switching scope, crossing a curve with
+   scratch-out enabled, changing sign, deleting the source, undo and reopening the notebook.
+3. Enter a constant beyond the visible scale. Move from the chart to its formula tab, edit a formula,
+   resize the legend and check the saved size. Make the time measurement directly editable.
+4. Compare the chart across a page boundary, on light and dark paper, with an opaque backing and over images.
+5. Write a one-line formula directly beside the chart and update the graph after a pause. The recognizer supports
+   separate symbols and saved handwriting samples.
+
+## 2026-12-22 · Coordinate systems without pop-ups
+
+The formula window, the footer and the choice boxes of the previous round were replaced after user feedback ("I want to
+draw or write right in there").
+
+1. Formulas are part of the page, in the user's handwriting or in print (`Aa`), and zoom, print and export with it.
+2. One reader for hatching, whether scribbled or drawn as parallel lines. Letters beside a curve stay writing.
+3. One quiet strip at the lower edge for questions. In doubt the stroke stays as drawn.
+4. Numbers step aside for curves, and all lettering stays readable on every paper.
+5. Menus open below the bar in the size of their content, in both views and in small windows.
+
+Shared editor and model changes are documented in COORDINATE_SYSTEMS.md section 11.
+Physical pen checks on each platform, connected handwriting and stacked fractions remain open.
+
+## 2026-12-23 · Handwritten charts and solutions
+
+1. Charts look drawn by hand as a whole: axes, ticks, curves and fills, not only the numbers.
+2. An area and its integral share a color and a letter.
+3. A wave on empty paper offers pictures of the result instead of questions.
+4. Impulses of one color stand in one equation.
+5. Transforms can write the steps of the solution beside the result.
+6. `H(z) = Y/X`, a line of best fit through drawn points and probabilities under a normal density.
+
+Details are in COORDINATE_SYSTEMS.md section 12. Open: steps for typed equations that are no signal form, partial
+fractions of higher order, hypothesis tests with other distributions, and vector fields and surfaces drawn by pen.

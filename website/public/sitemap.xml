@@ -11,6 +11,46 @@
     <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/"/>
   </url>
   <url>
+    <loc>https://kritzl.org/switch</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/switch"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/switch"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/switch</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/switch"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/switch"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/onenote-alternative</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/onenote-alternative"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/onenote-alternative"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/onenote-alternative</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/onenote-alternative"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/onenote-alternative"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/goodnotes-alternative</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/goodnotes-alternative"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/goodnotes-alternative"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/goodnotes-alternative</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/goodnotes-alternative"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/goodnotes-alternative"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/engineering</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/engineering"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/engineering"/>
+  </url>
+  <url>
+    <loc>https://kritzl.org/de/engineering</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/engineering"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/engineering"/>
+  </url>
+  <url>
     <loc>https://kritzl.org/download</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/download"/>
     <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/download"/>
@@ -39,15 +79,5 @@
     <loc>https://kritzl.org/de/about</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/about"/>
     <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/about"/>
-  </url>
-  <url>
-    <loc>https://kritzl.org/issue</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/issue"/>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/issue"/>
-  </url>
-  <url>
-    <loc>https://kritzl.org/de/issue</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kritzl.org/issue"/>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kritzl.org/de/issue"/>
   </url>
 </urlset>

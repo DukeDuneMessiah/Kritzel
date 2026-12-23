@@ -12,9 +12,68 @@ type Point = [f64; 2];
 /// Output signal geometry produced by a 1-click domain transformation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransformedContent {
-    Discrete { stems: Vec<Point>, label: String },
-    Sampled { pts: Vec<Point>, label: String },
+    Discrete {
+        stems: Vec<Point>,
+        label: String,
+    },
+    Sampled {
+        pts: Vec<Point>,
+        label: String,
+    },
     Signals(Vec<Signal>),
+    /// Impulses that make one signal with one equation, `y[k] = δ[k] + 2δ[k−1]`; `name` when it is not the usual one.
+    Impulses {
+        stems: Vec<Point>,
+        name: Option<&'static str>,
+    },
+    /// Several curves with their own look (phasor arrows, a Nyquist curve with its mirror and the point −1).
+    Curves(Vec<Curve>),
+}
+
+/// One computed curve of a result chart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Curve {
+    /// Points in axis units; need not run left to right (Nyquist curves and arrows in the complex plane).
+    pub pts: Vec<Point>,
+    /// The curve's formula in the formula box (`X₁ = 2∠30°`).
+    pub label: String,
+    /// More rows under it in the formula box: a word for the UI to translate (may be empty) and a formula.
+    pub rows: Vec<(String, String)>,
+    /// Where an arrow head shows its direction.
+    pub arrow: signal::ArrowAt,
+    pub dashed: bool,
+    /// The source signal whose color it takes (index into the signals given), else the result color.
+    pub source: Option<usize>,
+    /// The source signal this arrow is the phasor of (index into the signals given): dragging its tip steers that
+    /// signal's amplitude and phase (`phasor::steer`).
+    pub phasor_of: Option<usize>,
+    pub tone: Tone,
+}
+
+/// What a computed curve stands for, so the UI can pick its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// A signal or result (its source's color, else the result color).
+    Signal,
+    /// A derived quantity such as `H = Y/X` (a quiet grey-blue).
+    Neutral,
+    /// A point to stay away from, such as −1 in a Nyquist plot (red).
+    Warning,
+}
+
+impl Curve {
+    pub fn new(pts: Vec<Point>, label: impl Into<String>) -> Self {
+        Curve {
+            pts,
+            label: label.into(),
+            rows: Vec::new(),
+            arrow: signal::ArrowAt::None,
+            dashed: false,
+            source: None,
+            phasor_of: None,
+            tone: Tone::Signal,
+        }
+    }
 }
 
 /// Companion coordinate system and signal(s) produced by a domain transformation.
@@ -24,11 +83,10 @@ pub struct TransformResult {
     pub content: TransformedContent,
 }
 
-/// Recognized diagonal hatching gesture underneath an existing signal curve.
+/// A curve and the range of it that was painted over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HatchMatch {
     pub signal_id: String,
-    pub stroke_ids: Vec<String>,
     /// `None` when the strokes span most of the signal (shade whole signal), `Some((lo, hi))` for a sub-interval.
     pub span: Option<(f64, f64)>,
 }
@@ -119,7 +177,7 @@ fn nice_step(span: f64) -> f64 {
 }
 
 /// A round step for any span (no lower limit, for milliseconds and microvolts).
-fn fine_step(span: f64) -> f64 {
+pub(crate) fn fine_step(span: f64) -> f64 {
     if !span.is_finite() || span <= 0.0 {
         return 1.0;
     }
@@ -139,7 +197,14 @@ fn fine_step(span: f64) -> f64 {
 }
 
 /// An axis around `lo … hi` (always including 0) with a round step of any size.
-fn fine_axis(lo: f64, hi: f64) -> Axis {
+/// The value of a polyline `pts` (ascending x) at `x`, linear between its points; `None` outside it.
+pub(crate) fn value_at(pts: &[Point], x: f64) -> Option<f64> {
+    pts.windows(2)
+        .find(|w| (w[0][0] - x) * (w[1][0] - x) <= 0.0 && w[0][0] != w[1][0])
+        .map(|w| w[0][1] + (x - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][1] - w[0][1]))
+}
+
+pub(crate) fn fine_axis(lo: f64, hi: f64) -> Axis {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
     let span = (hi - lo).max(1e-12);
     let step = fine_step(span);
@@ -224,13 +289,20 @@ fn impulse_chart(stems: Vec<Point>, n: usize) -> TransformResult {
     spec.y = nice_y_axis(min_y, max_y, min_y >= -1e-6);
     spec.x_name = "k".into();
     spec.y_name = "h[k]".into();
-    TransformResult {
-        spec,
-        content: TransformedContent::Discrete {
+    // An answer that ends (all poles at 0) is written out, `h[k] = δ[k] + 2δ[k−1]`.
+    let ends = stems.iter().rev().take_while(|p| p[1].abs() < 1e-9).count();
+    let content = if ends >= 4 && stems.len() - ends <= crate::solution::MOST {
+        TransformedContent::Impulses {
+            stems: stems.into_iter().filter(|p| p[1].abs() > 1e-9).collect(),
+            name: Some("h"),
+        }
+    } else {
+        TransformedContent::Discrete {
             stems,
             label: "h[k]".into(),
-        },
-    }
+        }
+    };
+    TransformResult { spec, content }
 }
 
 // ---------- 2. z-Plane (LTI) → Frequency Response |H(e^{jΩ})| on [-π, π] ----------
@@ -282,6 +354,20 @@ pub fn zplane_to_freq_response(
 
 // ---------- 3. Time Domain → Frequency Spectrum ----------
 
+/// The impulses (place, weight) of continuous signals: single ones and those of a train.
+fn impulse_list(signals: &[(&Shape, Signal)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for (shape, sig) in signals {
+        if sig.form == Form::Dirac {
+            out.push((sig.t0, sig.height));
+        } else if sig.form == Form::Discrete {
+            let stems = crate::impulses::of(shape).unwrap_or_default();
+            out.extend(stems.iter().map(|p| (p[0], p[1])));
+        }
+    }
+    out
+}
+
 fn eval_shape_at(shape: &Shape, sig: &Signal, t: f64) -> f64 {
     match sig.form {
         Form::Equation => signal::equation(shape)
@@ -320,25 +406,33 @@ fn eval_shape_at(shape: &Shape, sig: &Signal, t: f64) -> f64 {
 /// The value of a signal's curve at `t`, or `None` where it has no curve (impulses, sequences, outside a drawn
 /// range or a sampled curve's ends). For areas between curves.
 pub fn curve_value(shape: &Shape, t: f64) -> Option<f64> {
-    let sig = Signal::of(shape)?;
-    match sig.form {
-        Form::Dirac | Form::Discrete => None,
-        Form::Sampled => {
-            let pts = signal::sampled_points(shape);
-            let (lo, hi) = (pts.first()?[0] + sig.t0, pts.last()?[0] + sig.t0);
-            (lo..=hi)
-                .contains(&t)
-                .then(|| eval_shape_at(shape, &sig, t))
+    region_curve(shape, Signal::of(shape)?)(t)
+}
+
+/// Prepare an evaluator once per face. The region tracer probes a curve thousands of times.
+pub(crate) fn region_curve(shape: &Shape, sig: Signal) -> Box<dyn Fn(f64) -> Option<f64>> {
+    let expression = if sig.form == Form::Equation {
+        signal::equation(shape).and_then(crate::plot_expression::Expression::parse)
+    } else {
+        None
+    };
+    let samples = if sig.form == Form::Sampled {
+        signal::sampled_points(shape)
+    } else {
+        Vec::new()
+    };
+    Box::new(move |t| {
+        if sig.from.is_some_and(|a| t < a - 1e-9) || sig.to.is_some_and(|b| t > b + 1e-9) {
+            return None;
         }
-        Form::Equation => Some(eval_shape_at(shape, &sig, t)),
-        _ => {
-            if sig.from.is_some_and(|a| t < a - 1e-9) || sig.to.is_some_and(|b| t > b + 1e-9) {
-                None
-            } else {
-                Some(sig.value(t, true))
-            }
-        }
-    }
+        let v = match sig.form {
+            Form::Dirac | Form::Discrete => return None,
+            Form::Equation => sig.base + expression.as_ref()?.value(t - sig.t0),
+            Form::Sampled => sig.base + value_at(&samples, t - sig.t0)?,
+            _ => sig.value(t, true),
+        };
+        v.is_finite().then_some(v)
+    })
 }
 
 /// Transforms signal(s) in a time-domain chart into their magnitude spectrum:
@@ -356,7 +450,9 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
 
     // Case A: Discrete-time sequence → DTFT on [-π, π]
     let is_discrete = axes.geo().spec.role() == ChartRole::Discrete
-        || parsed.iter().any(|(_, s)| s.form == Form::Discrete);
+        || parsed
+            .iter()
+            .any(|(sh, s)| s.form == Form::Discrete && !crate::impulses::over_time(sh));
     if is_discrete {
         let mut samples: Vec<Point> = Vec::new();
         for &(sh, sig) in &parsed {
@@ -395,46 +491,56 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         }
     }
 
+    // A time axis in ms gives a frequency axis in kHz (user wish 2026-12-18, units through the transforms).
+    let f_name = crate::signal_domain::frequency_name(&axes.geo().spec.x_name, false)
+        .unwrap_or_else(|| "f".into());
+
     // Case B: Single pure periodic sine → exact analytical line spectrum (Dirac impulses at ±f0).
-    if parsed.len() == 1 && parsed[0].1.form == Form::Sine {
+    let s = parsed[0].1;
+    if parsed.len() == 1
+        && s.from.is_none()
+        && s.to.is_none()
+        && s.form == Form::Line
+        && s.height == 0.
+        && s.base != 0.
+    {
+        let mut spec = Spec::signal();
+        spec.x = Axis {
+            min: -2.,
+            max: 2.,
+            step: 1.,
+        };
+        spec.y = nice_y_axis(0., s.base.abs(), true);
+        spec.x_name = f_name;
+        spec.y_name = "|X(f)|".into();
+        return Some(TransformResult {
+            spec,
+            content: TransformedContent::Signals(vec![Signal {
+                form: Form::Dirac,
+                t0: 0.,
+                height: s.base.abs(),
+                base: 0.,
+                width: 1.,
+                period: None,
+                from: None,
+                to: None,
+            }]),
+        });
+    }
+    if parsed.len() == 1
+        && parsed[0].1.form == Form::Sine
+        && parsed[0].1.from.is_none()
+        && parsed[0].1.to.is_none()
+        && parsed[0].1.period.is_some()
+    {
         let s = parsed[0].1;
         let p = s.period.unwrap_or(2.0).max(1e-4);
         let f0 = 1.0 / p;
-        let amp = (s.height.abs() / 2.0).max(0.1);
-        let mut out = vec![
-            Signal {
-                form: Form::Dirac,
-                t0: -f0,
-                width: 1.0,
-                height: amp,
-                base: 0.0,
-                period: None,
-                from: None,
-                to: None,
-            },
-            Signal {
-                form: Form::Dirac,
-                t0: f0,
-                width: 1.0,
-                height: amp,
-                base: 0.0,
-                period: None,
-                from: None,
-                to: None,
-            },
-        ];
+        let amp = s.height.abs() / 2.0;
+        let mut lines = vec![[-f0, amp], [f0, amp]];
         let mut max_y = amp;
         if s.base.abs() > 1e-4 {
-            out.push(Signal {
-                form: Form::Dirac,
-                t0: 0.0,
-                width: 1.0,
-                height: s.base.abs(),
-                base: 0.0,
-                period: None,
-                from: None,
-                to: None,
-            });
+            lines.insert(1, [0.0, s.base.abs()]);
             max_y = max_y.max(s.base.abs());
         }
         let f_lim = (f0 * 2.5).max(2.0).ceil();
@@ -446,21 +552,22 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
                 step: x_step,
             },
             y: nice_y_axis(0.0, max_y, true),
-            grid: 0,
-            transparent: true,
-            x_name: "f".into(),
+            x_name: f_name.clone(),
             y_name: "|X(f)|".into(),
-            ..Spec::default()
+            ..Spec::signal()
         };
         return Some(TransformResult {
             spec,
-            content: TransformedContent::Signals(out),
+            content: TransformedContent::Impulses {
+                stems: lines,
+                name: None,
+            },
         });
     }
 
     // Case C: General continuous Fourier magnitude spectrum |X(f)| via direct Riemann sum + exact Diracs.
     let (x0, x1) = axes.x_range();
-    let span = (x1 - x0).max(1.0);
+    let span = (x1 - x0).max(1e-9);
     const N: usize = 256;
     let dt = span / N as f64;
     let samples: Vec<(f64, f64)> = (0..N)
@@ -470,11 +577,7 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
             (t, y)
         })
         .collect();
-    let diracs: Vec<(f64, f64)> = parsed
-        .iter()
-        .filter(|(_, s)| s.form == Form::Dirac)
-        .map(|(_, s)| (s.t0, s.height))
-        .collect();
+    let diracs = impulse_list(&parsed);
 
     let f_lim = (16.0 / span).clamp(2.0, 6.0).ceil();
     const M: usize = 256;
@@ -504,11 +607,9 @@ pub fn time_to_spectrum(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
             step: nice_step(2.0 * f_lim),
         },
         y: nice_y_axis(0.0, max_y, true),
-        grid: 0,
-        transparent: true,
-        x_name: "f".into(),
+        x_name: f_name,
         y_name: "|X(f)|".into(),
-        ..Spec::default()
+        ..Spec::signal()
     };
     Some(TransformResult {
         spec,
@@ -586,11 +687,7 @@ pub fn spectrum_to_time(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
             (f, y)
         })
         .collect();
-    let diracs: Vec<(f64, f64)> = parsed
-        .iter()
-        .filter(|(_, s)| s.form == Form::Dirac)
-        .map(|(_, s)| (s.t0, s.height))
-        .collect();
+    let diracs = impulse_list(&parsed);
 
     let t_lim = 4.0_f64;
     const NT: usize = 256;
@@ -618,6 +715,9 @@ pub fn spectrum_to_time(shapes: &[&Shape], axes: &Axes) -> Option<TransformResul
         step: 1.0,
     };
     spec.y = nice_y_axis(min_y, max_y, min_y >= -1e-4);
+    if let Some(name) = crate::signal_domain::time_name(&axes.geo().spec.x_name) {
+        spec.x_name = name;
+    }
     Some(TransformResult {
         spec,
         content: TransformedContent::Sampled {
@@ -638,7 +738,7 @@ pub struct BodePair {
     pub approximate: bool,
 }
 
-fn decades(lo: f64, hi: f64) -> (f64, f64) {
+pub(crate) fn decades(lo: f64, hi: f64) -> (f64, f64) {
     let mut a = lo.max(1e-6).log10().floor();
     let mut b = hi.max(lo * 10.0).log10().ceil();
     if b - a < 2.0 {
@@ -652,7 +752,7 @@ fn decades(lo: f64, hi: f64) -> (f64, f64) {
     (a, b)
 }
 
-fn db_axis(values: &[f64]) -> Axis {
+pub(crate) fn db_axis(values: &[f64]) -> Axis {
     let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if !lo.is_finite() || !hi.is_finite() {
@@ -667,7 +767,7 @@ fn db_axis(values: &[f64]) -> Axis {
     Axis { min, max, step }
 }
 
-fn deg_axis(values: &[f64]) -> Axis {
+pub(crate) fn deg_axis(values: &[f64]) -> Axis {
     let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if !lo.is_finite() || !hi.is_finite() {
@@ -687,6 +787,108 @@ fn deg_axis(values: &[f64]) -> Axis {
 }
 
 /// Builds the two charts from `H(jω)` samples `(ω, H)`; phases are unwrapped.
+/// Bode markers (user wish 2026-12-18): the −3 dB points of a magnitude curve (x = log₁₀ ω, y in dB) as rows of
+/// the formula box. A low pass (flat at the low end) has its corner where it has fallen 3 dB, a high pass (flat at
+/// the high end) where it has risen to 3 dB below its end; a band pass (a peak at least 3 dB above both ends) has
+/// two, and its bandwidth. `x_name` gives the symbol (`ω`, `f`, `Ω`). Nothing for a curve without such a point.
+pub fn bode_rows(pts: &[Point], x_name: &str) -> Vec<(String, String)> {
+    let symbol: String = x_name
+        .split(['/', ' ', '['])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ω")
+        .to_owned();
+    if pts.len() < 8 {
+        return Vec::new();
+    }
+    let n = pts.len();
+    let flat = |a: Point, b: Point| (b[1] - a[1]).abs() <= 1.5 * (b[0] - a[0]).abs().max(1e-9);
+    let edge = (n / 20).max(2);
+    let low_flat = flat(pts[0], pts[edge]);
+    let high_flat = flat(pts[n - 1 - edge], pts[n - 1]);
+    // Where the curve crosses `level` between two samples, read on the log axis.
+    let cross = |level: f64, from_left: bool| -> Option<f64> {
+        let pairs: Vec<(Point, Point)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+        let hit = |(a, b): &(Point, Point)| (a[1] - level) * (b[1] - level) <= 0.0 && a[1] != b[1];
+        let (a, b) = if from_left {
+            pairs.iter().find(|p| hit(p))?
+        } else {
+            pairs.iter().rev().find(|p| hit(p))?
+        };
+        let u = (level - a[1]) / (b[1] - a[1]);
+        Some(10f64.powf(a[0] + u * (b[0] - a[0])))
+    };
+    let value = |w: f64| -> String {
+        let digits = if w >= 100.0 {
+            0
+        } else if w >= 10.0 {
+            1
+        } else if w >= 1.0 {
+            2
+        } else {
+            3
+        };
+        let k = 10f64.powi(digits);
+        signal::format_value((w * k).round() / k)
+    };
+    let corner = format!("{symbol}_g");
+    // −3 dB is |H| / √2.
+    let half = 10.0 * 2f64.log10();
+    let peak = pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+    let (first, last) = (pts[0][1], pts[n - 1][1]);
+    if low_flat && last < first - 3.0 && peak <= first + 3.0 {
+        return cross(first - half, true)
+            .map(|w| {
+                vec![(
+                    "Grenzfrequenz (−3 dB)".into(),
+                    format!("{corner} = {}", value(w)),
+                )]
+            })
+            .unwrap_or_default();
+    }
+    if high_flat && first < last - 3.0 && peak <= last + 3.0 {
+        return cross(last - half, false)
+            .map(|w| {
+                vec![(
+                    "Grenzfrequenz (−3 dB)".into(),
+                    format!("{corner} = {}", value(w)),
+                )]
+            })
+            .unwrap_or_default();
+    }
+    if peak >= first + 3.0 && peak >= last + 3.0 {
+        let top = pts.iter().position(|p| p[1] == peak).unwrap_or(0);
+        let (left, right) = (&pts[..=top], &pts[top..]);
+        let level = peak - half;
+        let lo = left
+            .windows(2)
+            .rev()
+            .find(|w| (w[0][1] - level) * (w[1][1] - level) <= 0.0 && w[0][1] != w[1][1])
+            .map(|w| {
+                10f64.powf(w[0][0] + (level - w[0][1]) / (w[1][1] - w[0][1]) * (w[1][0] - w[0][0]))
+            });
+        let hi = right
+            .windows(2)
+            .find(|w| (w[0][1] - level) * (w[1][1] - level) <= 0.0 && w[0][1] != w[1][1])
+            .map(|w| {
+                10f64.powf(w[0][0] + (level - w[0][1]) / (w[1][1] - w[0][1]) * (w[1][0] - w[0][0]))
+            });
+        if let (Some(lo), Some(hi)) = (lo, hi) {
+            return vec![
+                (
+                    "Durchlassbereich (−3 dB)".into(),
+                    format!("{} … {}", value(lo), value(hi)),
+                ),
+                (
+                    "Bandbreite".into(),
+                    format!("Δ{symbol} = {}", value(hi - lo)),
+                ),
+            ];
+        }
+    }
+    Vec::new()
+}
+
 fn bode_pair(
     samples: &[(f64, C)],
     range: (f64, f64),
@@ -758,7 +960,7 @@ fn bode_pair(
     })
 }
 
-fn log_grid(range: (f64, f64), n: usize) -> impl Iterator<Item = f64> {
+pub(crate) fn log_grid(range: (f64, f64), n: usize) -> impl Iterator<Item = f64> {
     (0..=n).map(move |i| 10f64.powf(range.0 + (range.1 - range.0) * i as f64 / n as f64))
 }
 
@@ -950,6 +1152,8 @@ pub fn transfer_bode(input: &Shape, output: &Shape, axes: &Axes) -> Option<BodeP
     char_t.push(span / 4.0);
     let t_max = char_t.iter().copied().fold(0.0_f64, f64::max);
     let t_min = char_t.iter().copied().fold(f64::INFINITY, f64::min);
+    let w_name = crate::signal_domain::frequency_name(&axes.geo().spec.x_name, true)
+        .unwrap_or_else(|| "ω".into());
     let exact = laplace(&x, C(0.0, 1.0)).is_some() && laplace(&y, C(0.0, 1.0)).is_some();
     if exact {
         let range = decades(0.1 / t_max, 30.0 / t_min);
@@ -960,7 +1164,7 @@ pub fn transfer_bode(input: &Shape, output: &Shape, axes: &Axes) -> Option<BodeP
                 (h.0.is_finite() && h.1.is_finite()).then_some((w, h))
             })
             .collect();
-        return bode_pair(&samples, range, "H(jω)", false, "ω");
+        return bode_pair(&samples, range, "H(jω)", false, &w_name);
     }
     // Numerical estimate on the chart's time window.
     const N: usize = 1024;
@@ -1026,7 +1230,7 @@ pub fn transfer_bode(input: &Shape, output: &Shape, axes: &Axes) -> Option<BodeP
         .filter(|(_, xw)| xw.abs() >= peak * 1e-3)
         .map(|(&w, &xw)| (w, transform(&yc, &yd, w).div(xw)))
         .collect();
-    bode_pair(&samples, range, "H(jω)", true, "ω")
+    bode_pair(&samples, range, "H(jω)", true, &w_name)
 }
 
 // ---------- 6. Pen Gesture Recognition ----------
@@ -1051,152 +1255,6 @@ fn stroke_bbox(pts: &[Point]) -> Option<(f64, f64, f64, f64)> {
         b = b.max(y);
     }
     Some((l, t, r, b))
-}
-
-fn is_diagonal_hatch_stroke(pts: &[Point]) -> bool {
-    if pts.len() < 2 {
-        return false;
-    }
-    let first = pts[0];
-    let last = pts[pts.len() - 1];
-    let dx = last[0] - first[0];
-    let dy = last[1] - first[1];
-    let chord = dx.hypot(dy);
-    if !(5.0..=180.0).contains(&chord) {
-        return false;
-    }
-    let path_len: f64 = pts
-        .windows(2)
-        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-        .sum();
-    if path_len > chord * 1.45 {
-        return false;
-    }
-    let angle = dy.abs().atan2(dx.abs()).to_degrees();
-    (18.0..=76.0).contains(&angle)
-}
-
-/// Checks whether a single stroke is a continuous zig-zag hatch scribble (≥3 diagonal reversals).
-fn is_zigzag_hatch(pts: &[Point]) -> bool {
-    if pts.len() < 8 {
-        return false;
-    }
-    let mut reversals = 0usize;
-    let mut prev_dy = 0.0_f64;
-    for w in pts.windows(2) {
-        let dy = w[1][1] - w[0][1];
-        if dy.abs() < 2.0 {
-            continue;
-        }
-        if prev_dy * dy < 0.0 {
-            reversals += 1;
-        }
-        prev_dy = dy;
-    }
-    reversals >= 3
-}
-
-/// Detects when the user draws quick diagonal hatch lines (`///`) or a zig-zag scribble strictly between
-/// an existing signal curve and the x-axis (`y = 0`).
-pub fn recognize_hatch(
-    recent_strokes: &[&Stroke],
-    signals: &[&Shape],
-    axes: &Axes,
-) -> Option<HatchMatch> {
-    let newest = *recent_strokes.last()?;
-    let newest_pts = stroke_points(newest);
-    if newest_pts.len() < 2 {
-        return None;
-    }
-
-    // Collect either a single zig-zag hatch stroke, or the trailing run of 2–6 diagonal hatch strokes.
-    let mut group: Vec<&Stroke> = Vec::new();
-    if is_zigzag_hatch(&newest_pts) {
-        group.push(newest);
-    } else if is_diagonal_hatch_stroke(&newest_pts) {
-        for &st in recent_strokes.iter().rev().take(6) {
-            let pts = stroke_points(st);
-            if !is_diagonal_hatch_stroke(&pts) {
-                break;
-            }
-            if let Some(prev) = group.last() {
-                let prev_pts = stroke_points(prev);
-                let (pl, pt, pr, pb) = stroke_bbox(&prev_pts)?;
-                let (cl, ct, cr, cb) = stroke_bbox(&pts)?;
-                let gap_x = (cl - pr).max(pl - cr).max(0.0);
-                let gap_y = (ct - pb).max(pt - cb).max(0.0);
-                if gap_x.hypot(gap_y) > 48.0 {
-                    break;
-                }
-            }
-            group.push(st);
-        }
-        if group.len() < 2 {
-            return None;
-        }
-    } else {
-        return None;
-    }
-
-    // Compute axis-coordinate midpoints and horizontal span of the hatch strokes.
-    let mut mids: Vec<Point> = Vec::new();
-    let (mut min_t, mut max_t) = (f64::INFINITY, f64::NEG_INFINITY);
-    for &st in &group {
-        let pts = stroke_points(st);
-        let (l, t, r, b) = stroke_bbox(&pts)?;
-        let mid = axes.axis([(l + r) * 0.5, (t + b) * 0.5]);
-        mids.push(mid);
-        for p in pts {
-            let ap = axes.axis(p);
-            min_t = min_t.min(ap[0]);
-            max_t = max_t.max(ap[0]);
-        }
-    }
-    let (x0, x1) = axes.x_range();
-    if max_t < x0 || min_t > x1 {
-        return None;
-    }
-
-    // Match against a signal in this chart whose curve encloses the hatch midpoints between 0 and y(t).
-    let (y0, y1) = axes.y_range();
-    let tol_y = (y1 - y0).abs() * 0.12;
-    for &sh in signals {
-        let Some(sig) = Signal::of(sh) else {
-            continue;
-        };
-        if matches!(sig.form, Form::Dirac | Form::Discrete) {
-            continue;
-        }
-        let all_inside = mids.iter().all(|&[tm, ym]| {
-            let yv = eval_shape_at(sh, &sig, tm);
-            if yv.abs() < 1e-4 {
-                return false;
-            }
-            let lo = yv.min(0.0) - tol_y;
-            let hi = yv.max(0.0) + tol_y;
-            ym >= lo && ym <= hi
-        });
-        if all_inside {
-            let (s_lo, s_hi) = sig.range(axes);
-            let vis_lo = s_lo.max(x0);
-            let vis_hi = s_hi.min(x1);
-            let cover = (max_t - min_t) / (vis_hi - vis_lo).max(1e-6);
-            let span = if cover >= 0.65 {
-                None
-            } else {
-                let step = (axes.step_x() / 2.0).max(0.1);
-                let a = ((min_t / step).round() * step).clamp(vis_lo, vis_hi);
-                let b = ((max_t / step).round() * step).clamp(vis_lo, vis_hi);
-                (b - a > step * 0.25).then_some((a, b))
-            };
-            return Some(HatchMatch {
-                signal_id: sh.id.clone(),
-                stroke_ids: group.iter().map(|s| s.id.clone()).collect(),
-                span,
-            });
-        }
-    }
-    None
 }
 
 /// A highlighter stroke painted over the area between a curve and the time axis (2026-12-17, "colour the area under
@@ -1253,7 +1311,6 @@ pub fn recognize_fill(stroke: &Stroke, signals: &[&Shape], axes: &Axes) -> Optio
     let span = ((b - a) / (vis_hi - vis_lo).max(1e-9) < 0.95).then_some((a, b));
     Some(HatchMatch {
         signal_id: sh.id.clone(),
-        stroke_ids: vec![stroke.id.clone()],
         span,
     })
 }
@@ -1416,6 +1473,31 @@ mod tests {
     use crate::model::Diagram;
     use serde_json::Map;
 
+    /// The −3 dB points of a low pass, a high pass and a band pass, read off their magnitude curves.
+    #[test]
+    fn bode_magnitudes_mark_their_minus_three_db_points() {
+        let rows = |text: &str| {
+            let tf = Transfer::parse(text, 's').unwrap();
+            let bode = s_bode(&tf).unwrap();
+            let TransformedContent::Sampled { pts, .. } = bode.magnitude.content else {
+                panic!("a curve")
+            };
+            bode_rows(&pts, &bode.magnitude.spec.x_name)
+        };
+        // 1/(1 + s): ω = 1, f = 1/2π.
+        assert_eq!(
+            rows("1/(1+s)"),
+            vec![("Grenzfrequenz (−3 dB)".to_owned(), "f_g = 0,159".to_owned())]
+        );
+        assert_eq!(rows("s/(1+s)")[0].1, "f_g = 0,159");
+        // A resonance at ω = 1 with Δω = 0.2: Δf = 0.2/2π.
+        let band = rows("s/(s^2+0.2*s+1)");
+        assert_eq!(band.len(), 2, "{band:?}");
+        assert!(band[1].1.starts_with("Δf = 0,03"), "{band:?}");
+        // A plain gain has no corner.
+        assert!(rows("5").is_empty());
+    }
+
     fn make_axes(spec: Spec) -> Axes {
         let mut s = Map::new();
         spec.write_into(&mut s);
@@ -1477,6 +1559,52 @@ mod tests {
     }
 
     #[test]
+    fn chart_intent_dc_and_windowed_sine_have_different_spectra() {
+        let a = make_axes(Spec::signal());
+        let spectrum = |s: Signal| {
+            time_to_spectrum(&[&s.shape(&a, "s".into(), "BALLPOINT", 0, 1.)], &a)
+                .unwrap()
+                .content
+        };
+        let dc = Signal {
+            form: Form::Line,
+            height: 0.,
+            base: -1.5,
+            from: None,
+            to: None,
+            ..Signal::new(Form::Line, 0., 1.)
+        };
+        let TransformedContent::Signals(lines) = spectrum(dc) else {
+            panic!()
+        };
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].t0, lines[0].height), (0., 1.5));
+        assert!(matches!(
+            spectrum(Signal { to: Some(1.), ..dc }),
+            TransformedContent::Sampled { .. }
+        ));
+        let sine = Signal {
+            form: Form::Sine,
+            height: 0.04,
+            base: 0.,
+            period: Some(2.),
+            ..dc
+        };
+        let TransformedContent::Impulses { stems, .. } = spectrum(sine) else {
+            panic!()
+        };
+        assert_eq!(stems[0][1], 0.02);
+        assert!(matches!(
+            spectrum(Signal {
+                from: Some(0.),
+                to: Some(1.),
+                ..sine
+            }),
+            TransformedContent::Sampled { .. }
+        ));
+    }
+
+    #[test]
     fn sine_transforms_to_exact_dirac_spectrum_and_back_to_cosine() {
         let axes = make_axes(Spec::signal());
         let sine = Signal {
@@ -1491,23 +1619,22 @@ mod tests {
         };
         let shape = sine.shape(&axes, "s1".into(), "BALLPOINT", 0, 2.0);
         let spec_res = time_to_spectrum(&[&shape], &axes).unwrap();
-        let TransformedContent::Signals(diracs) = spec_res.content else {
+        let TransformedContent::Impulses { stems, .. } = spec_res.content else {
             panic!("expected Dirac line spectrum");
         };
-        assert_eq!(diracs.len(), 2);
-        assert!((diracs[0].t0 - (-0.5)).abs() < 1e-6);
-        assert!((diracs[1].t0 - 0.5).abs() < 1e-6);
-        assert!((diracs[0].height - 1.0).abs() < 1e-6);
+        assert_eq!(stems, [[-0.5, 1.0], [0.5, 1.0]]);
 
         // Inverse transform of those two Dirac impulses returns 2·cos(π·t) (peak = 2 at t = 0).
         let freq_axes = make_axes(spec_res.spec);
-        let d_shapes: Vec<Shape> = diracs
-            .iter()
-            .enumerate()
-            .map(|(i, s)| s.shape(&freq_axes, format!("d{i}"), "BALLPOINT", 0, 2.0))
-            .collect();
-        let refs: Vec<&Shape> = d_shapes.iter().collect();
-        let time_res = spectrum_to_time(&refs, &freq_axes).unwrap();
+        let mut lines = Signal::new(Form::Discrete, 0.0, 1.0).shape(
+            &freq_axes,
+            "d".into(),
+            "BALLPOINT",
+            0,
+            2.0,
+        );
+        crate::impulses::set(&mut lines, &freq_axes, &stems);
+        let time_res = spectrum_to_time(&[&lines], &freq_axes).unwrap();
         let TransformedContent::Sampled { pts, .. } = time_res.content else {
             panic!("expected sampled time waveform");
         };
@@ -1520,27 +1647,6 @@ mod tests {
             "t=0 value was {}",
             at_zero[1]
         );
-    }
-
-    #[test]
-    fn hatch_gesture_recognizes_diagonal_strokes_under_rect() {
-        let axes = make_axes(Spec::signal());
-        let rect = Signal {
-            form: Form::Rect,
-            t0: 1.0,
-            width: 3.0,
-            height: 1.5,
-            base: 0.0,
-            period: None,
-            from: None,
-            to: None,
-        };
-        let shape = rect.shape(&axes, "r1".into(), "BALLPOINT", 0, 2.0);
-        let s1 = mk_stroke("h1", &[axes.page([1.4, 0.2]), axes.page([1.9, 1.0])]);
-        let s2 = mk_stroke("h2", &[axes.page([2.2, 0.2]), axes.page([2.7, 1.0])]);
-        let hit = recognize_hatch(&[&s1, &s2], &[&shape], &axes).unwrap();
-        assert_eq!(hit.signal_id, "r1");
-        assert_eq!(hit.stroke_ids.len(), 2);
     }
 
     #[test]

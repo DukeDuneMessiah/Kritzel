@@ -452,6 +452,19 @@ fn flatten(coverage: &Mesh, feather: f32) -> Option<Mesh> {
     Some(mesh)
 }
 
+/// A filled area from finished triangles, opaque with the soft edge of the ink.
+pub fn soft_fill(positions: Vec<[f32; 2]>, indices: Vec<u32>, feather: f32) -> Mesh {
+    let mut mesh = Mesh {
+        opacities: vec![1.0; positions.len()],
+        positions,
+        indices,
+    };
+    if feather > 0.0 {
+        add_feather(&mut mesh, feather);
+    }
+    mesh
+}
+
 /// Soft edge: every outer edge (used by only one triangle) gets a strip outward,
 /// fully opaque inside, transparent outside.
 pub(crate) fn add_feather(mesh: &mut Mesh, feather: f32) {

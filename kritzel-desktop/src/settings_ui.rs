@@ -298,7 +298,7 @@ impl App {
                 editor.begin_digit_recording();
                 self.settings_open = false;
             } else {
-                self.toast("Öffne zuerst ein Heft, um eigene Ziffern aufzunehmen.");
+                self.toast("Öffne zuerst ein Heft, um eigene Zeichen aufzunehmen.");
             }
         }
         if let Some(editor) = &mut self.editor {
@@ -2594,7 +2594,7 @@ fn render_section(
                 c.switch(
                     &mut s.chart_suggestions,
                     "Koordinatensystem vorschlagen",
-                    Some("Nach Sinus, Rechtecksignal oder Achsenkreuz zwei Sekunden lang eine Umwandlung anbieten."),
+                    Some("Nach Sinus, Rechtecksignal oder Achsenkreuz vier Sekunden lang eine Umwandlung anbieten."),
                 );
                 c.switch(
                     &mut s.angle_suggestions,
@@ -2604,7 +2604,12 @@ fn render_section(
                 c.switch(
                     &mut s.chart_formulas,
                     "Formeln automatisch zeigen",
-                    Some("Eine ausgemalte Fläche zeigt ihr Integral in der Formelbox, ein Diagramm sein ƒ(x)-Schild. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste."),
+                    Some("Kurven und ausgemalte Flächen schreiben ihre Formel neben das Diagramm. Aus: nur zeichnen, Formeln über ƒ(x) in der Leiste."),
+                );
+                c.switch(
+                    &mut s.chart_print,
+                    "Diagramme in Druckschrift",
+                    Some("Zahlen und Formeln neuer Diagramme stehen in Druckschrift statt in Handschrift. Jedes Diagramm lässt sich mit „Aa“ in der Leiste umschalten."),
                 );
             });
             let mut open_digit_rec = false;
@@ -2612,11 +2617,11 @@ fn render_section(
                 let has_own = !s.glyph_json.trim().is_empty() && s.glyph_json.trim() != "{}";
                 let mut clear_own = false;
                 c.row(
-                    "Eigene Ziffern für Achsen",
+                    "Handschrift für Achsen und Formeln",
                     Some(if has_own {
-                        "Eigene Ziffern sind gespeichert. Alle Achsen verwenden deine Handschrift."
+                        "Deine Zeichen sind gespeichert. Du kannst jedes einzeln ersetzen."
                     } else {
-                        "Einmalig deine eigenen Ziffern schreiben, sonst wird die eingebaute Handschrift genutzt."
+                        "Ziffern, Buchstaben und mathematische Zeichen selbst schreiben."
                     }),
                     |ui| {
                         ui.horizontal(|ui| {
@@ -2638,8 +2643,7 @@ fn render_section(
                             {
                                 open_digit_rec = true;
                             }
-                            if has_own
-                                && crate::widgets::chip(ui, th, false, "Standard").clicked()
+                            if has_own && crate::widgets::chip(ui, th, false, "Standard").clicked()
                             {
                                 clear_own = true;
                             }
@@ -2919,7 +2923,8 @@ fn render_section(
                 if export {
                     match s.export_looks() {
                         Ok(json) => {
-                            look_export = Some(("Stiftlooks.kritzel-pens".to_string(), json))
+                            look_export =
+                                Some((crate::i18n::t("Stiftlooks.kritzel-pens").to_string(), json))
                         }
                         Err(error) => look_error = Some(error),
                     }
@@ -3118,8 +3123,10 @@ fn render_section(
             if export {
                 match s.export_json() {
                     Ok(json) => {
-                        result.export_settings =
-                            Some(("Kritzel-Einstellungen.kritzel-settings".to_string(), json));
+                        result.export_settings = Some((
+                            crate::i18n::t("Kritzel-Einstellungen.kritzel-settings").to_string(),
+                            json,
+                        ));
                     }
                     Err(error) => result.error = Some(error),
                 }

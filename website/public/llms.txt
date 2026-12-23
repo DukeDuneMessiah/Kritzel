@@ -1,0 +1,37 @@
+# Kritzl
+
+> Kritzl (formerly known as Kritzel) is a free, open-source handwritten note-taking app for Windows, Linux
+> (Wayland and X11) and Android tablets, written in Rust and made by students. It is an alternative to
+> OneNote and Goodnotes with importers for both, PDF annotation, an endless canvas, and tools for
+> engineering and mathematics: hand-drawn plots with formulas, integrals, transforms and Bode diagrams.
+
+No account or subscription. Notebooks are files in a folder the user chooses. The app, its file names and
+the source repository still use the former spelling "Kritzel" while the rename is in progress.
+
+## Pages
+
+- [Kritzl](https://kritzl.org/index.md): Free, open-source handwritten notes for Linux, Windows and Android tablets. Import from OneNote and Goodnotes, write on PDFs, plot and calculate from your sketches. Formerly Kritzel.
+- [Switch to Kritzl](https://kritzl.org/switch.md): Move your handwritten notes to Kritzl: import OneNote sections and notebooks, Goodnotes files, Xournal++, Excalidraw and annotated PDFs. Handwriting stays editable, your originals stay untouched.
+- [OneNote alternative](https://kritzl.org/onenote-alternative.md): Kritzl is a free, open-source OneNote alternative for Linux, Windows and Android tablets. Import .one sections and whole notebooks, keep handwriting editable and your notes in your own files.
+- [Goodnotes alternative](https://kritzl.org/goodnotes-alternative.md): Kritzl is a free, open-source Goodnotes alternative for Linux, Windows and Android tablets. Open .goodnotes notebooks, keep handwriting editable, annotate PDFs and study with tape.
+- [Engineering and math](https://kritzl.org/engineering.md): Handwritten notes for engineering, math and science students: plots from your sketch, integrals, Fourier, Laplace and z-transforms, Bode plots, tidy handwritten math and PDF problem sets. Free and open source.
+- [Download](https://kritzl.org/download.md): Download Kritzl (formerly Kritzel), the free handwriting app, for Windows 10 and 11, Linux (AppImage, Flatpak, AUR) and Android tablets.
+- [Guide](https://kritzl.org/docs.md): How to use Kritzl, explained simply: notebooks, pens, PDFs, the endless canvas, math mode, studying, sync with Nextcloud or OneDrive, and importing from OneNote and Goodnotes.
+- [About](https://kritzl.org/about.md): Why Kritzl exists: a good, reliable note app that belongs to its users, free, open source and open to every format. And how it came to be.
+
+## Seiten auf Deutsch
+
+- [Kritzl – Notizen von Hand](https://kritzl.org/de/index.md): Freie, quelloffene Handschrift-Notizen für Linux, Windows und Android-Tablets. Import aus OneNote und Goodnotes, auf PDFs schreiben, aus Skizzen plotten und rechnen. Früher Kritzel.
+- [Zu Kritzl wechseln](https://kritzl.org/de/switch.md): Nimm deine handschriftlichen Notizen mit zu Kritzl: Import von OneNote-Abschnitten und Notizbüchern, Goodnotes-Dateien, Xournal++, Excalidraw und kommentierten PDFs. Die Handschrift bleibt bearbeitbar, die Originale bleiben unberührt.
+- [OneNote-Alternative](https://kritzl.org/de/onenote-alternative.md): Kritzl ist eine freie, quelloffene OneNote-Alternative für Linux, Windows und Android-Tablets. Importiere .one-Abschnitte und ganze Notizbücher, die Handschrift bleibt bearbeitbar, deine Notizen bleiben deine Dateien.
+- [Goodnotes-Alternative](https://kritzl.org/de/goodnotes-alternative.md): Kritzl ist eine freie, quelloffene Goodnotes-Alternative für Linux, Windows und Android-Tablets. Öffne .goodnotes-Hefte, die Handschrift bleibt bearbeitbar, dazu PDF-Notizen und Lernen mit Abdeckband.
+- [Technik und Mathe](https://kritzl.org/de/engineering.md): Handschriftliche Notizen für Ingenieur-, Mathe- und Naturwissenschaftsstudium: Plots aus der Skizze, Integrale, Fourier-, Laplace- und z-Transformation, Bode-Diagramme, saubere Mathematik und Übungsblätter als PDF. Frei und quelloffen.
+- [Download](https://kritzl.org/de/download.md): Lade Kritzl (früher Kritzel), die freie Handschrift-App, für Windows 10 und 11, Linux (AppImage, Flatpak, AUR) und Android-Tablets herunter.
+- [Anleitung](https://kritzl.org/de/docs.md): So funktioniert Kritzl, einfach erklärt: Hefte, Stifte, PDFs, Endlosfläche, Mathe-Modus, Lernen, Abgleich mit Nextcloud oder OneDrive und Import aus OneNote und Goodnotes.
+- [Über Kritzl](https://kritzl.org/de/about.md): Warum es Kritzl gibt: eine gute, zuverlässige Notiz-App, die ihren Nutzerinnen und Nutzern gehört, frei, quelloffen und offen für jedes Format. Und wie sie entstanden ist.
+
+## Project
+
+- [Source code and README](https://github.com/DukeDuneMessiah/Kritzel)
+- [Releases and downloads](https://github.com/DukeDuneMessiah/Kritzel/releases)
+- [Everything in one file](https://kritzl.org/llms-full.txt): all English pages

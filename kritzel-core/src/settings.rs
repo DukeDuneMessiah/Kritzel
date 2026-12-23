@@ -152,6 +152,9 @@ pub struct Settings {
     /// with its integral, a chart in focus shows its "ƒ(x)" tab. Off: just drawing, formulas only on request.
     #[serde(rename = "chartFormulas")]
     pub chart_formulas: bool,
+    /// New coordinate systems are lettered in print instead of handwriting; follows the "Aa" switch of a chart.
+    #[serde(rename = "chartPrint")]
+    pub chart_print: bool,
     /// Scribble back-and-forth over ink or shapes to erase them (GitHub #2(3)).
     #[serde(rename = "scribbleErase")]
     pub scribble_erase: bool,
@@ -639,6 +642,7 @@ impl Default for Settings {
             chart_suggestions: true,
             angle_suggestions: true,
             chart_formulas: true,
+            chart_print: false,
             scribble_erase: false,
             scribble_erase_turns: crate::scribble_erase::DEFAULT_TURNS,
             math_mode: false,

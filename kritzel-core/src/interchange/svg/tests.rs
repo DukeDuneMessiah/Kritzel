@@ -149,3 +149,21 @@ fn a_bucket_fill_keeps_its_hole() {
         2
     );
 }
+
+#[test]
+fn the_unit_circle_of_a_chart_stays_dashed() {
+    let mut file = notebook();
+    let page = file.pages.get_mut("a").unwrap();
+    let svg = |file: &KritzelFile| {
+        let exported = SVG.export(file, &ExportOptions::default()).unwrap();
+        String::from_utf8(exported.files[0].bytes.clone()).unwrap()
+    };
+    let stroke = r#"[{"t":"s","id":"c","pen":"BALLPOINT","c":-16777216,"w":1,
+        "p":[0,0,0.5,30,10,0.9,60,0,0.5],"d":1}]"#;
+    page.elements = serde_json::from_str(stroke).unwrap();
+    let dashed = svg(&file).matches("stroke-dasharray").count();
+    let page = file.pages.get_mut("a").unwrap();
+    page.elements = serde_json::from_str(&stroke.replace(",\"d\":1", "")).unwrap();
+    let solid = svg(&file).matches("stroke-dasharray").count();
+    assert_eq!(dashed, solid + 1);
+}

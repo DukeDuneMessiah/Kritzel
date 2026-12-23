@@ -8,6 +8,7 @@ drive the real app (pen strokes, clicks, typing) and save every frame through th
 tools/readme/record.sh          # record all scenes and build docs/media/
 tools/readme/record.sh math     # only one scene (test name readme_media_math)
 tools/readme/make_media.sh      # only rebuild the GIFs from target/readme-media/
+tools/readme/make_media.sh chart-area   # only this GIF
 ```
 
 Needs a GPU adapter for wgpu (also a software one) and ImageMagick 7 (`magick`).
@@ -22,7 +23,13 @@ Needs a GPU adapter for wgpu (also a software one) and ImageMagick 7 (`magick`).
 
 The recorder `Rec` (same file) has the building blocks for new scenes: `settle` (render frames until the app is
 still), `hold` (show the current frame for a while), `stroke` (pen stroke in page points), `mouse_drag`, `click`,
-`crossfade` (to another frame) and `caption` (pill at the bottom). Settings per scene through `app_with`.
+`crossfade` (to another frame) and `caption` (pill at the bottom). `press` finds a button by its text, shows a ring there
+and clicks it. `low` puts the caption close to the lower edge, for scenes that hide the page and zoom pills. Settings per
+scene through `app_with`.
+
+The scenes about coordinate systems (`chart-sketch`, `chart-area`, `chart-ztransform`, `chart-spectrum`, `chart-fit`) are in
+`editor_readme_media/charts.rs`. They draw in the units of the axes (`line`, `scribble`, `drag`) with a slightly unsteady
+hand and move the sheet with `glide`.
 
 ## Rules (privacy and looks)
 

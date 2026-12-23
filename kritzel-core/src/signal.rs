@@ -179,6 +179,11 @@ pub struct Signal {
     pub to: Option<f64>,
 }
 
+/// How near to a jump a computed time counts as the jump itself.
+fn jump_tolerance(t: f64, length: f64) -> f64 {
+    1e-10 * (1.0 + t.abs() + length.abs())
+}
+
 impl Signal {
     /// A signal of `form` with plain values for an axis with this step: one step wide, one high, at `t0`.
     pub fn new(form: Form, t0: f64, step: f64) -> Self {
@@ -204,6 +209,57 @@ impl Signal {
             signal.width = step;
         }
         signal
+    }
+
+    /// Keep the existing x range and frame. Expand only the necessary side
+    /// of the value axis and thin the ticks for a large change in magnitude.
+    pub fn include_level(spec: &mut crate::diagram::Spec, level: f64) {
+        let y = &mut spec.y;
+        if !level.is_finite() || (y.min..=y.max).contains(&level) {
+            return;
+        }
+        let span = y.max.max(level) - y.min.min(level);
+        let step = crate::signal_transform::fine_step(span).max(y.step);
+        if level > y.max {
+            y.max = (level / step + 0.15).ceil() * step;
+        }
+        if level < y.min {
+            y.min = (level / step - 0.15).floor() * step;
+        }
+        y.step = step;
+    }
+
+    /// Makes room for a typed formula: a curve that leaves the values a little is shown whole, one that lies outside
+    /// altogether comes into view. One that shoots far off (a steep line, a square) stays cut at the frame instead of
+    /// flattening everything else.
+    pub fn include_formula(spec: &mut crate::diagram::Spec, source: &str) {
+        let Some(expr) = crate::plot_expression::Expression::parse(source) else {
+            return;
+        };
+        let (a, b) = (spec.x.min, spec.x.max);
+        if spec.x_log || spec.y_log || b.is_nan() || a.is_nan() || b <= a {
+            return;
+        }
+        let (mut lo, mut hi, mut seen) = (f64::INFINITY, f64::NEG_INFINITY, false);
+        for i in 0..=512 {
+            let v = expr.value(a + (b - a) * f64::from(i) / 512.);
+            if v.is_finite() {
+                (lo, hi) = (lo.min(v), hi.max(v));
+                seen |= (spec.y.min..=spec.y.max).contains(&v);
+            }
+        }
+        if hi < lo || lo.abs().max(hi.abs()) > 1e9 {
+            return;
+        }
+        let mut next = spec.clone();
+        for v in [lo, hi] {
+            // A curve sampled at its peak: 1,4999 is 1,5.
+            Self::include_level(&mut next, (v * 1e3).round() / 1e3);
+        }
+        let span = |s: &crate::diagram::Spec| s.y.max - s.y.min;
+        if !seen || span(&next) <= 2.5 * span(spec) {
+            spec.y = next.y;
+        }
     }
 
     /// The numbers of a signal shape.
@@ -249,6 +305,24 @@ impl Signal {
             o.insert("to".into(), json!(r(v)));
         }
         shape.extra.insert(KEY.into(), Value::Object(o));
+    }
+
+    /// The same signal apart from its drawn range: the pieces one signal falls into when a stretch of it is erased
+    /// (`settle_cut`). They count as one signal where only the model matters (one phasor, steered together). Not for
+    /// forms whose numbers live elsewhere (equations, sequences, sampled curves).
+    pub fn same_model(&self, other: &Signal) -> bool {
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0);
+        !matches!(self.form, Form::Equation | Form::Discrete | Form::Sampled)
+            && self.form == other.form
+            && close(self.t0, other.t0)
+            && close(self.width, other.width)
+            && close(self.height, other.height)
+            && close(self.base, other.base)
+            && match (self.period, other.period) {
+                (Some(a), Some(b)) => close(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 
     /// Repairs impossible numbers (zero widths, a period shorter than its pulse, a periodic form without period).
@@ -315,13 +389,18 @@ impl Signal {
         match self.period {
             Some(p) if p > 0.0 => {
                 let u = u.rem_euclid(p);
-                // Exactly at a start the left limit belongs to the end of the period before.
-                if !right && u.abs() < 1e-12 {
-                    p
-                } else {
+                // At a start the right limit is the new period, the left one the end of the period before. A start
+                // is computed too (t0 + k·p): without the tolerance rounding puts it on the wrong side, and the
+                // edge of a pulse becomes a ramp.
+                if u.min(p - u) > jump_tolerance(t, p) {
                     u
+                } else if right {
+                    0.0
+                } else {
+                    p
                 }
             }
+            _ if u.abs() <= jump_tolerance(t, self.width) => 0.0,
             _ => u,
         }
     }
@@ -340,6 +419,11 @@ impl Signal {
                 }
             }
             Form::Rect => {
+                let u = if (u - w).abs() <= jump_tolerance(t, w) {
+                    w
+                } else {
+                    u
+                };
                 let inside = if right {
                     u >= 0.0 && u < w
                 } else {
@@ -385,7 +469,7 @@ impl Signal {
     }
 
     /// Times inside `(lo, hi)` where the line bends or jumps.
-    fn knots(&self, lo: f64, hi: f64) -> Vec<f64> {
+    pub(crate) fn knots(&self, lo: f64, hi: f64) -> Vec<f64> {
         let w = self.width;
         let offsets: &[f64] = match self.form {
             Form::Step | Form::Ramp | Form::Exp | Form::Saw | Form::Dirac => &[0.0],
@@ -594,9 +678,15 @@ impl Signal {
         }
         shape.extra.insert("expr".into(), source.trim().into());
         eq.store(shape);
+        crate::typed_signal::forget(shape);
         store_points(shape, points, breaks);
         update_shade_base(shape, axes);
         true
+    }
+
+    /// Whether anything of the signal lies inside these axes.
+    pub fn shows(&self, axes: &Axes) -> bool {
+        !self.geometry(axes, None).0.is_empty()
     }
 
     /// Creates or replaces a discrete-time stem sequence `h[k]` / `x[k]`.
@@ -672,14 +762,24 @@ impl Signal {
 
     /// Stores the numbers and redraws the shape's line on these axes.
     pub fn apply(&self, shape: &mut Shape, axes: &Axes) {
-        self.store(shape);
-        let (mut points, breaks) = self.geometry(axes, Some(shape));
+        let mut settled = *self;
+        crate::impulses::settle(shape, &mut settled, axes);
+        settled.store(shape);
+        let (mut points, breaks) = settled.geometry(axes, Some(shape));
         if points.is_empty() {
             // Keep an anchor for chart membership so expanding a previously clipped chart restores the graph.
             points.extend(axes.page([axes.x_range().0, axes.y_range().0]));
         }
+        if settled.form == Form::Discrete {
+            let [dx, dy] = crate::impulses::beside(shape, axes);
+            for p in points.as_chunks_mut::<2>().0 {
+                p[0] += dx;
+                p[1] += dy;
+            }
+        }
         store_points(shape, points, breaks);
         update_shade_base(shape, axes);
+        crate::hand_line::Hand::store(shape, axes);
     }
 
     /// The start of the repetition the handles sit on: `t0` while it lies in the range, else the first in it.
@@ -1059,6 +1159,7 @@ impl Signal {
                 s.from = None;
                 s.to = None;
             }
+            Role::Stem(_) => {}
             Role::Start => {
                 let end = self.to.unwrap_or(f64::INFINITY);
                 s.from = Some(gt.min(end - ux));
@@ -1227,8 +1328,20 @@ impl Signal {
     /// Clean mathematical formula for display (e.g. `2·sin(π·t)`, `rect((t − 1)/2)`).
     pub fn formula(&self, var: &str) -> String {
         let v = if var.is_empty() { "t" } else { var };
+        // Over an angle the numbers are multiples of π.
+        let angle = matches!(v, "ωt" | "Ω");
         let num = |x: f64| -> String {
-            let s = format!("{x:.2}");
+            let twelfths = x * 12.0 / std::f64::consts::PI;
+            if angle && twelfths.abs() > 0.5 && (twelfths - twelfths.round()).abs() < 1e-6 {
+                return crate::diagram::format_pi(x, 1.0).replace('-', "−");
+            }
+            // The middle of a pulse lies halfway between two steps of its edges: 0.625, not 0.62.
+            let eighths = (x * 8.0 - (x * 8.0).round()).abs() < 1e-6;
+            let s = if eighths {
+                format!("{x:.3}")
+            } else {
+                format!("{x:.2}")
+            };
             let s = s.trim_end_matches('0').trim_end_matches('.');
             if s == "-0" {
                 "0".into()
@@ -1261,25 +1374,52 @@ impl Signal {
                 format!("{} + {term}", num(base))
             }
         };
+        // A repeated pulse says how often: without it a train read like a single pulse.
+        let repeated = |text: String| match self.period {
+            Some(p) => format!("{text},  T = {}", num(p)),
+            None => text,
+        };
         match self.form {
             Form::Sine => {
                 let p = self.period.unwrap_or(2.0).max(1e-6);
                 // Detect cosine alignment: sin(2π(t - t0)/T) = ±cos(2π(t)/T) when t0 ≈ ±T/4 (mod T).
                 let rem = (self.t0 / p).rem_euclid(1.0);
-                let (fn_name, amp, shift) = if (rem - 0.75).abs() < 0.04 {
+                let (fn_name, amp, shift) = if (rem - 0.75).abs() < 1e-7 {
                     ("cos", self.height, 0.0)
-                } else if (rem - 0.25).abs() < 0.04 {
+                } else if (rem - 0.25).abs() < 1e-7 {
                     ("cos", -self.height, 0.0)
-                } else if (rem - 0.5).abs() < 0.04 {
+                } else if (rem - 0.5).abs() < 1e-7 {
                     ("sin", -self.height, 0.0)
-                } else if rem < 0.04 || rem > 0.96 {
+                } else if !(1e-7..=1.0 - 1e-7).contains(&rem) {
                     ("sin", self.height, 0.0)
                 } else {
                     ("sin", self.height, self.t0)
                 };
                 let arg_t = shifted(shift);
                 let two_over_p = 2.0 / p;
-                let arg = if (two_over_p - 1.0).abs() < 1e-3 {
+                let omega = std::f64::consts::PI * two_over_p;
+                let arg = if omega > 0.9 && (omega - omega.round()).abs() < 1e-5 {
+                    // A whole number of periods in 2π: sin(x), cos(3x − π/2).
+                    let factor = match omega.round() as i64 {
+                        1 => String::new(),
+                        n if v == "ωt" => format!("{n}·"),
+                        n => n.to_string(),
+                    };
+                    let phase = (-omega.round() * shift + std::f64::consts::PI)
+                        .rem_euclid(std::f64::consts::TAU)
+                        - std::f64::consts::PI;
+                    let twelfths = phase * 12.0 / std::f64::consts::PI;
+                    let size = if (twelfths - twelfths.round()).abs() < 1e-6 {
+                        crate::diagram::format_pi(phase.abs(), 1.0)
+                    } else {
+                        num(phase.abs())
+                    };
+                    match phase {
+                        p if p.abs() < 1e-4 => format!("{factor}{v}"),
+                        p if p < 0.0 => format!("{factor}{v} − {size}"),
+                        _ => format!("{factor}{v} + {size}"),
+                    }
+                } else if (two_over_p - 1.0).abs() < 1e-3 {
                     format!("π·{arg_t}")
                 } else if (two_over_p - two_over_p.round()).abs() < 1e-3
                     && two_over_p.round() >= 2.0
@@ -1305,7 +1445,11 @@ impl Signal {
                 } else {
                     format!("{}/{}", shifted(mid), num(self.width))
                 };
-                with_amp_base(format!("rect({inner})"), self.height, self.base)
+                repeated(with_amp_base(
+                    format!("rect({inner})"),
+                    self.height,
+                    self.base,
+                ))
             }
             Form::Triangle => {
                 let mid = self.t0 + self.width / 2.0;
@@ -1321,7 +1465,11 @@ impl Signal {
                 } else {
                     format!("{}/{}", shifted(mid), num(half))
                 };
-                with_amp_base(format!("tri({inner})"), self.height, self.base)
+                repeated(with_amp_base(
+                    format!("tri({inner})"),
+                    self.height,
+                    self.base,
+                ))
             }
             Form::Dirac => {
                 let inner = if self.t0.abs() < 1e-4 {
@@ -1331,7 +1479,7 @@ impl Signal {
                 } else {
                     format!("{v} + {}", num(-self.t0))
                 };
-                with_amp_base(format!("δ({inner})"), self.height, self.base)
+                repeated(with_amp_base(format!("δ({inner})"), self.height, self.base))
             }
             Form::Step => {
                 let inner = if self.t0.abs() < 1e-4 {
@@ -1341,7 +1489,7 @@ impl Signal {
                 } else {
                     format!("{v} + {}", num(-self.t0))
                 };
-                with_amp_base(format!("u({inner})"), self.height, self.base)
+                with_amp_base(format!("ε({inner})"), self.height, self.base)
             }
             Form::Ramp => {
                 let slope = self.height / self.width.max(1e-6);
@@ -1389,7 +1537,14 @@ impl Signal {
                 } else {
                     format!("−{}/{}", shifted(self.t0), num(self.width))
                 };
-                with_amp_base(format!("e^({arg})"), self.height, self.base)
+                // Switched on at its start; before that there is nothing.
+                let on = shifted(self.t0);
+                let on = if on.starts_with('(') {
+                    on
+                } else {
+                    format!("({on})")
+                };
+                with_amp_base(format!("e^({arg})·ε{on}"), self.height, self.base)
             }
             Form::Saw => {
                 let p = self.period.unwrap_or(2.0);
@@ -1430,20 +1585,26 @@ impl Signal {
             Form::Sine => {
                 let p = self.period.unwrap_or(2.0).max(1e-6);
                 let rem = (self.t0 / p).rem_euclid(1.0);
-                let (fn_name, amp, sh) = if (rem - 0.75).abs() < 0.04 {
+                let (fn_name, amp, sh) = if (rem - 0.75).abs() < 1e-7 {
                     ("cos", self.height, 0.0)
-                } else if (rem - 0.25).abs() < 0.04 {
+                } else if (rem - 0.25).abs() < 1e-7 {
                     ("cos", -self.height, 0.0)
-                } else if (rem - 0.5).abs() < 0.04 {
+                } else if (rem - 0.5).abs() < 1e-7 {
                     ("sin", -self.height, 0.0)
-                } else if rem < 0.04 || rem > 0.96 {
+                } else if !(1e-7..=1.0 - 1e-7).contains(&rem) {
                     ("sin", self.height, 0.0)
                 } else {
                     ("sin", self.height, self.t0)
                 };
                 let arg_t = shift(sh);
                 let two_over_p = 2.0 / p;
-                let arg = if (two_over_p - 1.0).abs() < 1e-3 {
+                let omega = std::f64::consts::PI * two_over_p;
+                let arg = if omega > 0.9 && (omega - omega.round()).abs() < 1e-5 {
+                    match omega.round() as i64 {
+                        1 => arg_t,
+                        n => format!("{n}*{arg_t}"),
+                    }
+                } else if (two_over_p - 1.0).abs() < 1e-3 {
                     format!("pi*{arg_t}")
                 } else if (two_over_p - two_over_p.round()).abs() < 1e-3
                     && two_over_p.round() >= 2.0
@@ -1454,13 +1615,22 @@ impl Signal {
                 };
                 return Some(format_amp_base(format!("{fn_name}({arg})"), amp, self.base));
             }
-            Form::Rect if self.period.is_none() => {
+            Form::Rect | Form::Triangle => {
                 let mid = self.t0 + self.width / 2.0;
-                format!("rect({}/{})", shift(mid), n(self.width))
-            }
-            Form::Triangle if self.period.is_none() => {
-                let mid = self.t0 + self.width / 2.0;
-                format!("tri({}/{})", shift(mid), n(self.width / 2.0))
+                let (name, unit) = match self.form {
+                    Form::Rect => ("rect", self.width),
+                    _ => ("tri", self.width / 2.0),
+                };
+                let inner = if (unit - 1.0).abs() < 1e-4 {
+                    shift(mid).trim_matches(['(', ')']).to_owned()
+                } else {
+                    format!("{}/{}", shift(mid), n(unit))
+                };
+                let text = format_amp_base(format!("{name}({inner})"), self.height, self.base);
+                return Some(match self.period {
+                    Some(p) => format!("{text}, T = {}", n(p)),
+                    None => text,
+                });
             }
             Form::Step => format!("step({})", shift(self.t0)),
             Form::Ramp => {
@@ -1501,6 +1671,14 @@ impl Signal {
         Some(format_amp_base(body, self.height, self.base))
     }
 
+    /// Interval shared by shading and the integral label, also after trimming a curve.
+    pub fn visible_span(&self, axes: &Axes, span: Option<(f64, f64)>) -> (f64, f64) {
+        let (x0, x1) = axes.x_range();
+        let (lo, hi) = self.range(axes);
+        let (a, b) = span.unwrap_or((x0, x1));
+        (lo.max(x0).max(a.min(b)), hi.min(x1).min(a.max(b)))
+    }
+
     /// Numerical signed integral `∫ y(t) dt` over `span` (or the visible range on `axes`).
     pub fn integral_area(
         &self,
@@ -1508,18 +1686,20 @@ impl Signal {
         shape: Option<&Shape>,
         span: Option<(f64, f64)>,
     ) -> Option<f64> {
-        let (x0, x1) = axes.x_range();
-        let (lo, hi) = match span {
-            Some((a, b)) => (a.min(b).max(x0), a.max(b).min(x1)),
-            None => {
-                let (a, b) = self.range(axes);
-                (a.max(x0), b.min(x1))
-            }
-        };
+        let (lo, hi) = self.visible_span(axes, span);
         if hi <= lo {
             return None;
         }
         match self.form {
+            // The sampling density of the displayed polyline must not change the integral.
+            Form::Sine => {
+                let omega = TAU / self.period.unwrap_or(1.);
+                let phase = |t: f64| omega * (t - self.t0);
+                Some(
+                    self.base * (hi - lo)
+                        + self.height * (phase(lo).cos() - phase(hi).cos()) / omega,
+                )
+            }
             Form::Dirac => {
                 let n = self
                     .starts(lo, hi)
@@ -1558,18 +1738,30 @@ impl Signal {
                 let expr = shape
                     .and_then(equation)
                     .and_then(crate::plot_expression::Expression::parse)?;
-                let steps = 256;
-                let dt = (hi - lo) / steps as f64;
-                let mut sum = 0.0;
-                let mut prev = self.base + expr.value(lo - self.t0);
-                for i in 1..=steps {
-                    let v = self.base + expr.value(lo + i as f64 * dt - self.t0);
-                    if prev.is_finite() && v.is_finite() {
-                        sum += 0.5 * (prev + v) * dt;
+                // Gauss points: the digits shown are right for smooth curves, and a jump (rect, step) costs at most a
+                // tiny part of one interval. Twice, so that a pole (1/t) is noticed: its sum never settles.
+                let sum = |steps: usize| {
+                    let dt = (hi - lo) / steps as f64;
+                    let gauss = dt / 2. / 3f64.sqrt();
+                    let (mut sum, mut size) = (0.0, 0.0);
+                    for i in 0..steps {
+                        let at = lo + i as f64 * dt - self.t0;
+                        let (a, b) = (
+                            self.base + expr.value(at + dt / 2. - gauss),
+                            self.base + expr.value(at + dt / 2. + gauss),
+                        );
+                        if !(a + b + expr.value(at)).is_finite() {
+                            return None;
+                        }
+                        sum += 0.5 * (a + b) * dt;
+                        size += 0.5 * (a.abs() + b.abs()) * dt;
                     }
-                    prev = v;
-                }
-                Some(sum)
+                    (sum + expr.value(hi - self.t0))
+                        .is_finite()
+                        .then_some((sum, size))
+                };
+                let ((rough, _), (fine, size)) = (sum(700)?, sum(1024)?);
+                ((fine - rough).abs() <= 0.02 * size + 1e-9).then_some(fine)
             }
             _ => {
                 let verts = self.vertices(lo, hi);
@@ -1605,6 +1797,7 @@ impl Signal {
                 _ => vec![("Breite", self.width)],
             },
             Role::Period | Role::Repeat => vec![("T", self.period.unwrap_or(0.0))],
+            Role::Stem(_) => Vec::new(),
             Role::Start => vec![("von", self.from.unwrap_or(f64::NAN))],
             Role::End => vec![("bis", self.to.unwrap_or(f64::NAN))],
         }
@@ -1624,6 +1817,8 @@ pub enum Role {
     Period,
     /// Makes a single pulse periodic.
     Repeat,
+    /// The tip of one impulse of several (its index).
+    Stem(u16),
     /// Where the drawn range starts or ends.
     Start,
     End,
@@ -1807,6 +2002,42 @@ pub fn equation(shape: &Shape) -> Option<&str> {
     shape.extra.get("expr")?.as_str()
 }
 
+/// Keep an explicit time-domain name even when a constant becomes a line
+/// and loses its expression. Editing just the right hand side keeps the name.
+pub fn remember_name(shape: &mut Shape, input: &str) {
+    let Some((lhs, _)) = input.split_once('=') else {
+        return;
+    };
+    let name: String = lhs.chars().filter(|c| !c.is_whitespace()).collect();
+    let call = name.strip_suffix("(t)").or(name.strip_suffix("[k]"));
+    if let Some(letter) = call.filter(|ch| {
+        matches!(
+            *ch,
+            "P" | "p" | "J" | "j" | "Y" | "y" | "u" | "U" | "h" | "H"
+        )
+    }) {
+        shape.extra.insert("formulaName".into(), letter.into());
+    } else {
+        shape.extra.remove("formulaName");
+    }
+}
+
+/// Calls a curve `name` in its formula (`None`: as usual).
+pub fn set_name(shape: &mut Shape, name: Option<&str>) {
+    match name {
+        Some(name) => shape.extra.insert("formulaName".into(), name.into()),
+        None => shape.extra.remove("formulaName"),
+    };
+}
+
+pub fn formula_name(shape: &Shape) -> Option<&str> {
+    shape
+        .extra
+        .get("formulaName")?
+        .as_str()
+        .filter(|s| *s == "φ" || s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic())
+}
+
 /// No imaginary connecting lines between impulses or disjoint visible branches.
 pub fn distance(shape: &Shape, [x, y]: Point) -> f64 {
     let dist = |points: &[Point]| {
@@ -1850,6 +2081,316 @@ pub fn distance(shape: &Shape, [x, y]: Point) -> f64 {
     best
 }
 
+/// What the pixel eraser took from a signal, made part of its model (user principle 2026-12-19, "always what the user
+/// means"): erasing an end shortens the signal's range, erasing a stretch in the middle splits it into two signals,
+/// erased impulses of a comb or stems of a sequence are gone. Before, the cut was only drawn: the range stayed, the
+/// spectrum and the formula box still saw the whole signal, and a drag redrew it whole.
+///
+/// Returns the signals that replace `shape` (the first keeps its id, the others get `new_id()`), an empty list when
+/// nothing is left, or `None` when the cut stays as it is drawn: nothing of the time range was lost (only an
+/// upright edge or an arrow head), or the curve does not run along t (a phasor, a Nyquist curve).
+pub fn settle_cut(
+    shape: &Shape,
+    axes: &Axes,
+    mut new_id: impl FnMut() -> String,
+) -> Option<Vec<Shape>> {
+    let sig = Signal::of(shape)?;
+    let cuts = crate::geom::cuts_of(shape);
+    if cuts.is_empty() {
+        return None;
+    }
+    let paths = crate::geom::base_paths(shape);
+    let visible = visible_by_path(&paths, &cuts);
+    let length = |path: &[Point]| -> f64 {
+        path.windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum()
+    };
+    let t = |p: &Point| axes.axis(*p)[0];
+    let piece = |from: Option<f64>, to: Option<f64>, id: String| {
+        let mut out = shape.clone();
+        out.id = id;
+        out.extra.remove(crate::geom::CUT_KEY);
+        Signal { from, to, ..sig }.sane().apply(&mut out, axes);
+        out
+    };
+    // How much of a path is still there (0..1).
+    let kept = |i: usize| -> f64 {
+        let whole = length(&paths[i]);
+        if whole < 1e-9 {
+            return if visible[i].is_empty() { 0.0 } else { 1.0 };
+        }
+        visible[i].iter().map(|v| length(v)).sum::<f64>() / whole
+    };
+    match sig.form {
+        Form::Discrete => {
+            // Stem i is path 2i (its head ring 2i+1); the stems drawn are those inside the x range, in order.
+            let (left, right) = axes.x_range();
+            let stems = discrete_stems(shape);
+            let drawn: Vec<usize> = (0..stems.len())
+                .filter(|&k| (left..=right).contains(&(stems[k][0] + sig.t0)))
+                .collect();
+            let gone: Vec<usize> = drawn
+                .iter()
+                .enumerate()
+                .filter(|(m, _)| {
+                    let stem = 2 * m;
+                    stem < paths.len() && {
+                        let ring = (stem + 1).min(paths.len() - 1);
+                        let solid = length(&paths[stem]) > 1e-6;
+                        (if solid { kept(stem) } else { kept(ring) }) < 0.5
+                    }
+                })
+                .map(|(_, &k)| k)
+                .collect();
+            if gone.is_empty() {
+                return None;
+            }
+            let left_over: Vec<Point> = (0..stems.len())
+                .filter(|k| !gone.contains(k))
+                .map(|k| stems[k])
+                .collect();
+            if left_over.is_empty() {
+                return Some(Vec::new());
+            }
+            let mut out = shape.clone();
+            out.extra.remove(crate::geom::CUT_KEY);
+            out.extra.insert(
+                "stems".into(),
+                Value::Array(left_over.iter().map(|p| json!([p[0], p[1]])).collect()),
+            );
+            sig.apply(&mut out, axes);
+            Some(vec![out])
+        }
+        Form::Dirac => {
+            // Impulse i is path 2i (its head 2i+1); one counts as erased when most of its shaft is gone.
+            let shafts: Vec<(f64, bool)> = (0..paths.len())
+                .step_by(2)
+                .filter_map(|i| Some((t(paths[i].first()?), kept(i) >= 0.5)))
+                .collect();
+            if shafts.iter().all(|s| s.1) {
+                return None;
+            }
+            let Some(period) = sig.period.filter(|_| shafts.len() > 1) else {
+                return Some(Vec::new());
+            };
+            let mut out = Vec::new();
+            let mut run: Option<(usize, usize)> = None;
+            for (i, &(_, keep)) in shafts.iter().enumerate() {
+                match (keep, run) {
+                    (true, None) => run = Some((i, i)),
+                    (true, Some((a, _))) => run = Some((a, i)),
+                    (false, Some(r)) => {
+                        out.push(r);
+                        run = None;
+                    }
+                    (false, None) => {}
+                }
+            }
+            out.extend(run);
+            let last = shafts.len() - 1;
+            Some(
+                out.into_iter()
+                    .enumerate()
+                    .map(|(k, (a, b))| {
+                        let from = if a == 0 {
+                            sig.from
+                        } else {
+                            Some(shafts[a].0 - period / 2.0)
+                        };
+                        let to = if b == last {
+                            sig.to
+                        } else {
+                            Some(shafts[b].0 + period / 2.0)
+                        };
+                        let id = if k == 0 { shape.id.clone() } else { new_id() };
+                        piece(from, to, id)
+                    })
+                    .collect(),
+            )
+        }
+        _ => {
+            // A curve that does not run along t (phasor, Nyquist) keeps the cut as drawn.
+            if arrow_at(shape) != ArrowAt::None
+                || (sig.form == Form::Sampled
+                    && sampled_points(shape).windows(2).any(|w| w[1][0] < w[0][0]))
+            {
+                return None;
+            }
+            let branches = if self::paths(shape).is_some() {
+                shape_branches(shape).len().min(paths.len())
+            } else {
+                paths.len()
+            };
+            let eps = 1.5 / axes.scale()[0].max(1e-9);
+            // The stretches of t that were erased: per branch, what its visible parts no longer cover.
+            let mut lost: Vec<(f64, f64)> = Vec::new();
+            for i in 0..branches {
+                let span = |ps: &[Point]| {
+                    ps.iter()
+                        .map(t)
+                        .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+                };
+                let (lo, hi) = span(&paths[i]);
+                let mut seen: Vec<(f64, f64)> = visible[i].iter().map(|v| span(v)).collect();
+                seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut at = lo;
+                for (a, b) in seen {
+                    if a > at + eps {
+                        lost.push((at, a));
+                    }
+                    at = at.max(b);
+                }
+                if hi > at + eps {
+                    lost.push((at, hi));
+                }
+            }
+            if lost.is_empty() {
+                return None;
+            }
+            lost.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (lo, hi) = sig.range(axes);
+            let (x0, x1) = axes.x_range();
+            let (lo, hi) = (lo.max(x0), hi.min(x1));
+            let mut parts = Vec::new();
+            let mut at = lo;
+            for (a, b) in lost {
+                if a > at + eps {
+                    parts.push((at, a.min(hi)));
+                }
+                at = at.max(b);
+            }
+            if hi > at + eps {
+                parts.push((at, hi));
+            }
+            let id = |k: usize, new_id: &mut dyn FnMut() -> String| {
+                if k == 0 {
+                    shape.id.clone()
+                } else {
+                    new_id()
+                }
+            };
+            Some(
+                parts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, (a, b))| {
+                        let from = if (a - lo).abs() <= eps {
+                            sig.from
+                        } else {
+                            Some(a)
+                        };
+                        let to = if (b - hi).abs() <= eps {
+                            sig.to
+                        } else {
+                            Some(b)
+                        };
+                        piece(from, to, id(k, &mut new_id))
+                    })
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// The parts of each path the cuts (fractions of the length of all paths together) leave.
+fn visible_by_path(paths: &[Vec<Point>], cuts: &[(f64, f64)]) -> Vec<Vec<Vec<Point>>> {
+    let lengths: Vec<f64> = paths
+        .iter()
+        .map(|p| {
+            p.windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum()
+        })
+        .collect();
+    let total: f64 = lengths.iter().sum();
+    let mut start = 0.0;
+    paths
+        .iter()
+        .zip(&lengths)
+        .map(|(path, &len)| {
+            let local: Vec<(f64, f64)> = if total > 0.0 && len > 0.0 {
+                cuts.iter()
+                    .map(|&(a, b)| {
+                        (
+                            ((a * total - start) / len).clamp(0.0, 1.0),
+                            ((b * total - start) / len).clamp(0.0, 1.0),
+                        )
+                    })
+                    .filter(|(a, b)| b > a)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            start += len;
+            if local.is_empty() {
+                vec![path.clone()]
+            } else {
+                crate::geom::cut_paths(std::slice::from_ref(path), &local)
+                    .into_iter()
+                    .filter(|p| p.len() > 1)
+                    .collect()
+            }
+        })
+        .collect()
+}
+
+/// A signal shape on relabeled axes (`signal_domain::relabel_axis`): its numbers are multiplied by `fx` along t and
+/// `fy` upward, so what is drawn stays where it is on `axes` (the relabeled ones). A typed formula keeps its formula
+/// and is drawn anew. Returns `false` for a shape that is no signal.
+pub fn relabel(shape: &mut Shape, axes: &Axes, fx: f64, fy: f64) -> bool {
+    let Some(sig) = Signal::of(shape) else {
+        return false;
+    };
+    let scale = |shape: &mut Shape, key: &str, f: f64| {
+        if let Some(v) = shape.extra.get(key).and_then(Value::as_f64) {
+            shape.extra.insert(key.into(), json!(v * f));
+        }
+    };
+    scale(shape, "phaseAnchor", fx);
+    scale(shape, "shadeFrom", fx);
+    scale(shape, "shadeTo", fx);
+    let pairs = |shape: &mut Shape, key: &str| {
+        let pts: Vec<Value> = read_point_pairs(shape.extra.get(key))
+            .into_iter()
+            .map(|p| json!([p[0] * fx, p[1] * fy]))
+            .collect();
+        if !pts.is_empty() {
+            shape.extra.insert(key.into(), Value::Array(pts));
+        }
+    };
+    match sig.form {
+        Form::Equation => {}
+        Form::Discrete => pairs(shape, "stems"),
+        Form::Sampled => pairs(shape, "pts"),
+        _ => {}
+    }
+    let next = match sig.form {
+        Form::Equation | Form::Discrete | Form::Sampled => sig,
+        _ => Signal {
+            t0: sig.t0 * fx,
+            width: sig.width * fx,
+            period: sig.period.map(|p| p * fx),
+            from: sig.from.map(|v| v * fx),
+            to: sig.to.map(|v| v * fx),
+            height: sig.height * fy,
+            base: sig.base * fy,
+            ..sig
+        },
+    };
+    next.apply(shape, axes);
+    true
+}
+
+/// The source signal a phasor arrow stands for (its id), so dragging the arrow's tip steers that signal.
+pub fn phasor_of(shape: &Shape) -> Option<&str> {
+    shape.extra.get("of")?.as_str()
+}
+
+pub fn set_phasor_of(shape: &mut Shape, id: &str) {
+    shape.extra.insert("of".into(), id.into());
+}
+
 /// A pinned phase reference in axis units. Stored on the shape so it survives copying and undo.
 pub fn pin(shape: &Shape) -> Option<f64> {
     shape
@@ -1881,6 +2422,15 @@ pub fn hit_near(
     separation: f64,
 ) -> Option<(Role, Point)> {
     let signal = Signal::of(shape)?;
+    // A tip comes before the line; of two close ones the nearer.
+    let tip = crate::impulses::tips(shape, axes)
+        .into_iter()
+        .map(|(i, at, p)| (i, at, (p[0] - x).hypot(p[1] - y)))
+        .filter(|t| t.2 <= reach)
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    if let Some((i, at, _)) = tip {
+        return Some((Role::Stem(i as u16), at));
+    }
     let best = signal
         .grips_near(axes, near, separation)
         .into_iter()
@@ -2049,6 +2599,38 @@ pub fn follow(before: &[Element], after: &mut [Element]) -> bool {
         changed |= crate::signal_region::refit_chart_areas(after, c.id());
     }
     changed
+}
+
+/// The curves, areas and coordinate systems of a page while `moves` are being dragged or scaled by `tf`, exactly as
+/// [`follow`] leaves them when they are let go: a chart keeps the margins of its axes when its frame is stretched, so
+/// stretching the picture of a curve would push it off them. Only what differs from `elements` or moves is returned.
+pub fn previewed(
+    elements: &[Element],
+    moves: impl Fn(&str) -> bool,
+    tf: crate::selection::Transform,
+) -> Vec<Element> {
+    let part = |e: &&Element| match e {
+        Element::Diagram(_) => true,
+        Element::Shape(s) => s.k == KIND || s.extra.contains_key("area"),
+        _ => false,
+    };
+    let moved = |e: &Element| e.id().is_some_and(&moves);
+    if !elements.iter().filter(part).any(moved) {
+        return Vec::new();
+    }
+    let before: Vec<Element> = elements.iter().filter(part).cloned().collect();
+    let mut after: Vec<Element> = (before.iter())
+        .map(|e| match moved(e) {
+            true => crate::selection::transform(e, tf).unwrap_or_else(|_| e.clone()),
+            false => e.clone(),
+        })
+        .collect();
+    follow(&before, &mut after);
+    let changed = after
+        .into_iter()
+        .zip(&before)
+        .filter(|(now, was)| moved(was) || now != *was);
+    changed.map(|(now, _)| now).collect()
 }
 
 /// Colors the earlier signal diagram gave its components, in order.
@@ -2262,8 +2844,25 @@ fn read_point_pairs(v: Option<&Value>) -> Vec<Point> {
 pub fn formula_of(shape: &Shape, var: &str) -> Option<String> {
     if let Some(expr) = equation(shape) {
         if !expr.trim().is_empty() {
+            // The legend supplies its own name. Preserve the full expression
+            // for editing and keep labels of computed data sets untouched.
+            if Signal::of(shape).is_some_and(|s| s.form == Form::Equation) {
+                let body = expr.split_once('=').map_or(expr, |(_, body)| body);
+                return Some(crate::plot_expression::handwritten(body.trim()));
+            }
             return Some(expr.trim().to_owned());
         }
+    }
+    if let Some(rule) = crate::impulses::rule(shape) {
+        return Some(crate::plot_expression::as_written(rule));
+    }
+    if let Some(stems) = crate::impulses::of(shape) {
+        return Some(crate::impulses::formula(&stems, var));
+    }
+    if let Some(typed) = crate::typed_signal::text(shape) {
+        let body = typed.rsplit_once('=').map_or(typed, |(_, body)| body);
+        let body = crate::plot_expression::as_written(body.trim());
+        return Some(crate::plot_expression::handwritten(&body));
     }
     Some(Signal::of(shape)?.formula(var))
 }
@@ -2293,6 +2892,16 @@ pub fn shade_span(shape: &Shape) -> Option<(f64, f64)> {
     Some((a.min(b), a.max(b)))
 }
 
+/// Restore the source-dependent fill on a retraced or regenerated curve.
+pub fn inherit_shade(old: &Shape, next: &mut Shape, axes: &Axes) {
+    if shade(old) != Shade::None {
+        set_shade(next, axes, shade(old), shade_span(old));
+        if let Some(color) = old.extra.get("shadeColor") {
+            next.extra.insert("shadeColor".into(), color.clone());
+        }
+    }
+}
+
 /// Sets area shading mode and optional sub-interval on a signal shape, updating its baseline geometry.
 pub fn set_shade(shape: &mut Shape, axes: &Axes, mode: Shade, span: Option<(f64, f64)>) {
     match mode.key() {
@@ -2301,6 +2910,8 @@ pub fn set_shade(shape: &mut Shape, axes: &Axes, mode: Shade, span: Option<(f64,
         }
         None => {
             shape.extra.remove("shade");
+            shape.extra.remove("shadeColor");
+            shape.extra.remove(crate::integrand::SHADE_KEY);
         }
     }
     match (mode, span) {
@@ -2315,6 +2926,21 @@ pub fn set_shade(shape: &mut Shape, axes: &Axes, mode: Shade, span: Option<(f64,
         }
     }
     update_shade_base(shape, axes);
+}
+
+/// Takes the fill off a curve; the curve stays.
+pub fn clear_shade(shape: &mut Shape) {
+    let own = crate::integrand::SHADE_KEY;
+    for key in [
+        "shade",
+        "shadeColor",
+        "shadeFrom",
+        "shadeTo",
+        "shadeBase",
+        own,
+    ] {
+        shape.extra.remove(key);
+    }
 }
 
 /// Stores the page-coordinate `y = 0` baseline segment `[x0, y0, x1, y1]` (and optional clip span `[s0, s1]`)
@@ -2347,6 +2973,36 @@ fn update_shade_base(shape: &mut Shape, axes: &Axes) {
         "shadeBase".into(),
         json!([r(a[0]), r(a[1]), r(b[0]), r(b[1]), r(cl), r(cr)]),
     );
+}
+
+/// The stored base line of a filled curve goes along when the curve is moved, scaled or turned.
+pub(crate) fn map_shade_base(shape: &mut Shape, f: impl Fn(f64, f64) -> (f64, f64)) {
+    let Some(base) = shape
+        .extra
+        .get_mut("shadeBase")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let v: Vec<f64> = base.iter().filter_map(Value::as_f64).collect();
+    let &[x0, y0, x1, y1, ref span @ ..] = v.as_slice() else {
+        return;
+    };
+    let ((a, b), (c, d)) = (f(x0, y0), f(x1, y1));
+    let was = (x1 - x0).hypot(y1 - y0);
+    let grown = if was > 1e-6 {
+        (c - a).hypot(d - b) / was
+    } else {
+        1.0
+    };
+    // The part that is filled is measured along the base line; without one the ends lie far outside.
+    let span = span
+        .iter()
+        .map(|s| if s.abs() < 1e8 { s * grown } else { *s });
+    let r = |v: f64| (v * 1e3).round() / 1e3;
+    *base = ([a, b, c, d].into_iter().chain(span))
+        .map(|v| json!(r(v)))
+        .collect();
 }
 
 struct ShadeBasis {
@@ -2468,10 +3124,34 @@ fn clip_local_x(pts: &[Point], s_min: f64, s_max: f64) -> Vec<Point> {
     out
 }
 
+/// The filled area under a curve as it is drawn, with its color (ARGB); empty for a curve without one. Shared by the
+/// screen and every export.
+pub fn drawn_fill(shape: &Shape) -> (Vec<Vec<Point>>, i64) {
+    let mut polygons = area_polygons(shape);
+    if polygons.is_empty() {
+        return (polygons, 0);
+    }
+    if let Some(hand) = crate::hand_line::Hand::of(shape) {
+        polygons = polygons.iter().map(|p| hand.ring(p)).collect();
+    }
+    let own = shape.extra.get("shadeColor").and_then(Value::as_i64);
+    let (rgb, alpha) = own.map_or((shape.c, 0.18), |c| (c, 0.34));
+    let argb = ((alpha * 255.0_f64).round() as u32) << 24 | (rgb as u32 & 0x00ff_ffff);
+    (polygons, i64::from(argb as i32))
+}
+
 /// Closed polygons between a shaded signal curve and the x-axis (`y = 0`), in page coordinates.
 /// Used by the renderer for `Shade::Solid` translucent area fills.
 pub fn area_polygons(shape: &Shape) -> Vec<Vec<Point>> {
-    if shape.k != KIND || shade(shape) != Shade::Solid {
+    if shade(shape) != Shade::Solid {
+        return Vec::new();
+    }
+    shade_polygons(shape)
+}
+
+/// The areas between a curve and the line it is filled to, however they are filled.
+pub fn shade_polygons(shape: &Shape) -> Vec<Vec<Point>> {
+    if shape.k != KIND {
         return Vec::new();
     }
     let Some(basis) = ShadeBasis::from_shape(shape) else {
@@ -2566,22 +3246,25 @@ pub fn paths(shape: &Shape) -> Option<Vec<Vec<Point>>> {
     if shape.p.len() < 4 {
         return Some(vec![]);
     }
-    if signal.form == Form::Discrete {
+    let impulses = matches!(signal.form, Form::Discrete | Form::Dirac);
+    if impulses && !crate::impulses::arrows(shape, signal.form) {
         let mut out = Vec::new();
-        let r = (shape.w * 1.8).clamp(2.6, 4.5);
+        // A dot as a pen fills it: round and round, from the middle to its edge.
+        let r = (shape.w * 1.05).clamp(1.5, 3.2);
         for triple in shape.p.as_chunks::<6>().0 {
             let (base, tip) = ([triple[0], triple[1]], [triple[2], triple[3]]);
             out.push(vec![base, tip]);
-            let mut ring = Vec::with_capacity(13);
-            for i in 0..=12 {
+            let mut ring = Vec::with_capacity(25);
+            for i in 0..=24 {
                 let a = TAU * i as f64 / 12.0;
+                let r = r * (i as f64 / 11.0).min(1.0);
                 ring.push([tip[0] + r * a.cos(), tip[1] + r * a.sin()]);
             }
             out.push(ring);
         }
         return (!out.is_empty()).then_some(out);
     }
-    if signal.form == Form::Dirac {
+    if impulses {
         let mut out = Vec::new();
         for triple in shape.p.as_chunks::<6>().0 {
             let (base, tip) = ([triple[0], triple[1]], [triple[2], triple[3]]);
@@ -2610,14 +3293,319 @@ pub fn paths(shape: &Shape) -> Option<Vec<Vec<Point>>> {
         .and_then(Value::as_array)
         .is_some();
     let is_hatched = shade(shape) == Shade::Hatch;
-    if !has_breaks && !is_hatched {
+    let arrow = arrow_at(shape);
+    if !has_breaks && !is_hatched && arrow == ArrowAt::None {
         return None;
     }
     let mut out = shape_branches(shape);
+    let head = match arrow {
+        ArrowAt::None => None,
+        ArrowAt::End => out.last().and_then(|b| arrow_head(b, shape.w)),
+        ArrowAt::Middle => out
+            .iter()
+            .max_by(|a, b| length(a).total_cmp(&length(b)))
+            .and_then(|b| arrow_head(&up_to_half(b), shape.w)),
+    };
+    out.extend(head);
     if is_hatched {
         out.extend(hatch_segments(shape));
     }
     Some(out)
+}
+
+/// Where a computed curve shows its direction with an arrow head: at its end (`"arrow": true`, phasors) or halfway
+/// along (`"arrow": "mid"`, the direction of rising ω on a Nyquist curve).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrowAt {
+    None,
+    End,
+    Middle,
+}
+
+pub fn arrow_at(shape: &Shape) -> ArrowAt {
+    match shape.extra.get(ARROW) {
+        Some(Value::Bool(true)) => ArrowAt::End,
+        Some(Value::String(s)) if s == "mid" => ArrowAt::Middle,
+        _ => ArrowAt::None,
+    }
+}
+
+pub fn has_arrow(shape: &Shape) -> bool {
+    arrow_at(shape) != ArrowAt::None
+}
+
+/// File key of [`arrow_at`].
+pub const ARROW: &str = "arrow";
+
+fn length(line: &[Point]) -> f64 {
+    line.windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+/// The first half of a line by length (ending exactly halfway).
+fn up_to_half(line: &[Point]) -> Vec<Point> {
+    let half = length(line) / 2.0;
+    let mut out = vec![line[0]];
+    let mut run = 0.0;
+    for w in line.windows(2) {
+        let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        if run + d >= half && d > 0.0 {
+            let u = (half - run) / d;
+            out.push([
+                w[0][0] + u * (w[1][0] - w[0][0]),
+                w[0][1] + u * (w[1][1] - w[0][1]),
+            ]);
+            return out;
+        }
+        run += d;
+        out.push(w[1]);
+    }
+    out
+}
+
+/// The two strokes of an arrow head at the end of `line` (page points), pointing along its last stretch.
+fn arrow_head(line: &[Point], width: f64) -> Option<Vec<Point>> {
+    let tip = *line.last()?;
+    let head = (width * 3.5).max(8.0).min(length(line) * 0.45);
+    if head < 1.0 {
+        return None;
+    }
+    // The point a head length back along the line gives the direction (a curve bends under its head).
+    let back = line
+        .iter()
+        .rev()
+        .find(|p| (tip[0] - p[0]).hypot(tip[1] - p[1]) >= head)
+        .copied()
+        .unwrap_or(line[0]);
+    let (dx, dy) = (tip[0] - back[0], tip[1] - back[1]);
+    let len = dx.hypot(dy);
+    if len < 1e-6 {
+        return None;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let (sin, cos) = 26f64.to_radians().sin_cos();
+    let b = [tip[0] - ux * head * cos, tip[1] - uy * head * cos];
+    let side = [-uy * head * sin, ux * head * sin];
+    Some(vec![
+        [b[0] + side[0], b[1] + side[1]],
+        tip,
+        [b[0] - side[0], b[1] - side[1]],
+    ])
+}
+
+/// Extra rows of a computed curve in the formula box (`"rows": [["Phasenreserve", "φR = 52°"], …]`): a German word
+/// for the UI to translate (may be empty) and a formula.
+pub fn extra_rows(shape: &Shape) -> Vec<(String, String)> {
+    shape
+        .extra
+        .get(ROWS)
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    let a = r.as_array()?;
+                    Some((
+                        a.first()?.as_str()?.to_owned(),
+                        a.get(1)?.as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// File key of [`extra_rows`].
+pub const ROWS: &str = "rows";
+
+/// File key of [`quiet`].
+const QUIET: &str = "qt";
+
+/// A computed helper line without a name of its own (a further branch of a root locus, an asymptote): drawn, but
+/// no row in the formula box.
+pub fn quiet(shape: &Shape) -> bool {
+    shape.extra.get(QUIET).and_then(Value::as_bool) == Some(true)
+}
+
+pub fn set_quiet(shape: &mut Shape, on: bool) {
+    if on {
+        shape.extra.insert(QUIET.into(), Value::Bool(true));
+    } else {
+        shape.extra.remove(QUIET);
+    }
+}
+
+/// A curve label that is just a name with its argument (`S₉(t)`, `|H(f)|`, `φ₁₂(τ)`, `x₁[k]`, `≈ X(f)`): the
+/// formula box shows it as it is, without the curve's own `x₁(t) =` in front.
+pub fn names_itself(label: &str) -> bool {
+    let t = label.trim().trim_start_matches("≈ ").trim();
+    let t = t
+        .strip_prefix('|')
+        .and_then(|i| i.strip_suffix('|'))
+        .unwrap_or(t);
+    let Some(open) = t.find(['(', '[']) else {
+        return false;
+    };
+    let head = &t[..open];
+    !head.is_empty()
+        && head.chars().count() <= 8
+        && !head.contains([' ', '=', '+', '·', '/', '−', '-'])
+        && t.ends_with([')', ']'])
+        && t.matches(['(', '[']).count() == 1
+}
+
+/// Stores the look and rows of a computed curve on its shape.
+pub fn set_curve_extras(shape: &mut Shape, arrow: ArrowAt, rows: &[(String, String)]) {
+    match arrow {
+        ArrowAt::None => {
+            shape.extra.remove(ARROW);
+        }
+        ArrowAt::End => {
+            shape.extra.insert(ARROW.into(), Value::Bool(true));
+        }
+        ArrowAt::Middle => {
+            shape.extra.insert(ARROW.into(), "mid".into());
+        }
+    }
+    if rows.is_empty() {
+        shape.extra.remove(ROWS);
+    } else {
+        shape.extra.insert(
+            ROWS.into(),
+            Value::Array(rows.iter().map(|(w, f)| json!([w, f])).collect()),
+        );
+    }
+}
+
+/// A small picture of a signal form for menus (2026-12-18: forms are chosen from pictures, not from a word list):
+/// the form's own line from the signal model, in the unit square with x to the right and y up, and the height of
+/// its time axis. An impulse gets its arrow head as a second path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pictogram {
+    pub paths: Vec<Vec<Point>>,
+    pub axis_y: f64,
+}
+
+/// A level is a line with zero slope in the document. Its own tile avoids
+/// making the user drag a slope exactly to zero with the pen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Standard(Form),
+    Constant,
+}
+
+impl Preset {
+    pub fn of(s: Signal) -> Self {
+        if s.form == Form::Line && s.height.abs() < 1e-9 {
+            Self::Constant
+        } else {
+            Self::Standard(s.form)
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Constant => "Konstante",
+            Self::Standard(f) => f.label(),
+        }
+    }
+    pub fn inserted(self, axes: &Axes) -> Signal {
+        let form = match self {
+            Self::Standard(f) => f,
+            Self::Constant => Form::Line,
+        };
+        let step = axes.step_x();
+        let (x0, x1) = axes.x_range();
+        let t0 = ((x0 + (x1 - x0) / 4.0) / step).round() * step;
+        let mut sig = Signal::new(form, t0.max(x0), step);
+        sig.height = axes.step_y();
+        if self == Self::Constant {
+            sig.width = (x1 - x0) * 0.5;
+            sig.base = axes.step_y();
+            sig.height = 0.;
+            return self.apply(sig, axes);
+        }
+        if form == Form::Rect || form == Form::Triangle {
+            sig.from = Some(x0.max(t0 - step));
+            sig.to = Some((t0 + sig.width + step).min(x1));
+        }
+        sig
+    }
+
+    pub fn apply(self, s: Signal, axes: &Axes) -> Signal {
+        let (lo, hi) = axes.y_range();
+        let step = axes.step_y().min((hi - lo) / 2.);
+        match self {
+            Self::Constant => {
+                let value = if s.form == Form::Line {
+                    s.base + 0.5 * s.height
+                } else {
+                    s.base + s.height
+                };
+                let base = if value > lo && value < hi {
+                    value
+                } else if lo < step && step < hi {
+                    step
+                } else {
+                    0.5 * (lo + hi)
+                };
+                Signal {
+                    form: Form::Line,
+                    height: 0.,
+                    period: None,
+                    base,
+                    ..s
+                }
+            }
+            Self::Standard(form) if Self::of(s) == Self::Constant => {
+                let height = if s.base.abs() > 1e-9 { s.base } else { step };
+                Signal {
+                    height,
+                    base: 0.,
+                    ..s
+                }
+                .with_form(form)
+            }
+            Self::Standard(form) => s.with_form(form),
+        }
+    }
+}
+
+pub fn pictogram(form: Form) -> Pictogram {
+    let (lo, hi) = (-0.5, 3.5);
+    let mut sig = Signal::new(form, 0.5, 1.0);
+    match form {
+        Form::Rect => sig.width = 1.5,
+        Form::Triangle => (sig.t0, sig.width) = (0.25, 2.5),
+        Form::Step | Form::Dirac => sig.t0 = 1.0,
+        Form::Sine => (sig.t0, sig.period) = (0.0, Some(2.0)),
+        Form::Saw => (sig.t0, sig.period) = (0.0, Some(1.5)),
+        Form::Ramp => sig.width = 2.5,
+        Form::Line => (sig.t0, sig.width, sig.height, sig.base) = (lo, hi - lo, 1.0, -0.15),
+        Form::Exp => (sig.t0, sig.width) = (0.25, 0.7),
+        Form::Equation | Form::Discrete | Form::Sampled => {}
+    }
+    let points = sig.vertices(lo, hi);
+    let v_lo = points.iter().fold(0.0_f64, |m, p| m.min(p[1]));
+    let v_hi = points
+        .iter()
+        .fold(0.0_f64, |m, p| m.max(p[1]))
+        .max(v_lo + 1e-9);
+    let x = |t: f64| (t - lo) / (hi - lo);
+    let y = |v: f64| 0.14 + 0.72 * (v - v_lo) / (v_hi - v_lo);
+    let line: Vec<Point> = points.iter().map(|p| [x(p[0]), y(p[1])]).collect();
+    let mut paths = vec![line];
+    if form == Form::Dirac {
+        let tip = [x(sig.t0), y(sig.height)];
+        paths.push(vec![
+            [tip[0] - 0.07, tip[1] - 0.12],
+            tip,
+            [tip[0] + 0.07, tip[1] - 0.12],
+        ]);
+    }
+    Pictogram {
+        paths,
+        axis_y: y(0.0),
+    }
 }
 
 /// A number for people: at most three decimals, no trailing zeros, the language's decimal sign.
@@ -2631,10 +3619,198 @@ pub fn format_value(v: f64) -> String {
     crate::locale::decimal(&text.replace('-', "−"))
 }
 
+/// A value with three significant digits.
+pub fn format_three(v: f64) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return format_value(v);
+    }
+    let digits = (2 - v.abs().log10().floor() as i32).clamp(0, 9) as usize;
+    let text = format!("{v:.digits$}");
+    let text = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &text
+    };
+    let text = if text == "-0" { "0" } else { text };
+    crate::locale::decimal(&text.replace('-', "−"))
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::diagram::Spec;
+
+    #[test]
+    fn a_computed_curve_can_end_in_an_arrow() {
+        let chart = chart();
+        let axes = Axes::of(&chart).unwrap();
+        let mut sh =
+            Signal::new(Form::Sampled, 0.0, 1.0).shape(&axes, "a".into(), "BALLPOINT", 0, 2.0);
+        Signal::set_sampled(
+            &mut sh,
+            &axes,
+            &[[0.0, 0.0], [2.0, 1.0]],
+            Some("X₁ = 2∠30°"),
+        );
+        assert!(paths(&sh).is_none(), "a plain curve is drawn as its line");
+        set_curve_extras(
+            &mut sh,
+            ArrowAt::End,
+            &[("Phasenreserve".into(), "φR = 52°".into())],
+        );
+        let p = paths(&sh).unwrap();
+        assert_eq!(p.len(), 2, "line and head");
+        let tip = *p[0].last().unwrap();
+        assert_eq!(p[1][1], tip);
+        assert_eq!(
+            extra_rows(&sh),
+            vec![("Phasenreserve".to_owned(), "φR = 52°".to_owned())]
+        );
+        // Halfway: the head sits in the middle of the line.
+        set_curve_extras(&mut sh, ArrowAt::Middle, &[]);
+        let p = paths(&sh).unwrap();
+        let (a, b) = (p[0][0], *p[0].last().unwrap());
+        let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        assert!((p[1][1][0] - mid[0]).abs() < 1e-6 && (p[1][1][1] - mid[1]).abs() < 1e-6);
+        set_curve_extras(&mut sh, ArrowAt::None, &[]);
+        assert!(!has_arrow(&sh) && extra_rows(&sh).is_empty());
+    }
+
+    #[test]
+    fn every_form_has_a_picture_inside_the_unit_square() {
+        for form in Form::ALL {
+            let pic = pictogram(form);
+            assert!(!pic.paths.is_empty() && pic.paths[0].len() >= 2, "{form:?}");
+            for p in pic.paths.iter().flatten() {
+                assert!(
+                    (-0.01..=1.01).contains(&p[0]) && (-0.01..=1.01).contains(&p[1]),
+                    "{form:?} {p:?}"
+                );
+            }
+            assert!((0.0..=1.0).contains(&pic.axis_y));
+        }
+        // The sine swings around its axis, the step rises from it.
+        let sine = pictogram(Form::Sine);
+        assert!((sine.axis_y - 0.5).abs() < 0.02);
+        let step = pictogram(Form::Step);
+        assert!((step.axis_y - 0.14).abs() < 1e-9);
+        assert_eq!(
+            pictogram(Form::Dirac).paths.len(),
+            2,
+            "impulse with its head"
+        );
+    }
+
+    /// Erases with the pixel eraser along page points `path` (radius 5) and settles the cut signals.
+    fn erase_signal(shape: Shape, path: &[Point]) -> (Option<Vec<Shape>>, Axes) {
+        let chart = chart();
+        let axes = Axes::of(&chart).unwrap();
+        let page = crate::model::Page {
+            elements: vec![Element::Diagram(chart), Element::Shape(shape)],
+            extra: Default::default(),
+        };
+        let mut eraser = crate::eraser::EraserSession::new(
+            page,
+            crate::eraser::EraserMode::Pixel,
+            5.0,
+            "e".into(),
+        )
+        .unwrap();
+        for p in path {
+            eraser.sample(p[0], p[1]).unwrap();
+        }
+        let page = eraser.into_page();
+        let Some(Element::Shape(cut)) = page.elements.last() else {
+            return (Some(Vec::new()), axes);
+        };
+        assert!(
+            !crate::geom::cuts_of(cut).is_empty(),
+            "the eraser touched it"
+        );
+        let mut n = 0;
+        let settled = settle_cut(cut, &axes, || {
+            n += 1;
+            format!("new{n}")
+        });
+        (settled, axes)
+    }
+
+    /// User finding 2026-12-19: a signal partly erased only looked cut; its range stayed. Erasing the end now shortens
+    /// it, erasing the middle splits it in two, erased impulses of a comb and stems of a sequence are gone, and a
+    /// touched upright edge alone stays a drawn cut.
+    #[test]
+    fn erasing_part_of_a_signal_shortens_or_splits_it() {
+        let axes = Axes::of(&chart()).unwrap();
+        let sine = Signal {
+            period: Some(2.0),
+            ..Signal::new(Form::Sine, 0.0, 1.0)
+        };
+        let shape = sine.shape(&axes, "s".into(), "BALLPOINT", 0, 2.0);
+        let (x0, x1) = axes.x_range();
+        // Down through t = 2 (the middle): two signals, the gap about the eraser's width.
+        let across = |t: f64| {
+            let top = axes.page([t, 1.3]);
+            let bottom = axes.page([t, -1.3]);
+            (0..=20)
+                .map(|i| {
+                    let u = f64::from(i) / 20.0;
+                    [top[0], top[1] + u * (bottom[1] - top[1])]
+                })
+                .collect::<Vec<_>>()
+        };
+        let (settled, axes) = erase_signal(shape.clone(), &across(2.0));
+        let parts = settled.expect("split");
+        assert_eq!(parts.len(), 2);
+        let (a, b) = (
+            Signal::of(&parts[0]).unwrap(),
+            Signal::of(&parts[1]).unwrap(),
+        );
+        assert_eq!((parts[0].id.as_str(), parts[1].id.as_str()), ("s", "new1"));
+        assert_eq!(
+            (a.from, b.to),
+            (None, None),
+            "the outer ends still follow the axis"
+        );
+        let gap = 5.0 / axes.scale()[0];
+        assert!((a.to.unwrap() - 2.0).abs() < 2.0 * gap && a.to.unwrap() < 2.0);
+        assert!((b.from.unwrap() - 2.0).abs() < 2.0 * gap && b.from.unwrap() > 2.0);
+        assert!(parts
+            .iter()
+            .all(|p| !p.extra.contains_key(crate::geom::CUT_KEY)));
+        // Across the right end: shortened, one signal.
+        let (settled, _) = erase_signal(shape.clone(), &across(x1 - 0.05));
+        let parts = settled.expect("shortened");
+        assert_eq!(parts.len(), 1);
+        let s = Signal::of(&parts[0]).unwrap();
+        assert!(s.from.is_none() && s.to.unwrap() < x1 && s.to.unwrap() > x1 - 0.5);
+        // A pulse train: erasing the second impulse leaves two combs, each with its own range.
+        let comb = Signal {
+            period: Some(1.0),
+            ..Signal::new(Form::Dirac, 0.0, 1.0)
+        };
+        let shape = comb.shape(&axes, "c".into(), "BALLPOINT", 0, 2.0);
+        let (settled, _) = erase_signal(shape, &across(1.0));
+        let parts = settled.expect("comb split");
+        assert_eq!(parts.len(), 2);
+        let (a, b) = (
+            Signal::of(&parts[0]).unwrap(),
+            Signal::of(&parts[1]).unwrap(),
+        );
+        assert_eq!(
+            (a.from, a.to, b.from, b.to),
+            (None, Some(0.5), Some(1.5), None)
+        );
+        assert!(x0 < 0.0);
+        // A single impulse erased is gone.
+        let one = Signal::new(Form::Dirac, 3.0, 1.0).shape(&axes, "i".into(), "BALLPOINT", 0, 2.0);
+        let (settled, _) = erase_signal(one, &across(3.0));
+        assert_eq!(settled.map(|v| v.len()), Some(0));
+        // Only the upright edge of a pulse, in its middle: nothing of t is lost, the cut stays as drawn.
+        let pulse = Signal::new(Form::Rect, 1.0, 1.0).shape(&axes, "r".into(), "BALLPOINT", 0, 2.0);
+        let edge = axes.page([1.0, 0.5]);
+        let (settled, _) = erase_signal(pulse, &[edge, [edge[0], edge[1] + 1.0]]);
+        assert!(settled.is_none());
+    }
 
     pub(crate) fn chart() -> Diagram {
         let mut s = Map::new();
@@ -2978,6 +4154,47 @@ mod tests {
         assert_eq!(Signal::of(s).unwrap().t0, 2.0);
     }
 
+    /// A recording of 2026-12-22: while a chart was dragged by its corner, the filled area kept its old base line and
+    /// ran across the chart, and the curve slid off the axes.
+    #[test]
+    fn the_running_resize_looks_like_its_result() {
+        let a = axes();
+        let mut shape = rect().shape(&a, "s".into(), "BALLPOINT", 0, 2.0);
+        set_shade(&mut shape, &a, Shade::Solid, Some((1.2, 1.8)));
+        let before = vec![Element::Diagram(chart()), Element::Shape(shape.clone())];
+        let tf = crate::selection::Transform {
+            anchor_x: chart().x,
+            anchor_y: chart().y,
+            stretch_x: 0.7,
+            stretch_y: 1.6,
+            ..Default::default()
+        };
+        // The area belongs to the curve through every mapping.
+        let Element::Shape(alone) =
+            crate::selection::transform(&Element::Shape(shape.clone()), tf).unwrap()
+        else {
+            panic!()
+        };
+        let (was, is) = (area_polygons(&shape), area_polygons(&alone));
+        assert!(!was.is_empty() && was.len() == is.len());
+        for (p, q) in was.iter().flatten().zip(is.iter().flatten()) {
+            let (x, y) = tf.point(p[0], p[1]);
+            assert!(
+                (x - q[0]).abs() < 0.1 && (y - q[1]).abs() < 0.1,
+                "{p:?} {q:?}"
+            );
+        }
+        // The chart being dragged: the same as after letting go.
+        let ids = vec!["d".to_string(), "s".to_string()];
+        let command = crate::selection::Command::Transform { transform: tf };
+        let mut after = crate::selection::apply(&before, &ids, &command).unwrap();
+        follow(&before, &mut after);
+        assert_eq!(previewed(&before, |id| id == "d" || id == "s", tf), after);
+        // Only what moves is handed back.
+        let one = previewed(&before, |id| id == "s", tf);
+        assert_eq!(one.iter().map(Element::id).collect::<Vec<_>>(), [Some("s")]);
+    }
+
     #[test]
     fn charts_of_the_earlier_signal_diagram_are_converted_once() {
         let mut d = chart();
@@ -3029,6 +4246,47 @@ mod tests {
     }
 
     #[test]
+    fn typed_equations_keep_one_name_and_do_not_integrate_across_undefined_samples() {
+        let a = axes();
+        let mut sh =
+            Signal::new(Form::Equation, 0., 1.).shape(&a, "curve".into(), "BALLPOINT", 0, 2.);
+        assert!(Signal::set_equation(&mut sh, &a, "x₁(t) = 1/t"));
+        assert_eq!(equation(&sh), Some("x₁(t) = 1/t"));
+        assert_eq!(formula_of(&sh, "t").as_deref(), Some("1/t"));
+        assert_eq!(
+            Signal::of(&sh)
+                .unwrap()
+                .integral_area(&a, Some(&sh), Some((-1., 1.))),
+            None
+        );
+    }
+
+    /// Over an angle one writes sin(ωt + π/4), not sin(2π·(ωt − 0.79)/6.28).
+    #[test]
+    fn a_sine_over_an_angle_is_written_with_its_phase_in_pi() {
+        use std::f64::consts::PI;
+        let sine = |period: f64, t0: f64| Signal {
+            form: Form::Sine,
+            t0,
+            width: period,
+            height: 1.0,
+            base: 0.0,
+            period: Some(period),
+            from: None,
+            to: None,
+        };
+        assert_eq!(sine(TAU, 0.0).formula("ωt"), "sin(ωt)");
+        assert_eq!(sine(TAU, -PI / 4.0).formula("ωt"), "sin(ωt + π/4)");
+        assert_eq!(sine(TAU, PI / 3.0).formula("x"), "sin(x − π/3)");
+        assert_eq!(sine(TAU / 3.0, 0.0).formula("x"), "sin(3x)");
+        assert_eq!(sine(TAU, 0.5).formula("x"), "sin(x − 0.5)");
+        assert_eq!(sine(2.0, 0.0).formula("t"), "sin(π·t)");
+        assert_eq!(sine(TAU, 0.0).editable_expr("x").unwrap(), "sin(x)");
+        let typed = crate::plot_expression::Expression::parse("sin(ωt + π/2)").unwrap();
+        assert!((typed.value(0.0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn sine_and_rect_derive_clean_formulas_and_editable_expressions() {
         let sine = Signal {
             form: Form::Sine,
@@ -3045,6 +4303,18 @@ mod tests {
         let expr = crate::plot_expression::Expression::parse(&expr_str).unwrap();
         assert!((expr.value(0.5) - 2.0).abs() < 1e-6);
 
+        let shifted = Signal {
+            t0: 0.06,
+            base: 1.,
+            ..sine
+        };
+        let expr = crate::plot_expression::Expression::parse(&shifted.editable_expr("t").unwrap())
+            .unwrap();
+        assert!((expr.value(0.) - shifted.value(0., true)).abs() < 1e-6);
+        let integral = shifted
+            .integral_area(&axes(), None, Some((0.06, 1.06)))
+            .unwrap();
+        assert!((integral - 1. - 4. / std::f64::consts::PI).abs() < 1e-10);
         let cosine = Signal { t0: -0.5, ..sine };
         assert_eq!(cosine.formula("t"), "2·cos(π·t)");
     }
@@ -3078,5 +4348,58 @@ mod tests {
             (area - 3.0).abs() < 1e-3,
             "rect area should be 3.0, got {area}"
         );
+    }
+
+    #[test]
+    fn a_typed_formula_gets_room_but_does_not_flatten_the_chart() {
+        let y = |source: &str| {
+            let mut spec = crate::diagram::Spec::signal();
+            (spec.y.min, spec.y.max, spec.y.step) = (-1., 2., 1.);
+            Signal::include_formula(&mut spec, source);
+            (spec.y.min, spec.y.max)
+        };
+        assert_eq!(y("1.5*sin(pi*t)"), (-2., 2.));
+        assert_eq!(y("t/4"), (-1., 2.));
+        // Steep: cut at the frame. Quite outside: brought into view.
+        assert_eq!(y("9*t"), (-1., 2.));
+        let (lo, hi) = y("sin(t)+8");
+        assert!(lo <= -1. && hi >= 9., "{lo} {hi}");
+        assert_eq!(y("sin("), (-1., 2.));
+    }
+
+    #[test]
+    fn the_integral_of_a_formula_is_right_to_the_digits_shown() {
+        let axes = axes();
+        let sig = Signal::new(Form::Equation, 0., 1.);
+        let mut shape = sig.shape(&axes, "a".into(), "BALLPOINT", -1, 2.);
+        assert!(Signal::set_equation(&mut shape, &axes, "1.5*sin(pi*t)"));
+        let v = sig
+            .integral_area(&axes, Some(&shape), Some((0., 1.)))
+            .unwrap();
+        assert!((v - 3. / std::f64::consts::PI).abs() < 1e-6, "{v}");
+        // A pole inside the range has no area, wherever it falls between the samples.
+        assert!(Signal::set_equation(&mut shape, &axes, "1/(t-0.3337)"));
+        let v = sig.integral_area(&axes, Some(&shape), Some((0., 1.)));
+        assert_eq!(v, None);
+    }
+
+    /// User test 2026-12-23: while the period was dragged, edges of a pulse train became ramps. The times of the edges
+    /// are computed (t0 + k·T) and rounding put some on the wrong side of the jump.
+    #[test]
+    fn the_edges_of_a_pulse_train_are_always_vertical() {
+        let a = axes();
+        let mut period = 0.31;
+        while period < 4.0 {
+            for (t0, share) in [(0.0, 0.5), (-0.37, 0.31), (1.234, 0.77)] {
+                let mut s = Signal::new(Form::Rect, t0, 1.1);
+                (s.period, s.width) = (Some(period), share * period);
+                let (l, r) = a.x_range();
+                for w in s.vertices(l, r).windows(2) {
+                    let (dx, dy) = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+                    assert!(dx < 1e-9 || dy < 1e-9, "T = {period}, t0 = {t0}: {w:?}");
+                }
+            }
+            period += 0.0137;
+        }
     }
 }

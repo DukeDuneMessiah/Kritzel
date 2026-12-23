@@ -3,25 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kritzl – Notizen von Hand · Kritzl</title>
-<meta name="description" content="Kritzl ist eine freie, schnelle Notiz-App für Stift und Tablet. Schreib auf PDFs, führe Hefte oder denk auf einer Endlosfläche. Ohne Konto, deine Notizen bleiben Dateien in deinem Ordner.">
+<title>Kritzl · OneNote- &amp; Goodnotes-Alternative für Linux und Windows</title>
+<meta name="description" content="Freie, quelloffene Handschrift-Notizen für Linux, Windows und Android-Tablets. Import aus OneNote und Goodnotes, auf PDFs schreiben, aus Skizzen plotten und rechnen. Früher Kritzel.">
 <link rel="canonical" href="https://kritzl.org/de/">
 <link rel="alternate" hreflang="en" href="https://kritzl.org/">
 <link rel="alternate" hreflang="de" href="https://kritzl.org/de/">
 <link rel="alternate" hreflang="x-default" href="https://kritzl.org/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Kritzl">
-<meta property="og:title" content="Kritzl – Notizen von Hand · Kritzl">
-<meta property="og:description" content="Kritzl ist eine freie, schnelle Notiz-App für Stift und Tablet. Schreib auf PDFs, führe Hefte oder denk auf einer Endlosfläche. Ohne Konto, deine Notizen bleiben Dateien in deinem Ordner.">
+<meta property="og:title" content="Kritzl · OneNote- &amp; Goodnotes-Alternative für Linux und Windows">
+<meta property="og:description" content="Freie, quelloffene Handschrift-Notizen für Linux, Windows und Android-Tablets. Import aus OneNote und Goodnotes, auf PDFs schreiben, aus Skizzen plotten und rechnen. Früher Kritzel.">
 <meta property="og:url" content="https://kritzl.org/de/">
-<meta property="og:image" content="https://kritzl.org/assets/icon.png">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://kritzl.org/assets/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#F3F4F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../assets/icon.png">
 <link rel="preload" href="../assets/fonts/inter-500.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="../assets/site.css">
+<link rel="alternate" type="text/markdown" href="https://kritzl.org/de/index.md" title="Als Markdown">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareApplication", "@id": "https://kritzl.org/#app", "name": "Kritzl", "alternateName": "Kritzel", "url": "https://kritzl.org/", "description": "Freie, quelloffene Handschrift-Notizen für Linux, Windows und Android-Tablets. Import aus OneNote und Goodnotes, auf PDFs schreiben, aus Skizzen plotten und rechnen. Früher Kritzel.", "applicationCategory": "EducationalApplication", "operatingSystem": "Windows 10, Windows 11, Linux, Android", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "license": "https://www.gnu.org/licenses/gpl-3.0.html", "downloadUrl": "https://kritzl.org/de/download", "sameAs": ["https://github.com/DukeDuneMessiah/Kritzel"], "screenshot": "https://kritzl.org/assets/social-preview.png"}, {"@type": "FAQPage", "@id": "https://kritzl.org/de/#faq", "inLanguage": "de", "mainEntity": [{"@type": "Question", "name": "Was ist Kritzl?", "acceptedAnswer": {"@type": "Answer", "text": "Kritzl ist eine freie, quelloffene App für handschriftliche Notizen unter Windows, Linux und auf Android-Tablets, in Rust geschrieben und von Studierenden gemacht. Früher hiess sie Kritzel."}}, {"@type": "Question", "name": "Ist es eine Alternative zu OneNote und Goodnotes?", "acceptedAnswer": {"@type": "Answer", "text": "Ja. Es hat Notizbuch-Tabs und Endlosseiten wie OneNote, Papierseiten, PDF-Notizen und Abdeckband wie Goodnotes und Importe für beide."}}, {"@type": "Question", "name": "Läuft es unter Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Ja, nativ auf Wayland und X11, mit Stiftdruck, Radiererende und Stifttasten."}}, {"@type": "Question", "name": "Wo liegen meine Notizen?", "acceptedAnswer": {"@type": "Answer", "text": "In Dateien in einem Ordner deiner Wahl. Synchronisieren kannst du sie mit Nextcloud, OneDrive, Git oder jedem Sync-Client."}}, {"@type": "Question", "name": "Was kostet es?", "acceptedAnswer": {"@type": "Answer", "text": "Nichts. Kein Abo, kein Konto, keine Werbung. Der Quellcode steht unter der GPL-3.0."}}]}]}</script>
 <script src="../assets/boot.js"></script>
 <script src="../assets/site.js" defer></script>
 </head>
@@ -31,7 +35,7 @@
   <div class="top-inner">
     <a class="brand" href="index.html" aria-label="Kritzl"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
     <nav class="nav" id="nav" aria-label="Menü">
-      <a href="index.html" aria-current="page">Übersicht</a><a href="download.html">Download</a><a href="docs.html">Anleitung</a><a href="about.html">Über Kritzl</a>
+      <a href="index.html" aria-current="page">Übersicht</a><a href="switch.html">Umsteigen</a><a href="download.html">Download</a><a href="docs.html">Anleitung</a><a href="about.html">Über Kritzl</a>
       <a class="nav-issue" href="issue.html">Problem melden</a>
     </nav>
     <div class="top-tools">
@@ -45,20 +49,42 @@
 <section class="hero paper">
   <div class="wrap">
     <div class="hero-text">
-      <span class="eyebrow">Gratis · Quelloffen · Ohne Konto</span>
+      <span class="eyebrow">Die freie, quelloffene OneNote- &amp; Goodnotes-Alternative</span>
       <h1>Von Hand schreiben.<br>Und es <span class="scribble">behalten<svg viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 14C40 6 90 4 197 9"/></svg></span>.</h1>
-      <p class="lead">Kritzl ist eine schnelle Notiz-App für Laptops mit Stift, Convertibles und Tablets. Schreib direkt auf Vorlesungsfolien und PDFs, führe ganze Hefte oder denk auf einer Endlosfläche. Deine Notizen bleiben gewöhnliche Dateien in einem Ordner, den du wählst.</p>
+      <p class="lead">Kritzl (früher Kritzel) ist eine schnelle Handschrift-App für Linux, Windows und Android: Laptops mit Stift, Convertibles und Tablets. Schreib direkt auf Vorlesungsfolien und PDFs, führe ganze Hefte oder denk auf einer Endlosfläche. Deine Notizen bleiben gewöhnliche Dateien in einem Ordner, den du wählst.</p>
       <div class="btn-row">
         <a class="btn btn-primary" href="download.html"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Gratis herunterladen</a>
         <a class="btn btn-secondary" href="docs.html">So funktioniert's</a>
       </div>
+      <p class="hero-meta">Nimm deine Notizen mit: <a href="switch.html">OneNote · Goodnotes · Xournal++ · Excalidraw · PDF</a></p>
       <div class="platforms" aria-label="Plattformen">
         <span class="chip"><svg viewBox="0 0 24 24"><path d="M3 5.5 10.4 4.5v7H3zM11.4 4.3 21 3v8.5h-9.6zM3 12.5h7.4v7L3 18.5zM11.4 12.5H21V21l-9.6-1.3z"/></svg><b>Windows</b> 10 &amp; 11</span>
         <span class="chip"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12.5" rx="6.6" ry="9" fill="#1D1F24" stroke="var(--line2)" stroke-width=".6"/><ellipse cx="12" cy="15.2" rx="4.3" ry="5.6" fill="#fff"/><circle cx="10" cy="7.6" r="1.3" fill="#fff"/><circle cx="14" cy="7.6" r="1.3" fill="#fff"/><circle cx="10.2" cy="7.8" r=".6" fill="#1D1F24"/><circle cx="13.8" cy="7.8" r=".6" fill="#1D1F24"/><path d="M10.2 9.6h3.6L12 11.6z" fill="#F2B84B"/><ellipse cx="8.6" cy="21.1" rx="2.8" ry="1.2" fill="#F2B84B"/><ellipse cx="15.4" cy="21.1" rx="2.8" ry="1.2" fill="#F2B84B"/></svg><b>Linux</b> Wayland &amp; X11</span>
         <span class="chip"><svg viewBox="0 0 24 24"><path d="M6 10.5a6 6 0 0 1 12 0zM8.2 5.2 6.8 3M15.8 5.2l1.4-2.2" stroke="currentColor" stroke-width="1.4"/><path d="M6 11.5h12V18a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 18z"/></svg><b>Android-Tablets</b></span>
       </div>
+      <p class="hero-meta">Auch fürs iPad: es läuft schon, <a href="https://github.com/DukeDuneMessiah/Kritzel/blob/main/docs/IPAD_INSTALLATION.md">selbst installieren</a>.</p>
     </div>
     <div class="window"><img src="../media/hero.gif" width="960" height="540" alt="Ein Rundgang durch Kritzl: Schreiben auf einem PDF-Übungsblatt, eine Mindmap auf der Endlosfläche, eine Tabelle mit Live-Diagramm, handgeschriebene Mathematik, die sich selbst aufräumt"></div>
+  </div>
+</section>
+
+<section class="tight" id="switch">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Umsteigen ist einfach</span>
+      <h2>Nimm deine Notizen mit.</h2>
+      <p>Kritzl importiert, was du schon hast, aus OneNote, Goodnotes und mehr. Handschrift bleibt bearbeitbare Handschrift, Ordner bleiben Ordner, und deine Originaldateien werden nie verändert.</p>
+    </div>
+    <div class="grid grid-3">
+      <div class="card"><h3>OneNote</h3><p>Einzelne Abschnitte (<code>.one</code>) oder ganze Notizbücher. Handschrift bleibt bearbeitbar, Ausdrucke werden scharfe PDF-Seiten, Abschnittsgruppen werden Ordner.</p></div>
+      <div class="card"><h3>Goodnotes</h3><p><code>.goodnotes</code>-Hefte oder ein ganzer exportierter Ordnerbaum. Handschrift, Textmarker, Formen, Bilder und Textfelder bleiben bearbeitbar.</p></div>
+      <div class="card"><h3>PDFs mit Anmerkungen</h3><p>Notizen aus Goodnotes, Acrobat, Edge oder Firefox bleiben auf der sauberen Seite bearbeitbar. Ganze PDF-Ordner lassen sich auf einmal importieren.</p></div>
+      <div class="card"><h3>Xournal++</h3><p>Öffnet <code>.xopp</code> und <code>.xoj</code> mit PDF-Hintergrund und Stiftdruck und schreibt <code>.xopp</code> zurück.</p></div>
+      <div class="card"><h3>Excalidraw und Obsidian</h3><p>Öffnet <code>.excalidraw</code> und <code>.excalidraw.md</code> als Endlosfläche und exportiert zurück.</p></div>
+      <div class="card"><h3>Excel, CSV, Markdown, InkML</h3><p>Tabellen werden lebende Tabellen mit Diagrammen, Markdown-Dateien sind Notizen, InkML-Handschrift geht hinein und hinaus.</p></div>
+    </div>
+    <div class="shot" style="margin-top:28px"><img src="../media/notebook-import.png" width="960" height="540" loading="lazy" alt="Das Fenster für den OneNote-Import: Abschnitte oder einen Notizbuch-Ordner ablegen, Fach und Ordner wählen"></div>
+    <div class="btn-row" style="margin-top:24px"><a class="btn btn-secondary" href="switch.html">Schritt für Schritt umsteigen</a></div>
   </div>
 </section>
 
@@ -127,7 +153,7 @@
         <p>Ein schiefer Bruchstrich wird gerade, sobald der Nenner steht, und wächst mit dem Zähler. Ein Wurzelzeichen umschliesst, was darunter steht, und ein doppelter Unterstrich markiert das Resultat.</p>
         <ul>
           <li><em>Zeichnen und Halten</em> macht aus einem groben Kreis, Pfeil oder Rechteck eine saubere Form</li>
-          <li>Koordinatensysteme mit sauberen Signalen für technische Fächer</li>
+          <li>Bring ihm bei, wie du Wurzeln und Integralzeichen schreibst</li>
           <li>Schiefe Handschrift mit einem Tipp ausrichten</li>
         </ul>
       </div>
@@ -142,6 +168,51 @@
         <a class="btn btn-secondary btn-small" href="docs.html#study">So funktioniert Lernen</a>
       </div>
       <div class="shot"><img src="../media/study.gif" width="960" height="540" loading="lazy" alt="Grünes Abdeckband verdeckt die Lösungen einer Aufgabe und wird dann aufgedeckt"></div>
+    </div>
+  </div>
+</section>
+
+<section id="engineering">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Technik &amp; Mathe</span>
+      <h2>Zeichnen. Ergebnis ablesen.</h2>
+      <p>Übungsblätter sind voller Skizzen. In Kritzl ist die Skizze die Rechnung: Die saubere Kurve, ihre Formel und das Resultat stehen in deiner Handschrift auf der Seite, ganz ohne Dialogfenster.</p>
+      <p><a href="engineering.html">Alle Werkzeuge für Technik und Mathe →</a></p>
+    </div>
+    <div class="show">
+      <div class="show-text">
+        <h3>Fläche schraffieren, Integral ablesen</h3>
+        <p>Ein paar Striche zwischen Kurve und Achse füllen die Fläche und schreiben ihr Integral daneben, in derselben Farbe und mit demselben Buchstaben.</p>
+        <ul>
+          <li>Ein Tipp füllt alle Bögen auf einmal</li>
+          <li>Zieh an der Kurve, und jedes Integral rechnet mit</li>
+          <li>Der Radierer nimmt die Fläche weg und lässt die Kurve stehen</li>
+        </ul>
+      </div>
+      <div class="shot"><img src="../media/chart-area.gif" width="960" height="540" loading="lazy" alt="Ein von Hand gezeichneter Sinus bekommt seine Formel; zwei Schraffuren füllen eine Fläche über und eine unter der Achse mit ihren Integralen; beim Flachziehen ändern sich beide Werte"></div>
+    </div>
+
+    <div class="show flip">
+      <div class="show-text">
+        <h3>Eine Welle auf dem leeren Blatt genügt</h3>
+        <p>Kleine Bilder unter deiner Skizze zeigen, was es sein könnte: Sekunden, Winkel in π, Netz mit 50 Hz, eine Funktion oder eine Folge. Ein Tipp, und Achsen, Zahlen und Formel sind da. Noch ein Tipp, und es ist ein anderes Bild.</p>
+      </div>
+      <div class="shot"><img src="../media/chart-sketch.gif" width="960" height="540" loading="lazy" alt="Unter einer von Hand gezeichneten Welle erscheint eine Reihe kleiner Bilder; ein Tipp setzt Achsen in Vielfachen von π und die Formel, ein weiterer stellt auf Millisekunden um"></div>
+    </div>
+
+    <div class="show">
+      <div class="show-text">
+        <h3>Der ganze Rechenweg, Schritt für Schritt</h3>
+        <p>Ein Tipp macht aus einem Signal seine Transformierte, ein weiterer schreibt den Weg dorthin auf, Zeile für Zeile, so wie du ihn abgeben würdest.</p>
+        <ul>
+          <li>Fourier-, Laplace- und z-Transformation, Faltung, Korrelation</li>
+          <li>Pole und Nullstellen, Bode-Diagramm und Impulsantwort aus H(s) oder H(z)</li>
+          <li>Ausgleichsgerade und Normalverteilung für die Statistik</li>
+        </ul>
+        <a class="btn btn-secondary btn-small" href="docs.html#charts">So funktionieren Diagramme</a>
+      </div>
+      <div class="shot"><img src="../media/chart-ztransform.gif" width="960" height="540" loading="lazy" alt="Aus drei von Hand gezeichneten Impulsen wird eine Gleichung, ein Tipp auf X(z) zeigt Pole und Nullstellen im Einheitskreis, ein weiterer schreibt die ganze Lösung auf"></div>
     </div>
   </div>
 </section>
@@ -186,21 +257,6 @@
 
 <section>
   <div class="wrap">
-    <div class="show flip">
-      <div class="show-text">
-        <span class="eyebrow">Umsteigen ist einfach</span>
-        <h2>Du kommst von OneNote oder Goodnotes?</h2>
-        <p>Nimm deine Notizen mit. Handschrift bleibt bearbeitbare Handschrift, PDFs bleiben scharf, Ordner bleiben Ordner. Deine Originaldateien werden nie verändert.</p>
-        <ul>
-          <li><b>OneNote:</b> einzelne Abschnitte oder ganze Notizbücher</li>
-          <li><b>Goodnotes:</b> Hefte und exportierte Ordner</li>
-          <li><b>Xournal++</b> und <b>Excalidraw</b>, hin und zurück</li>
-          <li>PDFs mit Notizen aus Goodnotes, Acrobat, Edge oder Firefox</li>
-        </ul>
-      </div>
-      <div class="shot"><img src="../media/notebook-import.png" width="960" height="540" loading="lazy" alt="Das Fenster für den OneNote-Import: Abschnitte oder einen Notizbuch-Ordner ablegen, Fach und Ordner wählen"></div>
-    </div>
-
     <div class="show">
       <div class="show-text">
         <span class="eyebrow">Zwei Ansichten</span>
@@ -208,6 +264,22 @@
         <p>Die <b>Ribbon-Ansicht</b> hält jedes Heft als Tab einen Klick entfernt, wie OneNote. Die <b>klassische Ansicht</b> gibt der Seite mit schwebenden Leisten mehr Platz, wie Goodnotes. Dunkel oder hell, Deutsch oder Englisch. Jederzeit umstellbar.</p>
       </div>
       <div class="shot"><img src="../media/views.gif" width="960" height="540" loading="lazy" alt="Dasselbe Heft in der Ribbon-Ansicht mit Tabs und Ribbon, dann in der klassischen Ansicht mit schwebenden Leisten"></div>
+    </div>
+  </div>
+</section>
+
+<section class="tight" id="faq">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">FAQ</span>
+      <h2>Fragen und Antworten</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Was ist Kritzl?</summary><div><p>Kritzl ist eine freie, quelloffene App für handschriftliche Notizen unter Windows, Linux und auf Android-Tablets, in Rust geschrieben und von Studierenden gemacht. Früher hiess sie Kritzel.</p></div></details>
+      <details><summary>Ist es eine Alternative zu OneNote und Goodnotes?</summary><div><p>Ja. Es hat Notizbuch-Tabs und Endlosseiten wie OneNote, Papierseiten, PDF-Notizen und Abdeckband wie Goodnotes und Importe für beide.</p></div></details>
+      <details><summary>Läuft es unter Linux?</summary><div><p>Ja, nativ auf Wayland und X11, mit Stiftdruck, Radiererende und Stifttasten.</p></div></details>
+      <details><summary>Wo liegen meine Notizen?</summary><div><p>In Dateien in einem Ordner deiner Wahl. Synchronisieren kannst du sie mit Nextcloud, OneDrive, Git oder jedem Sync-Client.</p></div></details>
+      <details><summary>Was kostet es?</summary><div><p>Nichts. Kein Abo, kein Konto, keine Werbung. Der Quellcode steht unter der GPL-3.0.</p></div></details>
     </div>
   </div>
 </section>
@@ -231,11 +303,15 @@
     <div class="foot-brand">
       <a class="brand" href="index.html"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="54" fill="#1f3a5f"/><path fill="#fff" d="M80 147 157 70a12 12 0 0 1 17 0l12 12a12 12 0 0 1 0 17l-76 76z"/><path fill="#f2b84b" d="m80 147 30 28-39 10z"/></svg><span>Kritzl</span></a>
       <p>Handschriftliche Notizen, die dir gehören.</p>
-      <p class="fine">Frei und quelloffen unter der GNU GPL v3.<br>Von Studierenden gemacht, für alle, die von Hand schreiben.</p>
+      <p class="fine">Frei und quelloffen unter der GNU GPL v3.<br>Von Studierenden gemacht, für alle, die von Hand schreiben.<br>Kritzl hiess früher Kritzel.</p>
     </div>
     <div>
       <h2>Kritzl</h2>
-      <a href="index.html">Übersicht</a><a href="download.html">Download</a><a href="docs.html">Anleitung</a><a href="about.html">Über Kritzl</a>
+      <a href="index.html">Übersicht</a><a href="switch.html">Umsteigen</a><a href="download.html">Download</a><a href="docs.html">Anleitung</a><a href="about.html">Über Kritzl</a>
+    </div>
+    <div>
+      <h2>Umsteigen & Studium</h2>
+      <a href="onenote-alternative.html">OneNote-Alternative</a><a href="goodnotes-alternative.html">Goodnotes-Alternative</a><a href="engineering.html">Technik &amp; Mathe</a>
     </div>
     <div>
       <h2>Hilfe</h2>

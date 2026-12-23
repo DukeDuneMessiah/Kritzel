@@ -14,3 +14,8 @@
 
 /media/*
   Cache-Control: public, max-age=604800
+
+# Markdown copies for language models: kept out of search result lists, where the HTML page belongs.
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex

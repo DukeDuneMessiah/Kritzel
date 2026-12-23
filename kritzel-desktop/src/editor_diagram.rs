@@ -4,7 +4,7 @@ use super::*;
 use crate::pen::Phase;
 use eframe::egui::{Sense, Stroke, vec2};
 use kritzel_core::curve_warp::{self, Warp};
-use kritzel_core::diagram::{self, CHARS, Geo, Glyph, Glyphs, Spec};
+use kritzel_core::diagram::{self, GLYPH_PAGES, Geo, Glyph, Glyphs, Spec};
 use kritzel_core::diagram_edit::{self, Edit};
 use kritzel_core::model::Diagram;
 use std::collections::{BTreeMap, HashSet};
@@ -17,8 +17,6 @@ pub(super) struct DiagramState {
     pub bar_open: bool,
     pub(super) dialog: Option<Dialog>,
     pub(super) setup: Option<GlyphSetup>,
-    /// After recording the digits, open the creation window right away.
-    then_new: bool,
     /// The requested top-left corner and page for a diagram opened from the canvas menu.
     insert_at: Option<(String, (f64, f64))>,
     /// New digit set that the app writes into the settings.
@@ -67,6 +65,7 @@ impl Dialog {
 }
 
 pub(super) struct GlyphSetup {
+    page: usize,
     index: usize,
     done: BTreeMap<char, Glyph>,
     /// Strokes of the current character as x, y, pressure.
@@ -82,6 +81,7 @@ impl GlyphSetup {
     fn new(saved: &Glyphs) -> Self {
         Self {
             index: 0,
+            page: 0,
             done: saved.recorded().clone(),
             strokes: Vec::new(),
             heights: BTreeMap::new(),
@@ -152,7 +152,6 @@ impl Editor {
     /// Record own digits for the axis labels (from Settings or the coordinate system's More menu).
     pub fn begin_digit_recording(&mut self) {
         self.diagram.setup = Some(GlyphSetup::new(&self.diagram.glyphs));
-        self.diagram.then_new = false;
     }
 
     pub(super) fn diagrams(&self) -> Vec<Diagram> {
@@ -581,7 +580,7 @@ impl Editor {
         let Some(setup) = &mut self.diagram.setup else {
             return;
         };
-        let chars: Vec<char> = CHARS.chars().collect();
+        let chars: Vec<char> = GLYPH_PAGES[setup.page].chars().collect();
         let c = chars[setup.index];
         let mut close = false;
         let mut finished = false;
@@ -592,9 +591,20 @@ impl Editor {
             crate::material::card_title(
                 ui,
                 th,
-                "Eigene Ziffern",
+                "Eigene Zeichen",
                 Some("Zeichen wählen und schreiben. Leere Felder verwenden die Standardschrift."),
             );
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(3., 3.);
+                for (page, group) in GLYPH_PAGES.iter().enumerate() {
+                    let label: String = group.chars().take(3).collect();
+                    if chip(ui, th, page == setup.page, &label).clicked() && setup.store_current(c)
+                    {
+                        setup.page = page;
+                        setup.index = 0;
+                    }
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(3., 3.);
                 for (i, &digit) in chars.iter().enumerate() {
@@ -685,6 +695,9 @@ impl Editor {
                 }
                 if chip(ui, th, false, "Weiter").clicked() && setup.store_current(c) {
                     setup.index = (setup.index + 1) % chars.len();
+                    if setup.index == 0 {
+                        setup.page = (setup.page + 1) % GLYPH_PAGES.len();
+                    }
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -728,12 +741,8 @@ impl Editor {
             self.diagram.save_glyphs = Some(json);
             self.diagram.setup = None;
             self.invalidate_shapes();
-            if std::mem::take(&mut self.diagram.then_new) {
-                self.diagram.dialog = Some(Dialog::open(None, Spec::default()));
-            }
         } else if close {
             self.diagram.setup = None;
-            self.diagram.then_new = false;
             self.diagram.insert_at = None;
         }
     }
@@ -1120,6 +1129,12 @@ mod angle_tests {
         assert!(edit.store_current('-'));
         assert!(edit.done.contains_key(&'1') && edit.done.contains_key(&'-'));
         assert!(!saved.has('-'));
+        for c in ['j', 'J', 'ω', '∫', 'Σ'] {
+            edit.strokes.push(vec![5., 20., 0.5, 65., 120., 0.5]);
+            assert!(edit.store_current(c));
+            let loaded = Glyphs::from_json(&Glyphs::new(edit.done.clone()).to_json());
+            assert_eq!(loaded.recorded()[&c].strokes[0], [0., 0., 0.6, 1.]);
+        }
     }
 
     /// User report 2026-12-17: with "Eigene Ziffern" open the pen wrote on the page behind the dialog, and the field

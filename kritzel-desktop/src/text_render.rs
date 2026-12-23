@@ -10,8 +10,10 @@ use crate::ink;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke};
 use egui::text::{LayoutJob, TextFormat as EguiFormat};
 use kritzel_core::model::Text;
+use kritzel_core::pdf_text::{FontFace, TextFonts};
 use kritzel_core::text::layout::LINK_COLOR;
 use kritzel_core::text::{BorderStyle, FontKey, Layout, Measure, RunFont, TextFormat, layout_text};
+use std::sync::{Arc, OnceLock};
 
 /// egui font for a run's font, in `size × scale` points. Families see `theme::install_fonts`.
 pub fn font_id(f: &RunFont, scale: f32) -> FontId {
@@ -27,6 +29,31 @@ pub fn font_id(f: &RunFont, scale: f32) -> FontId {
         (FontKey::Sans, true) => named("inter700"),
         (FontKey::Sans, false) => FontId::proportional(size),
     }
+}
+
+/// The fonts of the text fields for the PDF export, with the same fallbacks as on screen. Needs no egui context, so
+/// saving in the background can use them too.
+pub fn pdf_fonts() -> Arc<TextFonts> {
+    static FONTS: OnceLock<Arc<TextFonts>> = OnceLock::new();
+    let load = || {
+        let defs = crate::theme::font_definitions();
+        let faces = defs.font_data.iter().map(|(name, data)| FontFace {
+            name: name.clone(),
+            bytes: data.font.clone(),
+            scale: f64::from(data.tweak.scale),
+        });
+        let chain = |key, bold| {
+            let font = RunFont {
+                key,
+                size: 1.0,
+                bold,
+                italic: false,
+            };
+            defs.families[&font_id(&font, 1.0).family].clone()
+        };
+        Arc::new(TextFonts::new(faces, chain).expect("built-in fonts"))
+    };
+    FONTS.get_or_init(load).clone()
 }
 
 /// Measures with the painter's fonts, in page points (independent of zoom, so line breaking stays the same when
@@ -221,4 +248,92 @@ pub fn shape(
         }
     }
     Shape::Vec(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The PDF export measures with [`pdf_fonts`] instead of the painter: the lines must break at the same words.
+    #[test]
+    fn exported_text_breaks_its_lines_like_the_screen() {
+        const TEXT: &str = "Umwandeln › Fourier-Reihe: die Teilsummen S₁ und S₉ über dem Rechtecksignal (an den Sprüngen \
+             bleibt das Überschwingen von Gibbs), die Koeffizienten als Brüche von π (2/(nπ), nur ungerade n) → AVATAR \
+             Typ To 3x4, „Definition“ fließt ⇒ x² − √2 ≤ ωt\t☑ Łódź, V. T. Wäre 10\u{202F}000 ok?\n\
+             1. Verschiebungen gegen x₁ als Bögen, X₁₂ = X₁ − X₂ = √3·X₁·e^(j30°) von Spitze zu Spitze";
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let fonts = pdf_fonts();
+        let mut compared = 0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for key in FontKey::ALL {
+                for bold in [false, true] {
+                    for (width, size) in (0..8).map(|i| (90 + 41 * i, 9.0 + f64::from(i % 5))) {
+                        let t: Text = serde_json::from_value(serde_json::json!({
+                            "id": "t", "text": TEXT, "x": 0, "y": 0, "size": size, "c": -16777216,
+                            "w": width, "f": key.key(), "rt": [{"s": TEXT, "b": bold}]
+                        }))
+                        .unwrap();
+                        let format = TextFormat::read(&t);
+                        assert_eq!((format.font(), format.runs[0].style.b), (key, bold));
+                        let lines = |l: Layout| -> Vec<String> {
+                            l.lines
+                                .iter()
+                                .map(|l| l.frags.iter().map(|f| f.s.as_str()).collect())
+                                .collect()
+                        };
+                        let screen = lines(layout(&t, &format, ui.painter()));
+                        assert_eq!(
+                            lines(layout_text(&t, &format, &*fonts)),
+                            screen,
+                            "{key:?} bold={bold} width={width} size={size}"
+                        );
+                        compared += screen.len();
+                    }
+                }
+            }
+        });
+        output.textures_delta.clear();
+        assert!(compared > 400, "{compared} lines");
+    }
+
+    /// Every word typed in the example notebook arrives in its PDF, with π, ω, ₛ and arrows as the app shows them.
+    /// `KRITZEL_PDF_OUT` names a file to look at the result.
+    #[test]
+    fn the_example_notebook_keeps_every_sign_in_its_pdf() {
+        use kritzel_core::{model::Element, pdf_export, pdf_overlay};
+        let bytes = include_bytes!("../../claude/beispiele/signale/Beispiel Signale.kritzel");
+        let file = kritzel_core::archive::KritzelFile::read(bytes).unwrap();
+        let pages: Vec<usize> = (0..file.meta.pages.len()).collect();
+        let options = pdf_export::ExportOptions {
+            vector: true,
+            ..Default::default()
+        };
+        let file = pdf_export::prepare(&file, &pages, &options);
+        let pdf = pdf_overlay::export_vector_with(
+            &file,
+            &pdf_overlay::VectorOptions {
+                fonts: Some(pdf_fonts()),
+                glyphs: Some(Default::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if let Ok(path) = std::env::var("KRITZEL_PDF_OUT") {
+            std::fs::write(path, &pdf).unwrap();
+        }
+        let pdf = Arc::new(pdf);
+        let mut signs = std::collections::BTreeSet::new();
+        for (i, page) in file.meta.pages.iter().enumerate() {
+            let read = kritzel_core::pdf::page_text(pdf.clone(), i).unwrap();
+            for e in &file.pages[&page.id].elements {
+                let Element::Text(t) = e else { continue };
+                for word in t.text.split_whitespace() {
+                    assert!(read.contains(word), "page {}: {word:?} is missing", i + 1);
+                }
+                signs.extend(t.text.chars().filter(|c| *c > '\u{ff}'));
+            }
+        }
+        assert!(signs.contains(&'π') && signs.contains(&'→'), "{signs:?}");
+    }
 }

@@ -104,6 +104,17 @@ pub(super) struct SelScale {
     targets: HashSet<String>,
     /// Side handle: only this axis (0 = x, 1 = y) is squeezed or stretched; corners keep the proportions.
     axis: Option<usize>,
+    /// The size handle of a coordinate system (`chart_grips`): width and height follow the pointer each on its own,
+    /// `factor` is then the stretch in x and this one the stretch in y. The smallest size is kept in `min`.
+    free: Option<FreeStretch>,
+}
+
+#[derive(Clone, Copy)]
+struct FreeStretch {
+    factor_y: f64,
+    min: (f64, f64),
+    /// Where the handle was pressed: the corner moves by as much as the pointer since then.
+    press: (f64, f64),
 }
 
 impl SelScale {
@@ -113,6 +124,11 @@ impl SelScale {
             anchor_y: self.anchor.1,
             ..Default::default()
         };
+        if let Some(free) = self.free {
+            tf.stretch_x = self.factor;
+            tf.stretch_y = free.factor_y;
+            return tf;
+        }
         match self.axis {
             None => tf.scale = self.factor,
             Some(0) => tf.stretch_x = self.factor,
@@ -439,6 +455,7 @@ impl Editor {
     fn sel_corner(&self, x: f64, y: f64, reach: f64) -> Option<((f64, f64), (f64, f64))> {
         if self.sel.is_empty()
             || self.object_touch.is_some()
+            || self.selected_coordinate_system().is_some()
             || self.selected_touch_shape().is_some()
             || self.selected_touch_image().is_some()
         {
@@ -461,6 +478,7 @@ impl Editor {
         // Same conditions as for the corners; a corner within reach comes first.
         if self.sel.is_empty()
             || self.object_touch.is_some()
+            || self.selected_coordinate_system().is_some()
             || self.selected_touch_shape().is_some()
             || self.selected_touch_image().is_some()
             || self.sel_corner(x, y, reach).is_some()
@@ -483,7 +501,7 @@ impl Editor {
     }
 
     /// Buttons above a selected component (user request 2026-12-02): turn a quarter left, mirror, turn a quarter right.
-    /// They replace the free rotation handle there. Centers in page coordinates, `None` without a component.
+    /// The free rotation handle sits above the mirror button (user request 2026-12-17). Centers in page coordinates, `None` without a component.
     pub(super) fn part_buttons(&self) -> Option<[(f64, f64); 3]> {
         if self.sel.is_empty()
             || self.lasso.is_some()
@@ -550,13 +568,10 @@ impl Editor {
         true
     }
 
-    /// Rotation handle above the middle of the top edge, if the selection can be rotated.
+    /// Rotation handle above the middle of the top edge, if the selection can be rotated. For a component it sits above
+    /// the mirror button.
     pub(super) fn rot_handle(&self) -> Option<(f64, f64)> {
         if self.sel.is_empty() || self.lasso.is_some() || self.object_touch.is_some() {
-            return None;
-        }
-        // Components turn by quarters through their own buttons.
-        if self.selects_part() {
             return None;
         }
         // Tables, charts and Markdown cards are not rotated.
@@ -565,14 +580,29 @@ impl Editor {
                 || matches!(e, Element::Image(i) if kritzel_core::linked_table::keeps_shape(i))
                 // A signal is changed by its own handles; turning it means nothing on its axes. A coordinate system
                 // has handles at its axis ends there (user wish 2026-12-14: simple, nothing in the way).
-                || matches!(e, Element::Shape(s) if s.k == kritzel_core::signal::KIND)
+                || matches!(e, Element::Shape(s)
+                    if s.k == kritzel_core::signal::KIND || s.extra.contains_key("area"))
                 || matches!(e, Element::Diagram(_))
         });
         if only_tables {
             return None;
         }
+        if let Some([_, (x, y), _]) = self.part_buttons() {
+            // Clear of the button below: both reaches together.
+            return Some((x, y - self.part_button_reach() - self.rot_handle_reach()));
+        }
         let b = self.sel_frame()?;
         Some(((b.l + b.r) / 2.0, b.t - 26.0 / self.zoom.max(0.01) as f64))
+    }
+
+    /// How far from its center the rotation handle can be grabbed. Above a component on the tablet it is as large as
+    /// the buttons below it.
+    fn rot_handle_reach(&self) -> f64 {
+        if cfg!(target_os = "android") && self.selects_part() {
+            self.part_button_reach()
+        } else {
+            12.0 / self.zoom.max(0.01) as f64
+        }
     }
 
     pub(super) fn start_sel_rotate(&mut self, x: f32, y: f32) -> bool {
@@ -582,7 +612,7 @@ impl Editor {
         let Some(handle) = self.rot_handle() else {
             return false;
         };
-        if dist(handle, (x as f64, y as f64)) > 12.0 / self.zoom.max(0.01) as f64 {
+        if dist(handle, (x as f64, y as f64)) > self.rot_handle_reach() {
             return false;
         }
         let Some(b) = self.sel_bounds() else {
@@ -711,6 +741,46 @@ impl Editor {
             factor: 1.0,
             targets,
             axis,
+            free: None,
+        });
+        self.sel_bar = None;
+        true
+    }
+
+    /// The size handle of the selected coordinate system (`kritzel_core::chart_grips`): its top left corner stays,
+    /// the bottom right corner follows the pointer. Width and height change each on its own (`proportional`: one
+    /// factor for both, for planes where a circle must stay round); what lies in the chart comes along, and its
+    /// signals are redrawn on the stretched axes when the drag ends (`signal::follow`). Never smaller than
+    /// `min` (width, height in page points).
+    pub(super) fn start_chart_resize(
+        &mut self,
+        x: f32,
+        y: f32,
+        proportional: bool,
+        min: (f64, f64),
+    ) -> bool {
+        let Some(b) = self.sel_bounds() else {
+            return false;
+        };
+        let targets = self.sel_targets();
+        if targets.is_empty() {
+            return false;
+        }
+        let anchor = (b.l, b.t);
+        let corner = (b.r, b.b);
+        let start = dist(anchor, (x as f64, y as f64)).max(1.0);
+        self.pointer.scale = Some(SelScale {
+            anchor,
+            corner,
+            start,
+            factor: 1.0,
+            targets,
+            axis: None,
+            free: (!proportional).then_some(FreeStretch {
+                factor_y: 1.0,
+                min,
+                press: (x as f64, y as f64),
+            }),
         });
         self.sel_bar = None;
         true
@@ -757,6 +827,26 @@ impl Editor {
             return false;
         };
         let at = (x as f64, y as f64);
+        if let Some(free) = scale.free {
+            let (anchor, corner) = (scale.anchor, scale.corner);
+            let along = |a: usize, min: f64| {
+                let extent = [corner.0 - anchor.0, corner.1 - anchor.1][a];
+                if extent.abs() < 1e-6 {
+                    return 1.0;
+                }
+                let moved = [at.0 - free.press.0, at.1 - free.press.1][a];
+                ((extent + moved) / extent).clamp(min / extent.abs(), 20.0)
+            };
+            let (fx, fy) = (along(0, free.min.0), along(1, free.min.1));
+            if let Some(scale) = &mut self.pointer.scale {
+                scale.factor = fx;
+                scale.free = Some(FreeStretch {
+                    factor_y: fy,
+                    ..free
+                });
+            }
+            return true;
+        }
         let now = match scale.axis {
             None => dist(scale.anchor, at),
             Some(axis) => [at.0 - scale.anchor.0, at.1 - scale.anchor.1][axis],
@@ -825,7 +915,10 @@ impl Editor {
             return false;
         }
         let scale = self.pointer.scale.take().expect("Skalieren läuft");
-        if (scale.factor - 1.0).abs() < 1e-3 {
+        let unchanged_y = scale
+            .free
+            .is_none_or(|free| (free.factor_y - 1.0).abs() < 1e-3);
+        if (scale.factor - 1.0).abs() < 1e-3 && unchanged_y {
             return true;
         }
         let command = Command::Transform {
@@ -1310,9 +1403,11 @@ impl Editor {
             && let Some(b) = self.sel_frame()
         {
             let previewing = self.selection_preview().is_some();
+            // A coordinate system has its own handles (move, size, axis ends: `editor_signal`).
             if !previewing
                 && self.selected_touch_shape().is_none()
                 && self.selected_touch_image().is_none()
+                && self.selected_coordinate_system().is_none()
             {
                 for (x, y) in [(b.l, b.t), (b.r, b.t), (b.r, b.b), (b.l, b.b)] {
                     let c = view.to_screen(x as f32, y as f32);
@@ -1348,27 +1443,37 @@ impl Editor {
                     Rect::from_center_size(at + vec2(0.0, -6.0), galley.size() + vec2(12.0, 6.0));
                 painter.rect_filled(pill, CornerRadius::same(9), th.acc);
                 painter.galley(pill.min + vec2(6.0, 3.0), galley, th.onacc);
-            } else if !previewing && let Some(centers) = self.part_buttons() {
-                let hover = ui.input(|i| i.pointer.hover_pos());
-                paint_part_buttons(
-                    painter,
-                    th,
-                    centers.map(|(x, y)| view.to_screen(x as f32, y as f32)),
-                    hover,
-                );
-            } else if !previewing && let Some((hx, hy)) = self.rot_handle() {
-                let top = view.to_screen(((b.l + b.r) / 2.0) as f32, b.t as f32);
-                let handle = view.to_screen(hx as f32, hy as f32);
-                painter.line_segment([top, handle], Stroke::new(1.2, th.acc));
-                painter.circle(handle, 7.0, th.surface, Stroke::new(1.5, th.acc));
-                self.text_icons
-                    .paint(painter, handle, 10.0, "r_rotate", th.acc);
+            } else if !previewing {
+                let buttons = self.part_buttons();
+                if let Some(centers) = buttons {
+                    let hover = ui.input(|i| i.pointer.hover_pos());
+                    paint_part_buttons(
+                        painter,
+                        th,
+                        centers.map(|(x, y)| view.to_screen(x as f32, y as f32)),
+                        hover,
+                    );
+                }
+                if let Some((hx, hy)) = self.rot_handle() {
+                    let handle = view.to_screen(hx as f32, hy as f32);
+                    // The stem starts at the frame, or above the mirror button of a component.
+                    let foot = match buttons {
+                        Some([_, (x, y), _]) => {
+                            view.to_screen(x as f32, y as f32) - vec2(0.0, 11.0)
+                        }
+                        None => view.to_screen(((b.l + b.r) / 2.0) as f32, b.t as f32),
+                    };
+                    painter.line_segment([foot, handle], Stroke::new(1.2, th.acc));
+                    painter.circle(handle, 7.0, th.surface, Stroke::new(1.5, th.acc));
+                    self.text_icons
+                        .paint(painter, handle, 10.0, "r_rotate", th.acc);
+                }
             }
             if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
                 let (x, y) = view.to_page(pos);
                 if self
                     .rot_handle()
-                    .is_some_and(|h| dist(h, (x as f64, y as f64)) <= 12.0 / view.zoom as f64)
+                    .is_some_and(|h| dist(h, (x as f64, y as f64)) <= self.rot_handle_reach())
                     || self.pointer.rotate.is_some()
                 {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -1669,22 +1774,56 @@ pub(super) fn menu_segments(
     } else {
         34.0
     };
-    let (r, resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let fade = if blocked.is_some() { 0.4 } else { 1.0 };
+    // Cells as wide as the widest word plus room on both sides (user test 2026-12-18: with a fixed 54 pt "Nur
+    // Achsen" touched the edge while "Keins" floated); when the row is too narrow for the caption beside them, the
+    // caption goes above and the cells share the whole width.
+    let words: Vec<String> = options
+        .iter()
+        .map(|o| crate::i18n::tx(o).to_owned())
+        .collect();
+    let widest = words
+        .iter()
+        .map(|w| {
+            ui.painter()
+                .layout_no_wrap(w.clone(), font(12.0, W::Semi), th.ink)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    let caption = crate::i18n::tx(label).to_owned();
+    let caption_w = ui
+        .painter()
+        .layout_no_wrap(caption.clone(), font(13.0, W::Medium), th.ink)
+        .size()
+        .x;
+    let n = options.len().max(1) as f32;
+    let cell_w = segment_width(widest);
+    let beside = caption_w + 22.0 + cell_w * n + 6.0 <= width;
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(width, if beside { height } else { height + 22.0 }),
+        Sense::hover(),
+    );
     ui.painter().text(
-        pos2(r.left() + 10.0, r.center().y),
+        if beside {
+            pos2(r.left() + 10.0, r.center().y)
+        } else {
+            pos2(r.left() + 10.0, r.top() + 11.0)
+        },
         Align2::LEFT_CENTER,
-        crate::i18n::tx(label),
+        caption,
         font(13.0, W::Medium),
         th.ink.gamma_multiply(fade),
     );
-    let n = options.len().max(1) as f32;
-    let seg_w = 54.0;
-    let left = r.right() - 6.0 - seg_w * n;
+    let (left, seg_w, top) = if beside {
+        (r.right() - 6.0 - cell_w * n, cell_w, r.top() + 4.0)
+    } else {
+        (r.left() + 6.0, (r.width() - 12.0) / n, r.top() + 26.0)
+    };
     let mut clicked = None;
-    for (i, option) in options.iter().enumerate() {
+    for (i, option) in words.iter().enumerate() {
         let cell = Rect::from_min_size(
-            pos2(left + seg_w * i as f32, r.top() + 4.0),
+            pos2(left + seg_w * i as f32, top),
             vec2(seg_w, height - 8.0),
         );
         let hit = ui.interact(
@@ -1707,7 +1846,7 @@ pub(super) fn menu_segments(
         ui.painter().text(
             cell.center(),
             Align2::CENTER_CENTER,
-            crate::i18n::tx(option),
+            option,
             font(12.0, if on { W::Semi } else { W::Medium }),
             if on {
                 Color32::WHITE.gamma_multiply(fade)
@@ -1723,6 +1862,12 @@ pub(super) fn menu_segments(
         resp.on_hover_text(crate::i18n::tx(why));
     }
     clicked
+}
+
+/// Width of one segment cell whose widest word is `widest` points wide: 11 points of room on each side, at
+/// least 44.
+pub(super) fn segment_width(widest: f32) -> f32 {
+    (widest + 22.0).max(44.0)
 }
 
 /// Row of one choice in a group (mode, option): a check mark in the icon column when chosen, the label in the
@@ -2354,10 +2499,10 @@ mod tests {
         assert!(height(true) + 32.0 < height(false));
     }
 
-    /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring
-    /// instead of the free rotation handle.
+    /// User request 2026-12-02: a selected component has buttons for a quarter turn left and right and for mirroring.
+    /// User request 2026-12-17: the free rotation handle stays, above the mirror button.
     #[test]
-    fn a_selected_component_has_turn_and_mirror_buttons_instead_of_the_rotation_handle() {
+    fn a_selected_component_has_turn_and_mirror_buttons_below_the_rotation_handle() {
         let mut ed = editor_with(
             serde_json::json!([
                 {"t":"s","id":"a","pen":"BALLPOINT","c":-16777216,"w":1.2,"p":[100,200,0.5,300,200,0.5],"part":"c1"},
@@ -2371,7 +2516,14 @@ mod tests {
         ed.sel = vec!["free".into()];
         assert!(ed.part_buttons().is_none() && ed.rot_handle().is_some());
         ed.sel = vec!["a".into(), "b".into()];
-        assert!(ed.rot_handle().is_none(), "no free rotation for components");
+        let (hx, hy) = ed.rot_handle().expect("free rotation for components");
+        let (mx, my) = ed.part_buttons().unwrap()[1];
+        assert!(hx == mx && hy < my - 20.0, "handle above the mirror button");
+        assert!(
+            !ed.start_sel_rotate(mx as f32, my as f32),
+            "the mirror button stays its own target"
+        );
+        assert!(!ed.start_part_button(hx as f32, hy as f32));
         let stroke = |ed: &Editor, id: &str| -> Vec<f64> {
             ed.elements()
                 .iter()
@@ -2408,6 +2560,24 @@ mod tests {
         assert!(ed.start_part_button(x as f32, y as f32));
         assert!(ed.finish_part_button(x as f32 + 60.0, y as f32));
         assert_eq!(ed.undo.len(), 3);
+        // The handle turns the whole component freely, as one undo step.
+        let before = stroke(&ed, "a");
+        let (hx, hy) = ed.rot_handle().unwrap();
+        let (cx, cy) = (200.0, 200.0);
+        assert!(ed.start_sel_rotate(hx as f32, hy as f32));
+        let (sin, cos) = 40f64.to_radians().sin_cos();
+        let r = cy - hy;
+        let end = ((cx + r * sin) as f32, (cy - r * cos) as f32);
+        assert!(ed.move_sel_rotate(end.0, end.1));
+        assert!(ed.finish_sel_rotate(end.0, end.1));
+        let a = stroke(&ed, "a");
+        let (dx, dy) = (before[0] - cx, before[1] - cy);
+        assert!(
+            (a[0] - (cx + dx * cos - dy * sin)).abs() < 0.1
+                && (a[1] - (cy + dx * sin + dy * cos)).abs() < 0.1,
+            "{a:?}"
+        );
+        assert_eq!(ed.undo.len(), 4);
     }
 
     #[test]

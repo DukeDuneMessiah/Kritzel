@@ -1,0 +1,1089 @@
+# Kritzl
+
+> Kritzl (formerly known as Kritzel) is a free, open-source handwritten note-taking app for Windows, Linux
+> (Wayland and X11) and Android tablets, written in Rust and made by students. It is an alternative to
+> OneNote and Goodnotes with importers for both, PDF annotation, an endless canvas, and tools for
+> engineering and mathematics: hand-drawn plots with formulas, integrals, transforms and Bode diagrams.
+
+No account or subscription. Notebooks are files in a folder the user chooses. The app, its file names and
+the source repository still use the former spelling "Kritzel" while the rename is in progress.
+
+---
+
+> Free, open-source handwritten notes for Linux, Windows and Android tablets. Import from OneNote and Goodnotes, write on PDFs, plot and calculate from your sketches. Formerly Kritzel.
+>
+> Web page: https://kritzl.org/
+
+The free, open-source OneNote & Goodnotes alternative
+
+# Write by hand. Keep it yours.
+
+Kritzl (formerly Kritzel) is a fast handwriting app for Linux, Windows and Android: laptops with a pen, convertibles and tablets. Write right onto lecture slides and PDFs, fill whole notebooks or think on an endless canvas. Your notes stay ordinary files in a folder you choose.
+
+[Download for free](https://kritzl.org/download.md) [See how it works](https://kritzl.org/docs.md)
+
+Bring your notes: [OneNote · Goodnotes · Xournal++ · Excalidraw · PDF](https://kritzl.org/switch.md)
+
+**Windows** 10 & 11 **Linux** Wayland & X11 **Android** tablets
+
+Coming to the iPad: it already runs there, [install it yourself](https://github.com/DukeDuneMessiah/Kritzel/blob/main/docs/IPAD_INSTALLATION.md).
+
+![A tour through Kritzl: writing on a PDF problem set, a mind map on an endless canvas, a table with a live chart, handwritten math that tidies itself up](https://kritzl.org/media/hero.gif)
+
+Switching is easy
+
+## Bring your notes with you.
+
+Kritzl imports what you already have, from OneNote, Goodnotes and more. Handwriting stays handwriting you can edit, folders stay folders, and your original files are never touched.
+
+### OneNote
+
+Single sections (`.one`) or whole notebooks. Handwriting stays editable, printouts become sharp PDF pages, section groups become folders.
+
+### Goodnotes
+
+`.goodnotes` notebooks or a whole exported folder tree. Handwriting, highlighter, shapes, pictures and text boxes stay editable.
+
+### PDFs with annotations
+
+Notes made in Goodnotes, Acrobat, Edge or Firefox stay editable on the clean page. Whole PDF folders can be imported at once.
+
+### Xournal++
+
+Opens `.xopp` and `.xoj` with PDF background and pressure, and writes `.xopp` back.
+
+### Excalidraw and Obsidian
+
+Opens `.excalidraw` and `.excalidraw.md` as an endless canvas, and exports back.
+
+### Excel, CSV, Markdown, InkML
+
+Spreadsheets become live tables with charts, Markdown files are notes, InkML handwriting comes in and goes out.
+
+![The OneNote import window: drop sections or a notebook folder, choose the subject and folder](https://kritzl.org/media/notebook-import.png)
+
+[How to switch, step by step](https://kritzl.org/switch.md)
+
+What you get
+
+## Everything a paper notebook can do. And a lot that it can't.
+
+Made by students for lectures, exercise sheets and late-night revision, and just as good for meetings, sketches and plans.
+
+### Feels like paper
+
+The line appears right under your pen tip, without lag. Speed is the one thing we never trade for a feature.
+
+### Write on any PDF
+
+Open the exercise sheet or the slides and write the solution right on it. The highlighter goes *behind* the text.
+
+### Endless canvas
+
+Room in every direction for mind maps, long derivations and project plans. Zoom out to see the big picture.
+
+### Math that tidies itself
+
+Fraction bars straighten and grow, roots wrap around their content, two lines become an equals sign.
+
+### Study with tape
+
+Cover the answers with tape, quiz yourself and reveal them one by one. Perfect before an exam.
+
+### Tables and charts
+
+Drop an Excel or CSV file onto the page. Change a number and the chart next to it redraws.
+
+Lectures & exercises
+
+## The sheet on one side, your notes on the other.
+
+Open the problem set or lecture slides next to your notebook. Draw a frame around what you need and paste it into your notes, ready to be solved right underneath.
+
+- Select PDF text with the mouse, keep writing with the pen
+- Clip anything on your screen, even from a video or the browser
+- Your notes on a PDF are saved into the same PDF file
+
+![A problem set PDF next to the notes; a frame is drawn around problem 2, pasted into the notes and solved by hand](https://kritzl.org/media/split-clip.gif)
+
+Math mode
+
+## Write naturally. It comes out neat.
+
+A crooked fraction bar turns straight as soon as the denominator is there and grows with the numerator. A root sign wraps around what is under it, and a double underline marks the result.
+
+- *Draw and hold* turns a rough circle, arrow or box into a clean shape
+- Teach it your own way of writing roots and integral signs
+- Straighten crooked handwriting with one tap
+
+![Writing x squared plus 1 over 2x: the crooked fraction bar straightens and grows, an equals sign, a root and a double underline get tidied](https://kritzl.org/media/math.gif)
+
+Study mode
+
+## Turn your notes into flashcards.
+
+Put tape over definitions, vocabulary or solutions. In study mode, tap to reveal them one at a time, page by page or all at once.
+
+[How studying works](https://kritzl.org/docs.md#study)
+
+![Green tape covers the solutions of an exercise and is then revealed](https://kritzl.org/media/study.gif)
+
+Engineering & math
+
+## Draw it. Read off the answer.
+
+Problem sets are full of sketches. In Kritzl the sketch is the calculation: the clean curve, its formula and the result stand on the page in your handwriting, without a single dialog.
+
+[All engineering and math tools →](https://kritzl.org/engineering.md)
+
+### Scribble into an area, get its integral
+
+A few strokes between the curve and the axis fill the area and write its integral beside it, in the same color and with the same letter.
+
+- One tap fills all arches at once
+- Drag the curve and every integral follows
+- The eraser takes the area and leaves the curve
+
+![A hand-drawn sine gets its formula; two scribbles fill an area above and one below the axis with their integrals; dragging the sine flatter updates both values](https://kritzl.org/media/chart-area.gif)
+
+### A wave on an empty sheet is enough
+
+Small pictures below your sketch show what it could be: seconds, angles in π, 50 Hz mains, a function or a sequence. Tap one, and axes, numbers and formula are there. Another tap changes your mind.
+
+![A hand-drawn wave gets a row of pictures below it; tapping one adds axes in multiples of pi and the formula, tapping another changes them to milliseconds](https://kritzl.org/media/chart-sketch.gif)
+
+### The whole solution, step by step
+
+One tap turns a signal into its transform, and another writes down how to get there, line by line, the way you would hand it in.
+
+- Fourier, Laplace and z-transform, convolution, correlation
+- Poles and zeros, Bode plot and impulse response from H(s) or H(z)
+- Line of best fit and normal distribution for statistics
+
+[How charts work](https://kritzl.org/docs.md#charts)
+
+![Three hand-drawn impulses become one equation, a tap on X(z) shows poles and zeros in the unit circle, another tap writes down the whole solution](https://kritzl.org/media/chart-ztransform.gif)
+
+Four kinds of notebook
+
+## Pick the paper that fits the job.
+
+Each notebook decides how it grows. You choose when you create it and can change it later.
+
+📒
+
+### Pages
+
+Lined, squared, dotted, Cornell, music paper and more, in A4 or A5. Flip page by page or scroll.
+
+🗒️
+
+### OneNote page
+
+Starts at the top left and grows to the right and down as you write, exactly like OneNote.
+
+♾️
+
+### Endless canvas
+
+No edges at all. Mind maps, sticky notes and plans, and print it later in neat pages.
+
+📄
+
+### PDF
+
+Open any PDF and write on it. It stays a normal PDF that every viewer can open.
+
+![Squared pages scrolling by, a OneNote-style page, an endless mind map zooming out, a PDF problem set](https://kritzl.org/media/modes.gif)
+
+Why Kritzl
+
+## Your notes belong to you. Not to an app.
+
+Years of notes should never be stuck in one company's cloud or one app's secret format. Kritzl is built the other way round.
+
+### No account, no subscription
+
+Install it and start writing. Nothing to sign up for, nothing that expires.
+
+### Files in your folder
+
+Every notebook is a file in a folder you pick. Sync it with Nextcloud, OneDrive or anything else.
+
+### Open to every format
+
+Import from OneNote, Goodnotes, Xournal++ and Excalidraw. Export to PDF, PNG, SVG and more.
+
+### Free and open source
+
+The whole app is public under the GPL. Anyone can check it, improve it or keep it alive.
+
+### Works offline
+
+No internet needed to write, open or find your notes. The cloud is optional, never required.
+
+### Merges, never overwrites
+
+Wrote on the laptop and the tablet at once? Both versions are kept, stroke by stroke.
+
+[Why we built Kritzl](https://kritzl.org/about.md)
+
+Two views
+
+## Tabs and a ribbon, or just the page.
+
+The **Ribbon view** keeps every notebook one click away as a tab, like OneNote. The **classic view** gives the page more room with floating bars, like Goodnotes. Dark or light, English or German. Switch any time.
+
+![The same notebook in the Ribbon view with tabs and a ribbon, then in the classic view with floating bars](https://kritzl.org/media/views.gif)
+
+FAQ
+
+## Questions and answers
+
+### What is Kritzl?
+
+Kritzl is a free, open-source app for handwritten notes on Windows, Linux and Android tablets, written in Rust and made by students. It was formerly known as Kritzel.
+
+### Is it an alternative to OneNote and Goodnotes?
+
+Yes. It has notebook tabs and endless pages like OneNote, paper pages, PDF annotation and study tape like Goodnotes, and importers for both.
+
+### Does it work on Linux?
+
+Yes, natively on Wayland and X11, with pen pressure, eraser end and pen buttons.
+
+### Where are my notes stored?
+
+In files in a folder you choose. You can sync them with Nextcloud, OneDrive, Git or any sync client.
+
+### What does it cost?
+
+Nothing. There is no subscription, no account and no advertising. The source code is published under the GPL-3.0.
+
+ready when you are ✎
+
+## Start writing in a minute.
+
+Free for Windows, Linux and Android tablets. No account, no ads, no tracking.
+
+[Download Kritzl](https://kritzl.org/download.md) [Read the guide](https://kritzl.org/docs.md)
+
+---
+
+> Move your handwritten notes to Kritzl: import OneNote sections and notebooks, Goodnotes files, Xournal++, Excalidraw and annotated PDFs. Handwriting stays editable, your originals stay untouched.
+>
+> Web page: https://kritzl.org/switch
+
+Switching
+
+# Your old notes come with you.
+
+Years of notes should not keep you in one app. Kritzl, formerly known as Kritzel, imports from the programs students use and can export again, so switching is not a one-way street.
+
+[Download for free](https://kritzl.org/download.md) [Read the guide](https://kritzl.org/docs.md)
+
+What you can bring
+
+## From OneNote, Goodnotes and more
+
+### OneNote
+
+Single sections (`.one`) or whole notebooks. Handwriting stays editable, printouts become sharp PDF pages, section groups become folders.
+
+### Goodnotes
+
+`.goodnotes` notebooks or a whole exported folder tree. Handwriting, highlighter, shapes, pictures and text boxes stay editable.
+
+### PDFs with annotations
+
+Notes made in Goodnotes, Acrobat, Edge or Firefox stay editable on the clean page. Whole PDF folders can be imported at once.
+
+### Xournal++
+
+Opens `.xopp` and `.xoj` with PDF background and pressure, and writes `.xopp` back.
+
+### Excalidraw and Obsidian
+
+Opens `.excalidraw` and `.excalidraw.md` as an endless canvas, and exports back.
+
+### Excel, CSV, Markdown, InkML
+
+Spreadsheets become live tables with charts, Markdown files are notes, InkML handwriting comes in and goes out.
+
+## Switch in four steps
+
+- Install Kritzl from the [download page](https://kritzl.org/download.md). It is free and needs no account.
+- Collect your old notes: `.one` sections or a notebook folder from OneNote, `.goodnotes` files or a folder export from Goodnotes, or your PDFs.
+- In the library choose **New** › **Import other file types**, pick the files, then the subject and folder. You can also drag them into the library.
+- Read the summary, which lists anything that did not come along, and keep your originals until you have checked the pages.
+
+And you can leave again
+
+## Export whenever you like
+
+### PDF
+
+All pages or ranges, as vectors or images, with or without comments.
+
+### SVG and PNG
+
+One file per page, for other documents.
+
+### Open formats
+
+Xournal++, Excalidraw and InkML. Kritzl's own format is a ZIP with JSON pages.
+
+FAQ
+
+## Questions and answers
+
+### Do I lose anything when importing from OneNote?
+
+Some things do not carry over, for example equations arrive as text and audio or video only as attachments. See the [full list](https://kritzl.org/onenote-alternative.md).
+
+### Can I import several notebooks at once?
+
+Yes. Choose a whole folder: OneNote section groups, Goodnotes folders and PDF folders keep their structure.
+
+### Is an import from Notability supported?
+
+There is no direct Notability importer. PDFs exported from other apps can be opened and written on.
+
+ready when you are ✎
+
+## Try it with one of your own notebooks.
+
+Free for Windows, Linux and Android tablets. No account, and your original files stay untouched.
+
+[Download for free](https://kritzl.org/download.md)
+
+---
+
+> Kritzl is a free, open-source OneNote alternative for Linux, Windows and Android tablets. Import .one sections and whole notebooks, keep handwriting editable and your notes in your own files.
+>
+> Web page: https://kritzl.org/onenote-alternative
+
+Leaving OneNote
+
+# A free OneNote alternative that takes your notes with you.
+
+Kritzl is an open-source handwriting app for Linux, Windows and Android tablets, formerly known as Kritzel. It imports your OneNote sections and notebooks, keeps the handwriting editable and stores everything as files in a folder you choose.
+
+[Download for free](https://kritzl.org/download.md) [Read the guide](https://kritzl.org/docs.md)
+
+Side by side
+
+## What changes when you switch
+
+| | OneNote | Kritzl |
+| --- | --- | --- |
+| Linux | No official desktop app | Native app, Wayland and X11 |
+| Price and account | Tied to a Microsoft account | Free, no account |
+| Source code | Closed | Open source, GPL-3.0 |
+| Page that grows right and down | Yes | Yes, the “OneNote page” notebook type |
+| Notebook tabs, ribbon, page list | Yes | Yes, in the Ribbon view |
+| Where notes live | Microsoft's format and cloud | Files in your folder; Nextcloud, OneDrive or Git if you want |
+
+## Import sections or whole notebooks
+
+Choose `.one` files or a notebook folder, pick the subject and folder, and check the summary of what came along. Your OneNote files are never changed.
+
+- Handwriting and highlighter stay editable ink
+- PDF printouts become sharp PDF pages again
+- Images, text, links and Excel tables come along
+- Section groups become folders
+
+![The OneNote import window: drop sections or a notebook folder, choose the subject and folder](https://kritzl.org/media/notebook-import.png)
+
+## It still feels familiar
+
+Tabs for your notebooks, a ribbon with Draw, Insert, Page and Study, and endless pages that behave like the ones you know. If you prefer more room, switch to the classic view with floating bars.
+
+![The same notebook in the Ribbon view with tabs and a ribbon, then in the classic view with floating bars](https://kritzl.org/media/views.gif)
+
+Be prepared
+
+## What the import does not carry over
+
+Keep your OneNote notebooks until you have checked the result.
+
+### Equations and media
+
+OneNote equations arrive as their text. Audio and video arrive as attachments only.
+
+### Some image types
+
+EMF, WMF, GIF, BMP and TIFF images are not taken over. The summary reports them.
+
+### Links and locked sections
+
+Links to other OneNote pages stay plain text. Password-protected sections cannot be read.
+
+FAQ
+
+## Questions and answers
+
+### Is there a OneNote alternative for Linux with handwriting?
+
+Yes. Kritzl runs natively on Linux, on Wayland and X11, with pen pressure, the eraser end and pen buttons. It is available as AppImage, Flatpak, archive and AUR package.
+
+### Can I import my OneNote notebooks?
+
+Yes. Kritzl reads OneNote sections (.one, from OneNote 2016 or Microsoft 365 and files from OneDrive) and whole notebook folders. In the browser version only single sections can be imported.
+
+### Is the handwriting still editable after the import?
+
+Yes. Ink and highlighter become ordinary Kritzl strokes that you can select, move, recolor and erase.
+
+### Can I keep using OneDrive?
+
+Yes. OneDrive is built in, and so is Nextcloud. Any sync client on a plain folder works too.
+
+ready when you are ✎
+
+## Try it with one of your own notebooks.
+
+Free for Windows, Linux and Android tablets. No account, and your original files stay untouched.
+
+[Download for free](https://kritzl.org/download.md)
+
+---
+
+> Kritzl is a free, open-source Goodnotes alternative for Linux, Windows and Android tablets. Open .goodnotes notebooks, keep handwriting editable, annotate PDFs and study with tape.
+>
+> Web page: https://kritzl.org/goodnotes-alternative
+
+Coming from Goodnotes
+
+# A free Goodnotes alternative for Linux and Windows.
+
+Kritzl is an open-source handwriting app, formerly known as Kritzel, with real paper pages, PDF annotation and a study mode. It opens `.goodnotes` notebooks directly, single files or a whole exported folder tree.
+
+[Download for free](https://kritzl.org/download.md) [Read the guide](https://kritzl.org/docs.md)
+
+Side by side
+
+## What changes when you switch
+
+| | Goodnotes | Kritzl |
+| --- | --- | --- |
+| Linux | No native app | Native app, Wayland and X11 |
+| Price and account | Paid plans for the full app | Free, no account |
+| Source code | Closed | Open source, GPL-3.0 |
+| Paper templates, A4 and A5 | Yes | Lined, squared, dotted, Cornell, music paper and more |
+| Where notes live | Goodnotes' own format | Files in your folder; PDFs stay PDFs |
+| iPad | Yes | Experimental, install it yourself |
+
+## Bring your notebooks
+
+Export from Goodnotes, then choose *Import other file types* in the library. Your original files are never changed.
+
+- Handwriting, highlighter and shapes become editable
+- Pictures and text boxes too
+- PDF pages and paper templates stay as background
+- Folders stay folders; whiteboards become endless notebooks
+
+![The library with the New menu: notebook, endless notebook, open PDF, import other file types](https://kritzl.org/media/library-new.png)
+
+## Study the way you are used to
+
+Cover answers with tape and reveal them one by one, page by page or all at once. A focus timer with Pomodoro rounds is built in.
+
+![Green tape covers the solutions of an exercise and is then revealed](https://kritzl.org/media/study.gif)
+
+FAQ
+
+## Questions and answers
+
+### Is there a Goodnotes alternative for Linux?
+
+Yes. Kritzl is a native Linux app for Wayland and X11 with pressure-sensitive pens, paper templates, PDF annotation and a study mode. It also runs on Windows 10 and 11 and on Android tablets.
+
+### Can I open.goodnotes files on Windows or Linux?
+
+Yes. Kritzl imports.goodnotes notebooks directly, single files or a whole exported folder tree.
+
+### Can I edit my old Goodnotes handwriting?
+
+Yes. Handwriting, highlighter, shapes, pictures and text boxes become editable after the import.
+
+### What about PDFs I exported from Goodnotes?
+
+Open PDF keeps handwriting, notes and text boxes that are stored as annotations editable on top of the clean page.
+
+### Is Kritzl available for iPad?
+
+It runs on the iPad, but the App Store is expensive for a free student project, so it is not listed there. You can build and install it yourself by following the [iPad guide](https://github.com/DukeDuneMessiah/Kritzel/blob/main/docs/IPAD_INSTALLATION.md). It is still experimental.
+
+ready when you are ✎
+
+## Try it with one of your own notebooks.
+
+Free for Windows, Linux and Android tablets. No account, and your original files stay untouched.
+
+[Download for free](https://kritzl.org/download.md)
+
+---
+
+> Handwritten notes for engineering, math and science students: plots from your sketch, integrals, Fourier, Laplace and z-transforms, Bode plots, tidy handwritten math and PDF problem sets. Free and open source.
+>
+> Web page: https://kritzl.org/engineering
+
+For students of engineering, math and science
+
+# Draw the sketch. Read off the result.
+
+Problem sets are full of signals, areas, spectra and poles. In Kritzl, formerly known as Kritzel, the hand-drawn sketch is the calculation: the clean curve, its formula and the result appear on the page in handwriting, without dialogs.
+
+[Download for free](https://kritzl.org/download.md) [Read the guide](https://kritzl.org/docs.md)
+
+## A wave on an empty sheet is enough
+
+Small pictures below your sketch show what it could be: seconds, angles in π, 50 Hz mains, a function or a sequence. One tap adds axes, numbers and the formula.
+
+![Under a hand-drawn wave a row of small pictures appears; one tap adds axes in multiples of pi and the formula](https://kritzl.org/media/chart-sketch.gif)
+
+## Scribble into an area, get its integral
+
+A few strokes fill the face between curve and axis, or between two curves, and write the integral next to it in the same color.
+
+- One tap fills all arches at once
+- Drag the curve and every integral follows
+
+![Two scribbles fill an area above and one below the axis of a sine, each with its integral](https://kritzl.org/media/chart-area.gif)
+
+## Transforms with the steps written out
+
+One tap turns a signal into its transform; another writes down the way there, line by line.
+
+- Fourier, Laplace and z-transform
+- Poles and zeros, Bode plot and impulse response from H(s) or H(z)
+
+![Three hand-drawn impulses become an equation, then poles and zeros in the unit circle and the written solution](https://kritzl.org/media/chart-ztransform.gif)
+
+## Spectra that stay linked
+
+The spectrum of a drawn pulse stands below it. Make the pulse wider and watch the spectrum get narrower.
+
+![A hand-drawn rectangular pulse and its magnitude spectrum; dragging the pulse wider narrows the spectrum](https://kritzl.org/media/chart-spectrum.gif)
+
+## Lab reports and statistics
+
+Dot in measured points for the line of best fit with slope, intercept and correlation, or draw a normal distribution whose filled area is the probability. Excel and CSV files become live tables with charts.
+
+![Five drawn points, the line of best fit and the written calculation of slope, intercept and correlation](https://kritzl.org/media/chart-fit.gif)
+
+## Handwritten math that tidies itself
+
+A crooked fraction bar turns straight and grows with the numerator, a root wraps around its content, a double underline marks the result. You can teach it how you write your own signs.
+
+![x squared plus 1 over 2x is written and the fraction bar, equals sign, root and underline are tidied](https://kritzl.org/media/math.gif)
+
+And the rest of the semester
+
+## Lectures, exercise sheets, exams
+
+### Solve on the PDF
+
+Write right onto the problem set, or open it beside your notes and clip the task you need.
+
+### Endless canvas
+
+Room for derivations that do not fit on a page, and print it later in neat pages.
+
+### Study with tape
+
+Cover the solutions before the exam and reveal them one by one.
+
+FAQ
+
+## Questions and answers
+
+### Which note-taking app is good for electrical engineering?
+
+Kritzl is built for it: signals, steps, pulses, Dirac impulses, convolution, Fourier, Laplace and z-transforms, Bode plots and phasors can be drawn and calculated directly in your handwritten notes.
+
+### Do I have to type formulas in LaTeX?
+
+No. You write and draw with the pen. Formulas appear handwritten or printed, as you prefer.
+
+### Does it work offline during a lecture or exam preparation?
+
+Yes. Writing, plotting and calculating run on your device; no account and no internet connection are needed.
+
+ready when you are ✎
+
+## Try it with one of your own notebooks.
+
+Free for Windows, Linux and Android tablets. No account, and your original files stay untouched.
+
+[Download for free](https://kritzl.org/download.md)
+
+---
+
+> Download Kritzl (formerly Kritzel), the free handwriting app, for Windows 10 and 11, Linux (AppImage, Flatpak, AUR) and Android tablets.
+>
+> Web page: https://kritzl.org/download
+
+Free, for good
+
+# Download Kritzl
+
+Always the newest version, straight from our public release page. No account, no sign-up, no catch.
+
+[ See all downloads ](https://kritzl.org/download.md#all)
+
+**An App Store version for iPad is still to come.** It runs on the iPad, but the App Store is expensive for a free student project, so it is not listed there. You can build and install it yourself by following the [iPad guide](https://github.com/DukeDuneMessiah/Kritzel/blob/main/docs/IPAD_INSTALLATION.md). It is still experimental. There is no iPhone or Mac version yet.
+
+## Windows
+
+Windows 10 and 11, 64-bit
+
+Your device
+
+[ **Installer**Recommended · adds Kritzl to the Start menu** ](https://github.com/DukeDuneMessiah/Kritzel/releases/latest/download/Kritzel-Setup.exe) [ **Portable app**One file, runs without installing, e.g. from a USB stick** ](https://github.com/DukeDuneMessiah/Kritzel/releases/latest/download/kritzel-windows-x64.exe)
+
+### How to install
+
+- Open the downloaded `Kritzel-Setup.exe`.
+- If Windows shows *"Windows protected your PC"*, click **More info**, then **Run anyway**. This appears because Kritzl is a young free project without a paid certificate, not because something is wrong.
+- Follow the installer. Kritzl then starts from the Start menu.
+
+Works best with a pen (Surface, Wacom, convertibles), but mouse and touch work too.
+
+## Linux
+
+64-bit, Wayland and X11
+
+Your device
+
+[ **AppImage**Recommended · runs on most distributions** ](https://github.com/DukeDuneMessiah/Kritzel/releases/latest/download/Kritzel-x86_64.AppImage) [ **Flatpak**Sandboxed, the pen follows a little later** ](https://github.com/DukeDuneMessiah/Kritzel/releases/latest/download/Kritzel-x86_64.flatpak) [ **Archive (.tar.gz)**Plain program to unpack anywhere** ](https://github.com/DukeDuneMessiah/Kritzel/releases/latest/download/kritzel-linux-x64.tar.gz)
+
+### How to install
+
+- **AppImage:** right-click the file › Properties › allow running it as a program, then double-click it. Or in a terminal: `chmod +x Kritzel-x86_64.AppImage`.
+- **Flatpak:** open the file with your software center, or run `flatpak install Kritzel-x86_64.flatpak`.
+- **Arch Linux:** install `kritzel` from the AUR. It gives the fastest pen.
+
+## Android
+
+Tablets with Android 8 or newer
+
+Your device
+
+[ **Android app (APK)**For tablets with a stylus, e.g. Samsung Galaxy Tab** ](https://github.com/DukeDuneMessiah/Kritzel/releases/latest/download/kritzel-android-arm64.apk)
+
+### How to install
+
+- Open this page on your tablet and tap the download above.
+- Open the downloaded file. Android asks whether your browser may install apps: allow it once.
+- Tap **Install**. Kritzl now appears with your other apps.
+
+Kritzl is not in the Play Store yet, which is why Android asks.
+
+**Safe and open.** Every download is built automatically from the public source code on GitHub. Nothing is added, nothing is hidden, and Kritzl does not track you.
+
+**Older versions and release notes.** Every version, with a plain list of what changed, is on the [release page](https://github.com/DukeDuneMessiah/Kritzel/releases). Your notebooks keep working across updates.
+
+**iPad?** Not in the App Store yet, but you can [install it yourself](https://github.com/DukeDuneMessiah/Kritzel/blob/main/docs/IPAD_INSTALLATION.md). There is no Mac version.
+
+**Build it yourself.** Kritzl is one Rust codebase. The [README on GitHub](https://github.com/DukeDuneMessiah/Kritzel#readme) shows how to build it for every platform.
+
+Installed it? [Here is how to get started →](https://kritzl.org/docs.md#start)
+
+---
+
+> How to use Kritzl, explained simply: notebooks, pens, PDFs, the endless canvas, math mode, studying, sync with Nextcloud or OneDrive, and importing from OneNote and Goodnotes.
+>
+> Web page: https://kritzl.org/docs
+
+Guide
+
+# How Kritzl works
+
+Everything you need, explained without jargon. Read it from top to bottom in ten minutes, or jump straight to what you need.
+
+## Contents
+
+[Getting started](https://kritzl.org/docs.md#start) [Library and subjects](https://kritzl.org/docs.md#library) [Notebooks and paper](https://kritzl.org/docs.md#notebooks) [Pens and writing](https://kritzl.org/docs.md#writing) [Shapes and math](https://kritzl.org/docs.md#tidy) [Select, text and comments](https://kritzl.org/docs.md#select) [PDFs, pictures and tables](https://kritzl.org/docs.md#insert) [Studying](https://kritzl.org/docs.md#study) [Typed notes](https://kritzl.org/docs.md#markdown) [Saving and sync](https://kritzl.org/docs.md#sync) [Import and export](https://kritzl.org/docs.md#import) [Presenting and printing](https://kritzl.org/docs.md#present) [Views and settings](https://kritzl.org/docs.md#look) [Shortcuts](https://kritzl.org/docs.md#keys) [Questions](https://kritzl.org/docs.md#faq)
+
+### Contents
+
+[Getting started](https://kritzl.org/docs.md#start) [Library and subjects](https://kritzl.org/docs.md#library) [Notebooks and paper](https://kritzl.org/docs.md#notebooks) [Pens and writing](https://kritzl.org/docs.md#writing) [Shapes and math](https://kritzl.org/docs.md#tidy) [Select, text and comments](https://kritzl.org/docs.md#select) [PDFs, pictures and tables](https://kritzl.org/docs.md#insert) [Studying](https://kritzl.org/docs.md#study) [Typed notes](https://kritzl.org/docs.md#markdown) [Saving and sync](https://kritzl.org/docs.md#sync) [Import and export](https://kritzl.org/docs.md#import) [Presenting and printing](https://kritzl.org/docs.md#present) [Views and settings](https://kritzl.org/docs.md#look) [Shortcuts](https://kritzl.org/docs.md#keys) [Questions](https://kritzl.org/docs.md#faq)
+
+## 1Getting started
+
+Kritzl is a notebook for your computer or tablet that you write in with a pen, just like on paper. It saves by itself, works without internet, and never asks you to create an account.
+
+- **Install it.** Get Kritzl from the [download page](https://kritzl.org/download.md) and open it.
+- **Choose where your notes live.** Kritzl keeps your notes as files in folders on your device. With Add subject … you pick a folder for a subject, for example *Math*. If that folder is inside Nextcloud or OneDrive, your notes are synced automatically.
+- **Create a notebook.** In the library, click New and choose a notebook with paper pages, an endless notebook or a PDF.
+- **Write.** Pick a pen at the top and start writing. There is no save button: everything is kept as you go.
+
+A pen is best, but not required. With a mouse or a finger you can draw too. In the settings you can choose that only the pen draws and your finger scrolls.
+
+## 2Library and subjects
+
+The **library** is your bookshelf: it shows all notebooks with a small preview of their pages. It is what you see when Kritzl starts.
+
+- **Subjects** group your notebooks, for example *Math*, *History* or *Work*. Each subject is simply a folder on your computer, so you also find your notebooks in your file explorer.
+- **Folders** inside a subject keep things tidy, for example one folder per semester.
+- **Recently opened** shows what you worked on last. You can switch it off in the settings.
+- Notebooks you have open appear as **tabs** at the top, like in a web browser. Drag them to reorder them.
+
+![The library with the New menu: notebook, notebook with paper pages, endless notebook, open PDF, import other file types, new folder](https://kritzl.org/media/library-new.png)
+
+## 3Notebooks and paper
+
+There are four kinds of notebook. You choose one when you create it and can change it later under Page.
+
+### 📒 Paper pages
+
+Classic pages, like a real exercise book: lined, squared, dotted, Cornell notes, music staff, blueprint and more, in A4 or A5, upright or sideways. Flip page by page or scroll through the whole notebook.
+
+### 🗒️ OneNote page
+
+One big page that starts at the top left and grows to the right and down as you write, exactly like a page in OneNote.
+
+### ♾️ Endless canvas
+
+Space without edges, in every direction. Great for mind maps, long calculations and plans. Zoom out to see everything, zoom in to write. When you want to print it, Kritzl divides it into neat pages for you (see [Printing](https://kritzl.org/docs.md#present)).
+
+### 📄 PDF
+
+Open any PDF, such as an exercise sheet or lecture slides, and write directly on it. Your notes are saved into the same PDF, so it still opens in any PDF viewer, with your writing on it.
+
+### Pages
+
+Under Page you add, duplicate and delete pages, change the paper and its color, or save a page as your own template. In the **page overview** you select several pages at once, like files in an explorer, and move, export or delete them together.
+
+![Squared pages, a OneNote page, an endless mind map and a PDF one after the other](https://kritzl.org/media/modes.gif)
+
+## 4Pens and writing
+
+Pick a pen from the bar at the top. Tap the pen again to change its color and thickness.
+
+- **Pens:** fountain pen, ballpoint, pencil, brush, calligraphy pen, colored pencil and highlighter. They all react to how hard you press.
+- **Highlighter:** goes *behind* your writing and the PDF text, so nothing gets covered. Drawing over PDF text marks it line by line.
+- **Eraser:** tap it again to switch between rubbing out parts of a line and removing whole strokes. Many pens have an eraser end or button that works too.
+- **Pen sets:** keep your favorite pens and colors together and switch between sets, for example one for lectures and one for sketching.
+- **Ruler:** lay it on the page for perfectly straight lines at any angle.
+- **Laser pointer:** point at things during a screen share or presentation without leaving marks.
+
+Made a mistake? Ctrl + Z undoes it, or use the arrow buttons at the top. Undo works across pages.
+
+## 5Shapes and math
+
+### Draw and hold
+
+Draw a rough circle, semicircle, rectangle, line or arrow and keep the pen still for a moment at the end. A small ring fills up and your sketch turns into a clean shape. Corners snap to 45° and 90°. If you prefer a sketchy look, choose *Hand-drawn* or *Sketchy* in the shapes menu.
+
+### Math mode
+
+Switch on math mode and just write. Kritzl tidies up as you go:
+
+- a crooked fraction bar turns straight and grows with what is above it,
+- two short strokes become an equals sign,
+- a root sign wraps around what is under it,
+- a double underline marks your result.
+
+![Handwritten fraction with root and equals sign being tidied up in math mode](https://kritzl.org/media/math.gif)
+
+### Angles
+
+Hold a corner of a shape to show its angle, then tap the number to type an exact value.
+
+### Coordinate systems
+
+Draw a wave on an empty sheet and tap the picture you meant, or place axes with Insert › Coordinate system. Draw a step, a pulse, a triangle, impulses or a sine into them: it becomes a clean curve in your handwriting, with its formula beside it.
+
+- **Change a curve:** tap it and drag its handles for height, width, period or position. Or tap the formula and write another one.
+- **Fill an area:** scribble between a curve and the axis, or between two curves. The integral appears beside the chart. All arches below the chart fills the others as well.
+- **Take an area away:** rub over it with the eraser. The curve stays. Delete the curve, and its formula, areas and integrals go with it. Undo brings everything back in one step.
+
+![A sine drawn into axes, two filled areas with their integrals, then the sine is dragged flatter and both values change](https://kritzl.org/media/chart-area.gif)
+
+### Transforms and solutions
+
+Select a chart and tap Spectrum, X(z) or Transform. The result stands beside or below it and stays linked: change the signal and it follows. Write down the steps adds the way to the result, line by line.
+
+![A drawn pulse and its spectrum; the pulse is dragged wider and the spectrum gets narrower](https://kritzl.org/media/chart-spectrum.gif)
+
+### Line of best fit and normal distribution
+
+Dot your measured points into the axes, then choose Insert › Line of best fit in the bar of the chart. Normal distribution in the same menu draws the density; a filled part of it is the probability.
+
+![Five drawn points, the line of best fit and the calculation of slope, intercept and correlation](https://kritzl.org/media/chart-fit.gif)
+
+## 6Select, text and comments
+
+### Lasso
+
+With the lasso, circle anything on the page. A small bar appears to move, resize, rotate, copy or delete it, also into another notebook. **Straighten handwriting** puts crooked lines (and even single words) back onto a straight line.
+
+### Text boxes
+
+Prefer typing? Add a text box anywhere, also in a handwriting-style font, with lists and links.
+
+### Comments
+
+Add a comment to a spot on the page or to selected text. Comments appear as numbered cards in the margin, like in Word, and can be printed with the notebook or left out.
+
+### Search, bookmarks and table of contents
+
+Search inside a notebook with Ctrl + F. Set bookmarks on important pages. If a PDF has a table of contents, it shows up in the page sidebar so you can jump to a chapter.
+
+## 7PDFs, pictures and tables
+
+### Open something alongside
+
+With Open alongside you open a PDF or another notebook next to the one you are writing in. Draw a frame over the PDF with the **clip** tool and paste the part into your notes, with a see-through background, ready to solve underneath.
+
+![A PDF beside the notes, a problem is clipped and pasted into the notes](https://kritzl.org/media/split-clip.gif)
+
+### Select PDF text
+
+Drag over a PDF's text with the mouse to select and copy it, like in a PDF viewer. Your pen keeps writing, no need to switch tools.
+
+### Screen clip
+
+Grab anything on your screen, a slide in the browser or a frame of a video, and put it straight into your notebook. Use the menu, a pen button, or Ctrl + Alt + K.
+
+### Pictures, sticky notes and links
+
+Drag pictures onto the page or paste them. Add sticky notes, links to websites or to other notebooks, and reusable snippets.
+
+### Tables and charts
+
+Drop an Excel (`.xlsx`) or CSV file onto the page and it becomes a live table. Change a cell right there and the file is updated, and every chart made from it redraws: line, column, point and pie charts.
+
+![A missing value is typed into a table and the line chart beside it extends](https://kritzl.org/media/tables.gif)
+
+## 8Studying
+
+The Study section turns your notes into a quiz.
+
+- Choose the **tape** and draw it over answers, definitions or vocabulary.
+- Switch on **study mode**. All taped parts are covered.
+- Think of the answer, then tap the tape to check. Reveal one at a time, a whole page or everything at once.
+
+![Tape over the solution of an exercise is revealed in study mode](https://kritzl.org/media/study.gif)
+
+With Insert task, bring single tasks from an exercise sheet onto the page, solve them there, and tape over your solution to practice again before the exam.
+
+## 9Typed notes
+
+For things you'd rather type, such as to-do lists, summaries or meeting notes, create a **Markdown note**. It is an ordinary text file next to your notebooks that any other app can open too.
+
+- **Write** view: looks like a finished document and you type straight into it. Bold, italic, lists, tasks and tables work like in a word processor.
+- Type / at the start of a line for a menu with headings, lists, tasks, tables, quotes and more.
+- Put a note, or one section of it, as a card onto any page. Editing the card updates the note.
+
+## 10Saving and sync
+
+**Kritzl saves by itself**, quietly in the background, while you write. Every notebook is a normal file in the folder you chose, so you can copy it, back it up or send it like any other file.
+
+### Use your notes on several devices
+
+- **The easy way:** keep your notes folder inside a folder that Nextcloud, OneDrive, Syncthing or similar already syncs.
+- **Built in:** under Settings › Storage and backup › Cloud sync, connect Nextcloud (also with a university account) or OneDrive directly.
+- **Git** is supported too for those who know it, with a version history right inside the notebook.
+
+Wrote on the laptop and the tablet before they synced? Kritzl merges both **stroke by stroke**, so nothing gets lost. If something really can't be merged, you get a copy to compare and merge with one click.
+
+![The backup and cloud window with OneDrive and Nextcloud](https://kritzl.org/media/cloud.png)
+
+You can also turn on a weekly backup into a folder of your choice.
+
+## 11Import and export
+
+Your notes should never be stuck in one app. In the library, click New › Import other file types.
+
+- **OneNote:** single sections (`.one`) or whole notebook folders. Handwriting stays editable, printouts become sharp PDF pages, section groups become folders.
+- **Goodnotes:** `.goodnotes` files or a whole exported folder. Handwriting, shapes, pictures and text become editable.
+- **PDFs with notes** from Goodnotes, Acrobat, Edge or Firefox: the notes stay editable on top of the clean PDF. Import PDF folder takes a whole folder of PDFs at once.
+- **Xournal++** (`.xopp`) and **Excalidraw**: open and save back.
+
+To share or archive, use Share and export: **PDF** (all pages or ranges like `1-4, 6`), **PNG** pictures, **SVG** vector files and **InkML**. Your original files are never changed by an import.
+
+![The OneNote import window](https://kritzl.org/media/notebook-import.png)
+
+## 12Presenting and printing
+
+### Print an endless canvas
+
+When you export an endless canvas, Kritzl first shows the pages as frames on top of it. Choose A5, A4, A3 or Letter, upright or sideways, fit to width or real size. Page breaks fall *between* your lines, not through your handwriting, and empty pages are left out. Drag frames around and resize them at the corners.
+
+![Print preview of an endless mind map with page frames](https://kritzl.org/media/print-preview.gif)
+
+### Present
+
+Start a **presentation** to show your notebook full screen. On an endless canvas with frames, the view glides from frame to frame, like slides. Step with the arrow keys, the space bar or the buttons at the bottom, and use the laser pointer to point at things.
+
+## 13Views and settings
+
+- **Ribbon view:** notebooks as tabs and a ribbon with the sections Draw, Insert, Page and Study, like OneNote.
+- **Classic view:** floating bars and more room for the page, like Goodnotes.
+- **Full view:** hides everything but the page, the pens float at the top. Esc brings everything back.
+- **Dark or light:** choose, or simply follow your system.
+- **Language:** English or German, following your system by default.
+
+In the Settings, the writing aids (smoothing, pen prediction, draw and hold, math mode) play a short preview of what they change, so you never have to guess.
+
+![The settings with picture tiles for dark and light and animated previews of the writing aids](https://kritzl.org/media/settings.gif)
+
+## 14Shortcuts
+
+Handy on a laptop. On a Mac keyboard, use Cmd instead of Ctrl.
+
+| Ctrl + Z | Undo |
+| Ctrl + Y or Ctrl + Shift + Z | Redo |
+| Ctrl + C / X / V | Copy, cut and paste a selection |
+| Ctrl + F | Search in the notebook |
+| Ctrl + Tab | Next open notebook |
+| Ctrl + W | Close the tab |
+| Ctrl + Alt + K | Screen clip |
+| Ctrl + B / I / U | Bold, italic, underline in text |
+| Esc | Leave the selection or tool, leave full view |
+
+##?Questions
+
+### Is Kritzl really free?
+
+Yes. Kritzl is free and open source under the GNU GPL v3. There are no ads, no subscription and no account.
+
+### Where are my notes stored?
+
+On your device, as normal files. Each subject is a folder you chose, so you also find your notebooks in your file explorer. Nothing is uploaded unless you set up sync yourself.
+
+### Can other apps open my notebooks?
+
+Notes on a PDF stay a normal PDF. Notebooks are `.kritzel` files, an open, documented format (a ZIP with readable pages inside), and you can export them as PDF, PNG, SVG, Xournal++ or Excalidraw at any time.
+
+### Do I need a pen?
+
+No, but it is the nicest way to use Kritzl. It works with Windows Ink pens (Surface, Wacom, most convertibles), Linux tablets and Android tablet styluses. Mouse and touch work too.
+
+### Does it work on iPad, iPhone or Mac?
+
+iPad: yes, if you install it yourself. It runs on the iPad, but the App Store is expensive for a free student project, so it is not listed there. You can build and install it yourself by following the [iPad guide](https://github.com/DukeDuneMessiah/Kritzel/blob/main/docs/IPAD_INSTALLATION.md). It is still experimental. There is no iPhone or Mac version yet.
+
+### Why does the app still say "Kritzel"?
+
+Kritzl was called Kritzel until December 2026. The new name is arriving in the app step by step. Your notebooks and settings are not affected.
+
+### Something doesn't work. What can I do?
+
+Please [report the problem](https://kritzl.org/issue.html). Tell us what you did, what you expected and what happened instead, and which device you use. A screenshot helps a lot.
+
+---
+
+> Why Kritzl exists: a good, reliable note app that belongs to its users, free, open source and open to every format. And how it came to be.
+>
+> Web page: https://kritzl.org/about
+
+About Kritzl
+
+# Notes that belong to the people who write them.
+
+Kritzl exists so that everyone can have a good, reliable note app that no company controls: free, open source and open to every format.
+
+## Why we built it
+
+Kritzl was started by students who take their notes by hand: on lecture slides, on exercise sheets, in long derivations that never fit on one page. A laptop with a pen or a tablet should be perfect for that. In practice, every app we tried made us give something up.
+
+The good ones were tied to one company's devices, one company's cloud or one company's account. Some charge a subscription for your own notes. Many keep years of writing in a format that no other program can read, so leaving means losing them. On Linux there was nothing comparable at all. And far too often, the ink trailed behind the pen.
+
+Notes are personal. They hold what you learned, what you planned and what you thought about. We believe they should never depend on whether a company keeps a product alive, changes its prices or decides what you may export. So we built the app we wanted ourselves, and gave it away.
+
+Your notes are yours. Every format is welcome.
+
+The name comes from the German word *kritzeln*, to scribble. That's where every good idea starts.
+
+What we stand for
+
+## Six promises
+
+### Freedom
+
+Kritzl is free software under the GNU GPL v3. Everyone may use, study, share and improve it, forever. It cannot be locked away.
+
+### Open to every format
+
+Bring your notes from OneNote, Goodnotes, Xournal++ and Excalidraw, and take them anywhere as PDF, PNG, SVG and more. Our own format is open and documented.
+
+### Reliable
+
+Kritzl saves quietly in the background and merges changes from several devices stroke by stroke instead of overwriting them.
+
+### Fast, always
+
+The line has to appear under the pen, like on paper. Every change to the app is measured, and anything that makes writing slower counts as a bug.
+
+### Private
+
+No account, no tracking, no ads. Your notes stay on your device and go only where you send them.
+
+### For everyone
+
+One app for Windows, Linux and Android, in English and German, and it already runs on the iPad too. No device left behind.
+
+History
+
+## How Kritzl came to be
+
+- The beginning
+
+### A tool for our own lectures
+
+It started as a small app for writing in lectures: a web app on the laptop and a separate Android app on the tablet, kept in sync through a tiny home server. It worked, but two apps meant everything had to be built twice, and the web technology underneath kept the ink a little behind the pen.
+
+- Autumn 2026
+
+### Rebuilt from scratch, as one app
+
+Kritzl was rewritten in Rust as a single app that runs natively on Windows, Linux and Android, and even in the browser. No more web view in between: the stroke is drawn in the same moment the pen moves. Syncing moved to ordinary folders and your own cloud, so no server of ours is needed.
+
+- 17 November 2026
+
+### Open source for everyone
+
+The whole project was published on GitHub under the GNU GPL v3. From then on, anyone could use it, check how it works and help make it better.
+
+- December 2026
+
+### A new version every few days
+
+From version 0.4 to 0.7 in one week: Goodnotes import, Markdown notes, presentations, a version history inside the notebook, AppImage, Flatpak and AUR packages for Linux, and smooth scrolling everywhere. Many of the ideas came from the first users.
+
+- December 2026
+
+### Kritzel becomes Kritzl
+
+A shorter name and a home of its own at kritzl.org, so Kritzl is easy to find for everyone, not just for people who know their way around GitHub.
+
+- Next
+
+### iPad, more formats, and your wishes
+
+A ready-made iPad app is what we are working on, more import and export formats are planned, and the list of wishes keeps growing. Tell us what you need.
+
+Join in
+
+## Kritzl gets better with every person who uses it.
+
+You don't need to write code to help. Tell us what is missing, report what doesn't work, or tell a friend who still prints their exercise sheets.
+
+### Report a problem
+
+Something broken or confusing? A short note helps us fix it for everyone.
+
+### Wish for a feature
+
+Many features exist because someone asked. Your idea could be next.
+
+### Build with us
+
+Developers and translators are welcome. Everything happens in the open on GitHub.
+
+[Report a problem or wish](https://kritzl.org/issue.html) [Kritzl on GitHub](https://github.com/DukeDuneMessiah/Kritzel)

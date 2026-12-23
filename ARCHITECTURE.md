@@ -36,8 +36,8 @@ device events, file/folder access, runtime and window/canvas. Everything else ex
   extra line and the breadcrumbs are governed by `kritzel_core::file_browser`. A PDF opens **directly**, without a copy
   (`pdf_overlay::open`). Closed without writing on it, it stays byte-for-byte unchanged. When written on, `pdf_overlay::save`
   appends an incremental update to the same file: per page a stamp annotation with a vector appearance (strokes, markers,
-  shapes, text in Helvetica, JPEG/PNG images) that every PDF viewer shows, plus the full notebook archive under `/KritzelDoc`
-  in the catalog. On the next open everything comes back editable. Saving again replaces Kritzel's own update as long as it is
+  shapes, typed text in the app's fonts, JPEG/PNG images) that every PDF viewer shows, plus the full
+  notebook archive under `/KritzelDoc` in the catalog. On the next open everything comes back editable. Saving again replaces Kritzel's own update as long as it is
   the last one in the file; an emptied notebook restores the original file. Changes made by other programs after Kritzel are
   preserved. Encrypted PDFs are not written. **Take over as notebook** imports the PDF as a standalone notebook into the
   Kritzel subfolder, and the menu of a directly opened PDF saves it together with the notes as a notebook. In the browser,
@@ -145,6 +145,22 @@ Workflow for a new feature:
     `"fp"`, `"fpa"`, `"fph"` describe the chart's formula box (shown, position, rows kept visible). A filled area
     between curves is a bucket fill `POLY` with `"area": {"chart", "a", "b", "up", "lo", "A"}`
     (`docs/COORDINATE_SYSTEMS.md` 3.8); older versions draw the filled polygon.
+    Computed `sampled` curves (2026-12-18) may run in any direction (phasors, Nyquist curves) and carry `"arrow"`
+    (`true` = head at the end, `"mid"` = halfway) and `"rows"` (`[[word, formula], …]`, further formula box rows; the
+    word is German UI text the app translates). Older versions draw the curve without head and rows.
+    A time or function chart may have a π axis (`xp`) when its x name is `ωt`, `x`, `φ` or `θ` (2026-12-18, a drawn
+    wave over ωt or y = sin(x)); older versions read such a chart as a normalized spectrum but draw it the same.
+    Linked sampling and Fourier results (2026-12-20) optionally store a shared result id in `s.ln.group` and a
+    numeric `s.ln.param` (sampling interval in axis units or partial sum order). Without these keys each chart
+    uses its original automatic settings. Old readers show the stored curves until they recompute the result.
+    New Bode pairs share a group for measured points. The optional `s.study` holds measurements, a time
+    bracket and the star/delta connection. XYZ diagrams may carry `s.integral3d` with the model, shape,
+    bounds, camera, guides and orientation. Older readers show plain XYZ axes. The shared diagram builder
+    projects the model into cached strokes. Optional `s.region3d` stores a height expression and contours
+    in axis coordinates alongside `integral3d`. A spherical view retains the planar region without applying
+    it. Older readers fall back to the stored sector model. Linked `sum`, `slide`, `linear` and `hold` results store their curves
+    like other transforms. A slide uses `s.ln.param` for the signed shift.
+    Time axes may be named `t/ms` or `t/s`.
   - Native hosts read the ZIP index via seekable streams. Metadata and previews have targeted read paths. A new ZIP is
     written completely next to the target and then swapped in atomically.
 - **v2 (planned):** strokes in binary (instead of JSON number lists), changes as an appended log instead of rewriting the whole

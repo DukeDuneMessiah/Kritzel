@@ -652,11 +652,24 @@ pub fn rings_of(s: &Shape) -> Option<Vec<Vec<[f64; 2]>>> {
     let mut rings = vec![pairs(&s.p)];
     rings.extend(holes_of(s).iter().map(|h| pairs(h)));
     rings.retain(|r| r.len() >= 3);
+    // The area under a hand-drawn curve ends at the curve as it is drawn.
+    if let Some(hand) = crate::hand_line::Hand::of(s) {
+        rings = rings.iter().map(|r| hand.ring(r)).collect();
+    }
     Some(rings)
 }
 
 /// The triangles of the fill of a shape made by [`fill_region`]; `None` for any other shape.
 pub fn triangles_of(s: &Shape) -> Option<Triangles> {
+    if crate::hand_line::Hand::of(s).is_some() {
+        let rings = rings_of(s)?;
+        let flat = |r: &Vec<[f64; 2]>| r.iter().flatten().copied().collect::<Vec<f64>>();
+        let (outline, holes) = rings.split_first()?;
+        return Some(triangulate(
+            &flat(outline),
+            &holes.iter().map(flat).collect::<Vec<_>>(),
+        ));
+    }
     is_region(s).then(|| triangulate(&s.p, &holes_of(s)))
 }
 

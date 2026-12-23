@@ -14,6 +14,9 @@ use kritzel_core::model::Element;
 use std::io::Write as _;
 use std::path::PathBuf;
 
+#[path = "editor_readme_media/charts.rs"]
+mod charts;
+
 /// Window in points and pixels per point: 1280 × 720 pixels (16:9).
 const W: f32 = 1024.0;
 const H: f32 = 576.0;
@@ -38,6 +41,12 @@ pub(super) struct Rec {
     h: f32,
     /// Texts on the recorded pictures that look German (report `german.txt` in the scene folder).
     german: std::collections::BTreeSet<String>,
+    /// Every text of the last frame and where it stands, for [`Rec::press`].
+    labels: Vec<(String, Rect)>,
+    /// Where a finger or pen presses a button, drawn as a ring.
+    press: Option<Pos2>,
+    /// Caption close to the lower edge (scenes without the page and zoom pills).
+    pub(super) low: bool,
 }
 
 impl Rec {
@@ -68,6 +77,9 @@ impl Rec {
             w,
             h,
             german: Default::default(),
+            labels: Vec::new(),
+            press: None,
+            low: false,
         }
     }
 
@@ -91,8 +103,25 @@ impl Rec {
         let (app, frame) = (&mut self.app, &mut self.frame);
         let caption = self.caption.clone();
         let (w, h) = (self.w, self.h);
+        // Above the message line of the app, which also sits at the bottom center; `low` scenes have none and only
+        // step aside for a question of the app.
+        let caption_up = match &app.editor {
+            Some(ed) if self.low => (ed.signal.strip.filter(|strip| strip.bottom() > h - 60.0))
+                .map_or(34.0, |strip| h - strip.top() + 30.0),
+            _ => 88.0,
+        };
+        let press = self.press;
         let mut output = self.ctx.run_ui(raw, |ui| {
             eframe::App::ui(app, ui, frame);
+            if let Some(at) = press {
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("readme_press"),
+                ));
+                let blue = Color32::from_rgb(0x4C, 0x95, 0xFF);
+                painter.circle_filled(at, 13.0, blue.gamma_multiply(0.35));
+                painter.circle_stroke(at, 13.0, Stroke::new(2.0, blue));
+            }
             if let Some(text) = caption.clone() {
                 let painter = ui.ctx().layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
@@ -104,8 +133,7 @@ impl Rec {
                     Color32::WHITE,
                 );
                 let pill = Rect::from_center_size(
-                    // Above the message line of the app, which also sits at the bottom center.
-                    pos2(w / 2.0, h - 88.0),
+                    pos2(w / 2.0, h - caption_up),
                     galley.size() + vec2(28.0, 14.0),
                 );
                 painter.rect_filled(
@@ -125,6 +153,10 @@ impl Rec {
         crate::qa_render::upload(&mut output);
         // Freed textures (tab switch) need nothing on the capture GPU.
         output.textures_delta.clear();
+        self.labels.clear();
+        for clipped in &output.shapes {
+            tests::collect_labels(&clipped.shape, clipped.clip_rect, &mut self.labels);
+        }
         if !shot {
             return;
         }
@@ -272,6 +304,22 @@ impl Rec {
                 shot && !pressed,
             );
         }
+    }
+
+    /// Presses the button or tile that shows `label` (the topmost one), with a ring the viewer can follow.
+    pub(super) fn press(&mut self, label: &str) {
+        let found = self.labels.iter().rev().find(|(text, _)| text == label);
+        let at = found
+            .unwrap_or_else(|| {
+                let shown: Vec<&String> = self.labels.iter().map(|(text, _)| text).collect();
+                panic!("{label:?} is not on the picture: {shown:?}")
+            })
+            .1
+            .center();
+        self.press = Some(at);
+        self.hold(0.45);
+        self.press = None;
+        self.click(at, true);
     }
 
     /// Fade from the picture `from` (file name in this scene) to the last one in `steps` frames.
@@ -1276,6 +1324,19 @@ mod tests {
         }
     }
 
+    pub(super) fn collect_labels(shape: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+        match shape {
+            egui::Shape::Vec(list) => list.iter().for_each(|s| collect_labels(s, clip, out)),
+            egui::Shape::Text(text) => {
+                let place = Rect::from_min_size(text.pos, text.galley.size());
+                if clip.contains(place.center()) {
+                    out.push((text.galley.text().to_owned(), place));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// German markers: umlauts and frequent German words.
     pub(super) fn regex_lite_german() -> impl Fn(&str) -> bool {
         const WORDS: [&str; 40] = [
@@ -1759,8 +1820,8 @@ mod tests {
         study_notebooks(&root, true);
         let mut rec = Rec::new("library-new", app_for(&root, true));
         rec.settle(20);
-        // "Neu" button at the bottom right of the library.
-        rec.click(pos2(W - 72.0, H - 54.0), false);
+        // "Neu" button at the right of the filter row.
+        rec.click(pos2(W - 72.0, 64.0), false);
         rec.settle(4);
         rec.hold(1.0);
         rec.finish();
@@ -1788,7 +1849,7 @@ mod tests {
     }
 
     /// Points along a polyline, `per_side` per side.
-    fn along(corners: &[(f32, f32)], per_side: usize) -> Vec<(f32, f32)> {
+    pub(super) fn along(corners: &[(f32, f32)], per_side: usize) -> Vec<(f32, f32)> {
         let mut out = Vec::new();
         for pair in corners.windows(2) {
             let ((ax, ay), (bx, by)) = (pair[0], pair[1]);

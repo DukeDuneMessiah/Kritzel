@@ -140,16 +140,21 @@ fn toggle_maximized(ctx: &egui::Context) {
     ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
 }
 
-/// Kritzel logo with the name at the left end of the bar. Returns its width and whether it was clicked.
-fn logo(ui: &egui::Ui, bar: Rect, th: &Theme) -> (f32, Option<BarAction>) {
-    let name = "Kritzel";
+/// Kritzel logo at the left end of the bar, with the name or (`named` off: the bar has a title of its own) alone.
+/// Returns its width and whether it was clicked.
+pub(crate) fn logo(ui: &egui::Ui, bar: Rect, th: &Theme, named: bool) -> (f32, Option<BarAction>) {
+    let name = if named { "Kritzel" } else { "" };
     let text_w = ui
         .painter()
         .layout_no_wrap(name.into(), font(13.0, W::Semi), th.ink)
         .size()
         .x
         + 8.0;
-    let w = 12.0 + 18.0 + text_w + 10.0;
+    let w = if named {
+        12.0 + 18.0 + text_w + 10.0
+    } else {
+        42.0
+    };
     let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
     let edge_hit = resize_edge_active();
     let response = ui
@@ -303,7 +308,7 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, kind: &str, maximized: bool, color: C
     }
 }
 
-/// A simple title bar (library, classic view): logo on the left, window buttons on the right, the rest moves the
+/// A simple title bar (classic view; a library without tabs has it in its own header): logo on the left, window buttons on the right, the rest moves the
 /// window. `middle` draws into the space in between (e.g. the tabs of the classic view). Without `frame` (system
 /// title bar above it) only a row with logo and `middle`. Returns the body below.
 pub fn plain_bar(
@@ -319,7 +324,7 @@ pub fn plain_bar(
     if frame {
         drag_area(ui, bar);
     }
-    let (logo_w, action) = logo(ui, bar, th);
+    let (logo_w, action) = logo(ui, bar, th, true);
     let right = if frame {
         caption_buttons(ui, bar, th)
     } else {

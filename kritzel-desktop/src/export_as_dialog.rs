@@ -319,8 +319,8 @@ impl ExportAsDialog {
                                 &[
                                     (Pages::All, all.as_str()),
                                     (Pages::Current, current.as_str()),
-                                    (Pages::Odd, "Ungerade"),
-                                    (Pages::Even, "Gerade"),
+                                    (Pages::Odd, "Ungerade Seiten"),
+                                    (Pages::Even, "Gerade Seiten"),
                                     (Pages::Range, "Bereich"),
                                 ],
                                 "Welche Seiten",

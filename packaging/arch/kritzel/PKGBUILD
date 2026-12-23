@@ -1,7 +1,7 @@
 # Maintainer: <your AUR user name> <noreply address>
 # AUR package for the latest release. Fastest pen path: installs the udev rule for the Wacom digitizer.
 pkgname=kritzel
-pkgver=0.7.1
+pkgver=0.8.0
 pkgrel=1
 pkgdesc='Pen-first handwritten notes, PDFs and endless canvases (native build with the direct pen path)'
 arch=('x86_64' 'aarch64')

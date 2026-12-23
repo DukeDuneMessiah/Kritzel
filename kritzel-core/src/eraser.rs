@@ -2,7 +2,7 @@
 use crate::{
     geom,
     model::{Element, Page, Stroke},
-    selection, stroke_tools,
+    selection, signal, stroke_tools,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -48,7 +48,19 @@ impl EraseFilter {
         }
     }
 }
+/// What an erase gesture took hold of first. A filled area in a coordinate system lies between its curves, so nobody
+/// can wipe it away without touching one of them: a gesture that starts in the area takes areas (and ink) and leaves
+/// the curves alone, one that starts on a line works as everywhere else (user wish 2026-12-23).
+#[derive(Clone, Copy, PartialEq)]
+enum Grip {
+    /// Nothing touched yet.
+    Open,
+    Area,
+    Line,
+}
+
 pub struct EraserSession {
+    grip: Grip,
     page: Page,
     mode: EraserMode,
     radius: f64,
@@ -86,6 +98,7 @@ impl EraserSession {
             .map(str::to_owned)
             .collect();
         Ok(Self {
+            grip: Grip::Open,
             page,
             mode,
             radius,
@@ -160,9 +173,22 @@ impl EraserSession {
         Ok(self.revision != before)
     }
     fn erase_at(&mut self, x: f64, y: f64) -> Result<(), String> {
+        if self.grip == Grip::Open {
+            self.grip = self.take_hold(x, y);
+        }
+        if self.grip == Grip::Area {
+            self.erase_areas(x, y);
+        }
+        let mut curve_gone = false;
         for index in (0..self.page.elements.len()).rev() {
             let element = &self.page.elements[index];
             if element.locked() {
+                continue;
+            }
+            // An area goes by itself, or with its curve; its outline is the curve.
+            if chart_area(element)
+                || (self.grip == Grip::Area && !matches!(element, Element::Stroke(_)))
+            {
                 continue;
             }
             let Some(bounds) = selection::bounds(element) else {
@@ -234,13 +260,79 @@ impl EraserSession {
             for piece in &mut pieces {
                 piece.id = self.id();
             }
+            curve_gone |= matches!(self.page.elements[index], Element::Shape(_));
             self.page
                 .elements
                 .splice(index..=index, pieces.into_iter().map(Element::Stroke));
             self.changed = true;
             self.revision += 1;
         }
+        if curve_gone {
+            self.tidy_charts();
+        }
         Ok(())
+    }
+
+    /// What lies under the first touch: a line right under the middle of the eraser, else the area it stands in, else
+    /// any line within its reach.
+    fn take_hold(&self, x: f64, y: f64) -> Grip {
+        let mut line = f64::INFINITY;
+        let mut area = false;
+        for e in self.page.elements.iter().filter(|e| !e.locked()) {
+            let (pen, w) = match e {
+                Element::Stroke(s) => (&s.pen, s.w),
+                Element::Shape(s) => (&s.pen, s.w),
+                _ => continue,
+            };
+            let near = selection::bounds(e)
+                .is_some_and(|b| b.expanded(self.radius + w / 2.0).contains(x, y));
+            if !near || !self.filter.allows_pen(pen) {
+                continue;
+            }
+            area |= filled_at(e, [x, y]);
+            if !chart_area(e) {
+                line = line.min(line_distance(e, x, y) - w / 2.0);
+            }
+        }
+        if area && line > 0.35 * self.radius {
+            Grip::Area
+        } else if line <= self.radius {
+            Grip::Line
+        } else {
+            Grip::Open
+        }
+    }
+
+    /// Takes the filled areas under the middle of the eraser away, and the fill of a curve filled as a whole.
+    fn erase_areas(&mut self, x: f64, y: f64) {
+        let mut gone = false;
+        let (filter, changed) = (self.filter, &mut self.changed_shapes);
+        self.page.elements.retain_mut(|e| {
+            let hit = !e.locked()
+                && matches!(e, Element::Shape(s) if filter.allows_pen(&s.pen))
+                && filled_at(e, [x, y]);
+            gone |= hit;
+            match e {
+                Element::Shape(s) if hit && s.k == signal::KIND => {
+                    signal::clear_shade(s);
+                    changed.insert(s.id.clone());
+                    true
+                }
+                _ => !hit,
+            }
+        });
+        if gone {
+            self.changed = true;
+            self.revision += 1;
+            self.tidy_charts();
+        }
+    }
+
+    /// What belonged to a curve or area goes with it, while the eraser is still down: areas, formulas and letters.
+    fn tidy_charts(&mut self) {
+        crate::signal_region::prune_areas(&mut self.page.elements);
+        let charts = crate::chart_legend::strike_gone(&mut self.page.elements);
+        self.changed_shapes.extend(charts);
     }
 
     /// Takes the stretch of a shape's outline under the eraser away (stored as fractions of the outline length), so
@@ -261,6 +353,7 @@ impl EraserSession {
         let gone = cuts.len() == 1 && cuts[0].0 <= 1e-6 && cuts[0].1 >= 1.0 - 1e-6;
         if gone {
             self.page.elements.remove(index);
+            self.tidy_charts();
         } else if let Element::Shape(s) = &mut self.page.elements[index] {
             if !self.changed_shapes.contains(&s.id) {
                 self.changed_shapes.insert(s.id.clone());
@@ -294,6 +387,52 @@ impl EraserSession {
             self.revision += 1;
         }
         Ok(())
+    }
+}
+
+/// A filled area of a coordinate system (a shape of its own, not the fill of a whole curve).
+fn chart_area(e: &Element) -> bool {
+    matches!(e, Element::Shape(s) if s.extra.contains_key("area"))
+}
+
+/// Whether a filled area of a coordinate system covers this point.
+fn filled_at(e: &Element, p: [f64; 2]) -> bool {
+    let Element::Shape(s) = e else { return false };
+    if chart_area(e) {
+        return geom::polygon_contains(s.p.as_chunks::<2>().0, p);
+    }
+    s.k == signal::KIND
+        && signal::shade(s) != signal::Shade::None
+        && signal::shade_polygons(s)
+            .iter()
+            .any(|ring| geom::polygon_contains(ring, p))
+}
+
+/// How far the drawn line of a stroke or shape is from a point.
+fn line_distance(e: &Element, x: f64, y: f64) -> f64 {
+    let near = |path: &[[f64; 2]]| match path {
+        [p] => (p[0] - x).hypot(p[1] - y),
+        _ => path
+            .windows(2)
+            .map(|w| geom::seg_dist(x, y, w[0][0], w[0][1], w[1][0], w[1][1]))
+            .fold(f64::INFINITY, f64::min),
+    };
+    match e {
+        Element::Stroke(s) => {
+            let path: Vec<[f64; 2]> =
+                s.p.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|p| [p[0], p[1]])
+                    .collect();
+            near(&path)
+        }
+        Element::Shape(s) => geom::visible_paths(s)
+            .unwrap_or_else(|| geom::base_paths(s))
+            .iter()
+            .map(|p| near(p))
+            .fold(f64::INFINITY, f64::min),
+        _ => f64::INFINITY,
     }
 }
 
@@ -572,5 +711,151 @@ mod shape_cut_tests {
         let two = geom::cut_paths(&square, &[(0.0, 0.1)]);
         assert_eq!(two.len(), 1);
         assert_eq!(two[0][0], [4.0, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod chart_area_tests {
+    use super::*;
+    use crate::diagram::Spec;
+    use crate::signal::{Axes, Form, Signal};
+    use serde_json::json;
+
+    /// A chart with one pulse from 1 to 3, the area under it, a second curve, its formulas and a note in the area.
+    fn page() -> (Page, Axes) {
+        let mut spec = Spec::signal();
+        spec.formulas = true;
+        let mut chart = crate::model::Diagram {
+            id: "c".into(),
+            x: 40.0,
+            y: 70.0,
+            w: 380.0,
+            h: 175.0,
+            rot: None,
+            s: Default::default(),
+            extra: Default::default(),
+        };
+        spec.write_into(&mut chart.s);
+        let axes = Axes::of(&chart).unwrap();
+        let mut pulse = Signal::new(Form::Rect, 1.0, 1.0);
+        pulse.width = 2.0;
+        let mut level = Signal::new(Form::Line, 0.0, 0.0);
+        (level.height, level.base) = (0.0, 1.7);
+        let shape = |s: Signal, id: &str| s.shape(&axes, id.into(), "BALLPOINT", -1, 2.0);
+        let mut area = shape(pulse, "area");
+        area.k = "FREE".into();
+        area.p = [[1.0, 0.0], [1.0, 1.0], [3.0, 1.0], [3.0, 0.0]]
+            .into_iter()
+            .flat_map(|p| axes.page(p))
+            .collect();
+        area.extra = [(
+            "area".to_owned(),
+            json!({"chart": "c", "a": 1.0, "b": 3.0, "up": "pulse", "lo": "", "A": 2.0}),
+        )]
+        .into_iter()
+        .collect();
+        let [x, y] = axes.page([2.5, 0.5]);
+        let note = serde_json::from_value(
+            json!({"t":"s","id":"note","pen":"BALLPOINT","c":0,"w":1,"p":[x,y,0.5,x+8.0,y,0.5]}),
+        )
+        .unwrap();
+        let mut page = Page {
+            elements: vec![
+                Element::Shape(area),
+                Element::Diagram(chart),
+                Element::Shape(shape(pulse, "pulse")),
+                Element::Shape(shape(level, "level")),
+                note,
+            ],
+            extra: Default::default(),
+        };
+        crate::chart_legend::refresh_page(&mut page.elements, &Default::default(), None, &|w| {
+            w.to_owned()
+        });
+        (page, axes)
+    }
+
+    fn ids(session: &EraserSession) -> Vec<&str> {
+        session
+            .page()
+            .elements
+            .iter()
+            .filter_map(Element::id)
+            .collect()
+    }
+
+    fn formulas(session: &EraserSession) -> Vec<String> {
+        (session.page().elements.iter())
+            .find_map(|e| match e {
+                Element::Diagram(d) => Some(Spec::from_map(&d.s).legend),
+                _ => None,
+            })
+            .unwrap()
+            .into_iter()
+            .map(|r| r.owner)
+            .collect()
+    }
+
+    fn sweep(mode: EraserMode, path: &[[f64; 2]]) -> EraserSession {
+        let (page, axes) = page();
+        let mut session = EraserSession::new(page, mode, 7.0, "e".into()).unwrap();
+        for p in path {
+            let [x, y] = axes.page(*p);
+            session.sample(x, y).unwrap();
+        }
+        session
+    }
+
+    const MODES: [EraserMode; 3] = [EraserMode::Stroke, EraserMode::Pixel, EraserMode::Standard];
+
+    /// User wish 2026-12-23: wipe an area away without losing the function.
+    #[test]
+    fn a_wipe_that_starts_in_an_area_leaves_the_curves_alone() {
+        for mode in MODES {
+            // Out over the edge of the pulse and the line above it.
+            let session = sweep(mode, &[[1.6, 0.5], [1.6, 1.0], [1.6, 1.9], [4.0, 1.7]]);
+            assert_eq!(ids(&session), ["c", "pulse", "level", "note"], "{mode:?}");
+            assert_eq!(formulas(&session), ["pulse", "level"], "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_curve_takes_its_area_and_its_formulas_along_at_once() {
+        for from in [[2.0, 1.0], [0.0, 1.2]] {
+            let session = sweep(EraserMode::Stroke, &[from, [2.0, 1.0]]);
+            assert_eq!(ids(&session), ["c", "level", "note"]);
+            assert_eq!(formulas(&session), ["level"]);
+        }
+    }
+
+    #[test]
+    fn a_note_in_an_area_is_erased_on_its_own() {
+        let session = sweep(EraserMode::Stroke, &[[2.52, 0.5]]);
+        assert_eq!(ids(&session), ["area", "c", "pulse", "level"]);
+        assert_eq!(formulas(&session).len(), 3);
+    }
+
+    #[test]
+    fn the_fill_of_a_whole_curve_can_be_wiped_away_too() {
+        let (mut page, axes) = page();
+        page.elements.remove(0);
+        for e in &mut page.elements {
+            if let Element::Shape(s) = e {
+                if s.id == "pulse" {
+                    signal::set_shade(s, &axes, signal::Shade::Solid, None);
+                }
+            }
+        }
+        let refresh = |els: &mut [Element]| {
+            crate::chart_legend::refresh_page(els, &Default::default(), None, &|w| w.to_owned())
+        };
+        refresh(&mut page.elements);
+        let mut session = EraserSession::new(page, EraserMode::Pixel, 7.0, "e".into()).unwrap();
+        assert_eq!(formulas(&session), ["pulse", "pulse", "level"]);
+        let [x, y] = axes.page([1.6, 0.5]);
+        assert!(session.sample(x, y).unwrap());
+        assert!(session.changed_shapes().contains("pulse"));
+        assert_eq!(formulas(&session), ["pulse", "level"]);
+        assert_eq!(ids(&session), ["c", "pulse", "level", "note"]);
     }
 }

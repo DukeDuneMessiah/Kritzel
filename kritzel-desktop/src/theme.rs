@@ -494,6 +494,11 @@ pub fn font(size: f32, w: W) -> FontId {
 }
 
 pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+}
+
+/// All fonts of the app with their fallbacks; the PDF export takes them from here too (`text_render::pdf_fonts`).
+pub fn font_definitions() -> FontDefinitions {
     let mut defs = FontDefinitions::default();
     let faces: [(&str, &'static [u8]); 5] = [
         ("inter400", include_bytes!("../assets/inter-400.ttf")),
@@ -517,8 +522,18 @@ pub fn install_fonts(ctx: &egui::Context) {
         .expect("Standardfamilie")
         .insert(0, "inter400".into());
     install_text_fonts(&mut defs);
+    // A π that does not read like an "n" (`tools/signs_font.py`), before every font that has one of its own.
+    defs.font_data.insert(
+        "signs".into(),
+        Arc::new(FontData::from_static(include_bytes!("../assets/signs.ttf"))),
+    );
+    for (family, chain) in defs.families.iter_mut() {
+        if *family != FontFamily::Monospace {
+            chain.insert(1.min(chain.len()), "signs".into());
+        }
+    }
     add_symbol_fallback(&mut defs);
-    ctx.set_fonts(defs);
+    defs
 }
 
 /// Fonts for text fields (`text_render::font_id`): handwriting (Caveat) and serif (Noto Serif), each regular
@@ -598,6 +613,28 @@ fn add_symbol_fallback(defs: &mut FontDefinitions) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    /// A sign the fonts lack shows as an empty box (`Tₛ` once did).
+    #[test]
+    fn the_interface_has_no_text_with_a_missing_sign() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        let table = include_str!("../i18n/en.tsv");
+        let mut missing: std::collections::BTreeMap<char, &str> = Default::default();
+        ctx.fonts_mut(|f| {
+            for line in table.lines().filter(|l| !l.starts_with('#')) {
+                for c in line.chars().filter(|c| !c.is_whitespace()) {
+                    if !f.has_glyph(&FontId::proportional(14.), c) {
+                        missing.entry(c).or_insert(line);
+                    }
+                }
+            }
+        });
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
 
     #[test]
     fn all_themes_meet_wcag_aa_contrast_for_text_and_accents() {

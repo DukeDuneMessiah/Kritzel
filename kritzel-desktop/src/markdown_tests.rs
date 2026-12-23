@@ -2,6 +2,8 @@
 use super::*;
 use crate::{App, Config};
 
+mod start_window_tests;
+
 struct Bench {
     app: App,
     root: PathBuf,
@@ -11,6 +13,7 @@ struct Bench {
     size: egui::Vec2,
     /// Labels of the last frame that can be pointed at, with their place.
     labels: Vec<(String, Rect)>,
+    shapes: Vec<egui::epaint::ClippedShape>,
     /// When the last frame wanted the next one.
     next: Duration,
     /// Pictures follow: every frame hands its textures to the picture renderer (`qa_render`), so pictures can be
@@ -60,6 +63,7 @@ impl Bench {
             frame: 0,
             size: vec2(1280.0, 800.0),
             labels: Vec::new(),
+            shapes: Vec::new(),
             next: Duration::MAX,
             capture: false,
         }
@@ -112,6 +116,28 @@ impl Bench {
                 Some((text, Rect::from_min_max(at(b.x0, b.y0), at(b.x1, b.y1))))
             })
             .collect();
+        self.shapes = std::mem::take(&mut out.shapes);
+    }
+
+    /// Every text painted in the last frame with its place, cut to what is visible.
+    fn painted(&self) -> Vec<(String, Rect)> {
+        fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, clip, out)),
+                egui::Shape::Text(text) => {
+                    let r = text.visual_bounding_rect().intersect(clip);
+                    if r.is_positive() {
+                        out.push((text.galley.text().to_owned(), r));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for s in &self.shapes {
+            collect(&s.shape, s.clip_rect, &mut out);
+        }
+        out
     }
 
     /// Place of the first button or text with this label.

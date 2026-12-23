@@ -359,7 +359,11 @@ pub fn can_sketch(shape: &Shape) -> bool {
 pub fn drawn_paths(shape: &Shape, clean: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
     match Sketch::of(shape) {
         Some(sketch) => sketch.paths(shape, &clean),
-        None => clean,
+        // A curve in a coordinate system is drawn by the hand of its chart.
+        None => match crate::hand_line::Hand::of(shape) {
+            Some(hand) => hand.lines(&clean),
+            None => clean,
+        },
     }
 }
 

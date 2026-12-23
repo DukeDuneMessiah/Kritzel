@@ -59,7 +59,8 @@ impl Look {
             on: Color32::from_white_alpha(52),
             line: Color32::from_white_alpha(46),
             danger: Color32::from_rgb(0xF8, 0x71, 0x71),
-            border: None,
+            // Keeps its edge on dark paper; on white paper nobody sees it.
+            border: Some(Color32::from_white_alpha(40)),
             radius: 12,
             btn: 32.0,
             icon: 20.0,
@@ -183,16 +184,118 @@ pub(super) fn text_button(
     )
 }
 
+/// A button with a small picture (drawn by `paint` into a 26 × 18 rect in the bar's ink) before a short text: the
+/// kind of a coordinate system, a signal form, "+ Signal", "Umwandeln" (2026-12-18), so the bar reads by pictures.
+pub(super) fn picture_button(
+    ui: &mut Ui,
+    text: &str,
+    on: bool,
+    lk: Look,
+    tip: &str,
+    paint: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> Response {
+    let color = if ui.is_enabled() {
+        lk.ink
+    } else {
+        lk.ink.gamma_multiply(0.38)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(crate::i18n::tx(text), font(13.0, W::Medium), color);
+    let pic = vec2(26.0, 18.0);
+    let width = 8.0 + pic.x + 6.0 + galley.size().x + 10.0;
+    button(ui, width, on, lk, tip, |p, r| {
+        let pic_rect = Rect::from_min_size(pos2(r.left() + 8.0, r.center().y - pic.y / 2.0), pic);
+        paint(p, pic_rect, color);
+        p.galley(
+            pos2(pic_rect.right() + 6.0, r.center().y - galley.size().y / 2.0),
+            galley,
+            color,
+        );
+    })
+}
+
+/// An icon followed by a short text (the axes card "Achsen", "Ansicht").
+pub(super) fn icon_text_button(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    icon: &'static str,
+    text: &str,
+    on: bool,
+    lk: Look,
+    tip: &str,
+) -> Response {
+    let color = if ui.is_enabled() {
+        lk.ink
+    } else {
+        lk.ink.gamma_multiply(0.38)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(crate::i18n::tx(text), font(13.0, W::Medium), color);
+    let size = lk.icon * 0.9;
+    let width = 8.0 + size + 6.0 + galley.size().x + 10.0;
+    let resp = button(ui, width, on, lk, tip, |p, r| {
+        p.galley(
+            pos2(
+                r.left() + 8.0 + size + 6.0,
+                r.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            color,
+        );
+    });
+    icons.paint(
+        ui.painter(),
+        pos2(resp.rect.left() + 8.0 + size / 2.0, resp.rect.center().y),
+        size,
+        icon,
+        color,
+    );
+    resp
+}
+
 /// Small menu below the button; closes only on a click outside.
 pub(super) fn menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
+    menu_sized(resp, f32::INFINITY, add);
+}
+
+/// [`menu`] at most `width` wide, so that it covers no more of the drawing than it needs.
+pub(super) fn menu_sized(resp: &Response, width: f32, add: impl FnOnce(&mut Ui)) {
+    // egui flips a menu up when it fits above and not below; one that fits neither way scrolls inside the larger
+    // room instead of running off the screen (user test 2026-12-18: the chart kind menu near the bottom edge).
+    let screen = resp.ctx.content_rect();
+    let room = ((screen.bottom() - resp.rect.bottom()).max(resp.rect.top() - screen.top()) - 24.0)
+        .max(160.0);
     egui::Popup::from_toggle_button_response(resp)
         .app_menu()
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .gap(6.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
-            add(ui);
+            ui.set_max_width(width.min(ui.available_width()));
+            // egui gives a popup 400 points at first, however much room there is.
+            ui.set_max_height(room);
+            crate::wheel_scroll::vertical(
+                ui,
+                "sel_bar_menu",
+                egui::ScrollArea::vertical().max_height(room),
+                add,
+            );
         });
+}
+
+/// Whether the menu of this bar button is open.
+pub(super) fn menu_open(resp: &Response) -> bool {
+    egui::Popup::is_id_open(&resp.ctx, egui::Popup::default_response_id(resp))
+}
+
+/// Words between the buttons of the bar, on the same middle line.
+pub(super) fn caption(ui: &mut Ui, lk: Look, text: &str) {
+    let galley = (ui.painter()).layout_no_wrap(text.to_owned(), font(13.0, W::Semi), lk.ink);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 6.0, lk.btn), Sense::hover());
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, lk.ink);
 }
 
 pub(super) fn separator(ui: &mut Ui, lk: Look) {
@@ -245,7 +348,7 @@ pub(super) fn more_label(item: MoreItem) -> (&'static str, &'static str) {
         MoreItem::DiagramValues => ("mi_MyLocation", "Werte ablesen"),
         MoreItem::DiagramTidy => ("mi_AutoFixHigh", "Linien glätten"),
         MoreItem::DiagramCurve => ("mi_Gesture", "Kurve ziehen"),
-        MoreItem::DiagramDigits => ("mi_Draw", "Eigene Ziffern …"),
+        MoreItem::DiagramDigits => ("mi_Draw", "Eigene Zeichen …"),
     }
 }
 
@@ -340,6 +443,15 @@ impl Editor {
         let mut layout = selection_bar::layout(Subject::Objects(
             Summary::of(self.elements(), &self.sel).with_tapes(tapes),
         ));
+        if self.selected_integral().is_some() {
+            layout.specific.clear();
+            layout.more.retain(|e| {
+                !matches!(
+                    e.item,
+                    MoreItem::DiagramValues | MoreItem::DiagramTidy | MoreItem::DiagramCurve
+                )
+            });
+        }
         if self.view_locked {
             without_comments(&mut layout);
         }
@@ -365,7 +477,10 @@ impl Editor {
             .iter()
             .find_map(|e| match e {
                 Element::Stroke(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
-                Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => Some(s.c),
+                Element::Shape(s) if self.sel.contains(&s.id) && !e.locked() => {
+                    let filling = s.f.filter(|_| s.extra.contains_key("area"));
+                    Some(filling.map_or(s.c, |f| i64::from((f as u32 | 0xFF00_0000) as i32)))
+                }
                 Element::Text(t) if self.sel.contains(&t.id) && !e.locked() => Some(t.c),
                 _ => None,
             })
@@ -477,12 +592,16 @@ impl Editor {
     /// measured size is remembered for the position in the next frame.
     pub(super) fn selection_bar_ui(&mut self, ui: &mut Ui, th: &Theme) {
         let Some(bar) = self.sel_bar else {
-            self.signal.pad = None;
             return;
         };
         if self.input_blocked {
             self.sel_bar = None;
             self.signal.pad = None;
+            return;
+        }
+        // On a phone there is one place for two bars: while the tiles of a sketch can still be switched they have it.
+        if self.signal.tiles_cover(bar) {
+            self.sel_bar = None;
             return;
         }
         let layout = self.sel_layout();
@@ -503,7 +622,8 @@ impl Editor {
         let (palette, page_scale) = (self.palette.clone(), self.page_scale());
         let link_id = ui.scope_id().with("sel_text_link");
         let mut text_actions = super::text_toolbar::Actions::default();
-        let chart_bar = self.chart_selection();
+        let integral = self.selected_integral();
+        let chart_bar = integral.is_some() || self.chart_selection();
         let area = egui::Area::new(ui.scope_id().with(("sel_bar", &self.file.meta.id)))
             .order(egui::Order::Foreground)
             .fixed_pos(bar.min)
@@ -512,13 +632,17 @@ impl Editor {
                 lk.frame().show(ui, |ui| {
                     // A coordinate system or one of its signals gets its own layout (user feedback 2026-12-17):
                     // row 1 says what is selected, row 2 holds only what can be done there and wraps instead of
-                    // running off the screen, row 3 says in words what is possible.
+                    // running off the screen.
                     if chart_bar {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                self.signal_scope_header(ui, lk, th);
+                                if let Some((d, p)) = &integral {
+                                    self.integral_result(ui, lk, d, *p);
+                                } else {
+                                    self.signal_scope_header(ui, lk, th);
+                                }
                                 separator(ui, lk);
                                 for entry in layout.common {
                                     if common_button(ui, &mut self.text_icons, entry, lk) {
@@ -531,10 +655,30 @@ impl Editor {
                                     action = Some(Err(item));
                                 }
                             });
+                            if let Some((chart, p)) = &integral {
+                                self.integral_controls(ui, lk, th, chart, *p, max_w.min(620.));
+                                return;
+                            }
                             ui.horizontal_wrapped(|ui| {
-                                ui.set_max_width(max_w.min(620.0));
+                                ui.set_max_width(max_w.min(700.0));
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                for (i, group) in layout.specific.iter().enumerate() {
+                                // Axes are set in the chart's "Ansicht" menu, not in a dialog (2026-12-19).
+                                // An area has no line of its own to make thicker.
+                                let area =
+                                    (self.sel.first()).is_some_and(|id| self.is_chart_area(id));
+                                let groups: Vec<Vec<_>> = layout
+                                    .specific
+                                    .iter()
+                                    .map(|g| {
+                                        g.iter()
+                                            .filter(|e| e.item != Item::DiagramAxes)
+                                            .filter(|e| !(area && e.item == Item::InkWidth))
+                                            .copied()
+                                            .collect()
+                                    })
+                                    .filter(|g: &Vec<_>| !g.is_empty())
+                                    .collect();
+                                for (i, group) in groups.iter().enumerate() {
                                     if i > 0 {
                                         separator(ui, lk);
                                     }
@@ -544,21 +688,11 @@ impl Editor {
                                         }
                                     }
                                 }
-                                if !layout.specific.is_empty() {
+                                if !groups.is_empty() {
                                     separator(ui, lk);
                                 }
                                 self.signal_buttons(ui, lk, th);
                             });
-                            if let Some(hint) = self.signal_hint() {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(crate::i18n::tx(hint))
-                                            .font(font(12.0, W::Medium))
-                                            .color(lk.ink.gamma_multiply(0.72)),
-                                    )
-                                    .wrap(),
-                                );
-                            }
                         });
                         return;
                     }
@@ -605,7 +739,7 @@ impl Editor {
                         if let Some(pick) = self.wire_marks_button(ui, lk, th) {
                             mark_pick = Some(pick);
                         }
-                        self.geometry_buttons(ui, lk);
+                        self.geometry_buttons(ui, lk, th);
                         self.signal_buttons(ui, lk, th);
                         self.sketch_button(ui, lk);
                         separator(ui, lk);
@@ -628,7 +762,6 @@ impl Editor {
             ctx.request_repaint();
         }
         self.sel_bar = Some(measured);
-        self.signal_keypad_ui(&ctx, th, measured, lk);
         if let Some(command) = command {
             self.apply_touch_command(command);
             self.dirty = true;
