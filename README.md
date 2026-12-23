@@ -30,8 +30,44 @@ folder you choose, synced with your own Nextcloud or OneDrive if you like.
 | Notebooks as tabs, a ribbon with Draw · Insert · Page · Study | Real pages: lined, squared, dotted, A4/A5, flip or scroll | **Speed first:** the stroke under the pen, measured on every change |
 | Endless canvas for mind maps and long derivations — in the same notebook as paper pages | PDFs to write on, highlighter *behind* the text | **PDFs stay PDFs** — your notes go into the same file |
 | Pages and subpages in a navigation tree | Floating pen bar and a calm, full-screen page | **Files in your folder**, synced with Nextcloud, OneDrive or Git |
-| Excel and CSV tables right on the page, with charts | Study mode: tape over the answers | **Coordinate systems** you draw signals into, math mode that learns your handwriting |
+| Excel and CSV tables right on the page, with charts | Study mode: tape over the answers | **[Coordinate systems](#engineering-and-math-draw-it-and-read-off-the-answer)** that turn your sketch into curve, formula and integral; math mode that learns your handwriting |
 | **OneNote importer** for sections and whole notebooks | **Goodnotes importer** for notebooks and whole folders | Markdown notes, a focus timer, print frames for the endless canvas, Linux and Wayland |
+
+## Engineering and math: draw it and read off the answer
+
+Problem sets are full of sketches: a signal, the area under a curve, a spectrum, poles and zeros, a fit through measured
+points. In Kritzel the sketch **is** the calculation. Draw it with the pen, and the clean curve, its formula and the result
+stand on the page in your handwriting. No dialogs, no typing, and every number stays linked to the drawing.
+
+**Sketch a wave on an empty sheet.** Small pictures below it show what it could be: seconds, angles in π, 50 Hz mains, a
+function or a sequence. Tap one and the axes, numbers and formula are there; another tap changes your mind.
+
+<img src="docs/media/chart-sketch.gif" width="860" alt="A hand-drawn wave on an empty sheet gets a row of pictures below it; tapping one adds axes in multiples of pi and the formula, tapping another changes them to milliseconds">
+
+**Scribble into an area to get its integral.** A few strokes fill the face between the curve and the axis, or between two
+curves, and write the integral in the same color, lettered A₁, A₂ … as on paper. One tap fills all arches at once. Drag the
+curve and the areas and integrals follow; the eraser takes an area away and leaves the curve.
+
+<img src="docs/media/chart-area.gif" width="860" alt="A hand-drawn sine gets its formula; two scribbles fill an area above and one below the axis with their integrals A1 and A2; dragging the sine flatter updates both values">
+
+**Transforms with the steps written out.** Impulses of one color become one equation; one tap gives its z-transform with poles
+and zeros in the unit circle, and *Write down the steps* adds the solution line by line.
+
+<img src="docs/media/chart-ztransform.gif" width="860" alt="Three hand-drawn impulses become one equation, a tap on X(z) shows poles and zeros in the unit circle, another tap writes down the whole solution">
+
+**Spectra that stay linked.** The spectrum of a drawn pulse stands below it. Make the pulse wider and watch the spectrum get
+narrower while you drag.
+
+<img src="docs/media/chart-spectrum.gif" width="860" alt="A hand-drawn rectangular pulse and its magnitude spectrum; dragging the pulse wider makes the spectrum narrower and higher">
+
+**Statistics.** Dot in your measured points and get the line of best fit with means, slope, intercept and correlation, or put in
+a normal distribution whose filled area is the probability.
+
+<img src="docs/media/chart-fit.gif" width="860" alt="Five hand-drawn points, the line of best fit chosen from the insert menu, and the calculation of slope, intercept and correlation written beside it">
+
+Also there: steps, ramps, triangles, sawtooth and exponential signals, Dirac impulses, transfer functions `H(s)` and `H(z)` with
+Bode plot and impulse response, phasors, and double and surface integrals. Formulas can be handwritten or printed, and every
+automatic step can be undone with one tap. More in [docs/COORDINATE_SYSTEMS.md](docs/COORDINATE_SYSTEMS.md).
 
 ## Two views — pick yours
 
@@ -89,16 +125,6 @@ also the overlap of two circles, a notch or a ring with a hole. Opaque or tinted
 again to recolor, or switch to *clear* to take a fill away. Fills export to PDF and SVG with their holes.
 
 <img src="docs/media/bucket.gif" width="860" alt="Two overlapping hand-drawn circles and a house; the bucket fills the left set blue, the right one red, the overlap purple and the house yellow">
-
-### Coordinate systems you draw into
-
-*Insert › Coordinate system* puts axes on the page at once, without a dialog. Draw a pulse, step, Dirac impulse, square
-wave, triangle, sawtooth, ramp, decay or sine into it and it becomes a clean signal; drag its handles to change height,
-width, period or position. Scribble between two curves to shade the area and read its integral. Type a transfer function
-`H(s)` or `H(z)` and get its poles and zeros, Bode plot or impulse response; numbers come from a pen keypad, so the
-keyboard can stay away. Everything can look clean or hand-drawn.
-
-<img src="docs/media/signals.gif" width="860" alt="A coordinate system is inserted; a hand-drawn pulse and triangle become clean signals with handles">
 
 ### Markdown notes, on their own or on the page
 
